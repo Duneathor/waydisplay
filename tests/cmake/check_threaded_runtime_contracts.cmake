@@ -361,8 +361,9 @@ foreach(async_source "${client_async_tcp_source}" "${server_async_tcp_source}")
 endforeach()
 
 # Every reconnect-sensitive TCP channel must retain its own failure domain.
-# Required input/selection RX failures intentionally end the session; optional
-# video/audio transport failures must remain scoped to those media channels.
+# Required input RX failure still ends the session. Selection RX failure is
+# recoverable and must retire only that channel while the established session
+# waits for a replacement. Optional video/audio failures remain scoped too.
 function(require_present text pattern description)
     string(FIND "${text}" "${pattern}" position)
     if(position EQUAL -1)
@@ -422,9 +423,20 @@ if(selection_rx_start EQUAL -1 OR selection_rx_end EQUAL -1 OR selection_rx_end 
 endif()
 math(EXPR selection_rx_length "${selection_rx_end} - ${selection_rx_start}")
 string(SUBSTRING "${server_net_source}" ${selection_rx_start} ${selection_rx_length} selection_rx_block)
-require_present("${selection_rx_block}" "close(selection_tcp_fd)" "selection RX failure must close selection")
-require_present("${selection_rx_block}" "break;" "required selection RX failure must end the session")
-require_absent("${selection_rx_block}" "close(input_tcp_fd)" "selection RX failure must not directly close input")
+require_present("${selection_rx_block}" "const int failed_selection_fd = selection_tcp_fd;"
+                "selection RX failure must snapshot the failed selection fd")
+require_present("${selection_rx_block}" "close(failed_selection_fd)"
+                "selection RX failure must close only the failed selection transport")
+require_present("${selection_rx_block}" "selection_tcp_fd = -1;"
+                "selection RX failure must unbind the local selection transport")
+require_present("${selection_rx_block}" "net->selection_tcp_fd = -1;"
+                "selection RX failure must clear the shared selection binding")
+require_present("${selection_rx_block}" "display session remains active while waiting for replacement"
+                "selection RX failure must leave the display session active")
+require_absent("${selection_rx_block}" "break;"
+               "recoverable selection RX failure must not end the session")
+require_absent("${selection_rx_block}" "close(input_tcp_fd)"
+               "selection RX failure must not directly close input")
 
 read_source("src/server/wd_audio_stream.c" audio_stream_source)
 string(FIND "${audio_stream_source}" "static void* wd_audio_stream_worker" audio_worker_start)

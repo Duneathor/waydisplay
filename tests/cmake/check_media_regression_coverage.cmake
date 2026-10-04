@@ -46,6 +46,10 @@ require_source("import_any" "tests/test_vaapi_drm_prime_import.cpp"
                "DRM PRIME import diagnostic must exercise direct libva import")
 require_source("run_vpp" "tests/test_vaapi_drm_prime_vpp.cpp"
                "DRM PRIME VPP diagnostic must exercise direct libva conversion")
+require_source("classify_vpp_diagnostic" "tests/test_vaapi_drm_prime_vpp.cpp"
+               "DRM PRIME VPP diagnostic must distinguish missing prerequisites from stage failures")
+require_source("return 77;" "tests/test_vaapi_drm_prime_vpp.cpp"
+               "DRM PRIME VPP diagnostic must skip when hardware prerequisites are unavailable")
 
 require_source("kStructuredFragmentCount" "tests/fuzz_tile_reassembly.cpp"
                "tile fuzzer must synthesize a multi-fragment assembly")

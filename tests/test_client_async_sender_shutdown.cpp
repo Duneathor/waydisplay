@@ -1,5 +1,7 @@
 #include "client_async_tcp.hpp"
+#include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_selection.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -126,6 +128,82 @@ int test_teardown_does_not_hit_reused_fd() {
     return 0;
 }
 
+std::vector<uint8_t> make_selection_payload(size_t text_bytes) {
+    std::vector<uint8_t> payload(sizeof(wd_selection_payload_header) + text_bytes);
+    std::vector<uint8_t> text(text_bytes, 'x');
+    uint32_t payload_size = 0;
+    CHECK(wd_selection_payload_encode(1, 1, WD_SELECTION_MIME_TEXT_UTF8, text.data(), static_cast<uint32_t>(text.size()),
+                                      payload.data(), payload.size(), &payload_size));
+    CHECK(payload_size == payload.size());
+    return payload;
+}
+
+int test_selection_backpressure_is_nonfatal() {
+    using namespace waydisplay;
+
+    const auto payload = make_selection_payload(32);
+    const uint64_t wire_size = WD_TCP_HEADER_WIRE_SIZE + payload.size();
+    ClientAsyncTcpSender* sender = client_async_tcp_sender_create(8, wire_size - 1);
+    if (!sender)
+    {
+        return 77;
+    }
+
+    int sockets[2] = {-1, -1};
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    CHECK(client_async_tcp_try_send_message(sender, sockets[0], WD_MSG_CLIPBOARD_SET, payload.data(), payload.size()) ==
+          ClientAsyncTcpSendResult::Backpressure);
+
+    const ClientAsyncTcpSenderStats stats = client_async_tcp_sender_stats(sender);
+    CHECK(stats.overflows == 1);
+    CHECK(stats.failed == 0);
+    CHECK(!stats.fatal);
+    CHECK(stats.pending_bytes == 0);
+
+    (void)client_async_tcp_sender_destroy(sender);
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    return 0;
+}
+
+int test_selection_state_coalesces_before_capacity_rejection() {
+    using namespace waydisplay;
+
+    const uint32_t video_payload_size = static_cast<uint32_t>(sizeof(wd_video_frame_payload_header)) + TestVideoBytes;
+    const uint64_t video_wire_size = WD_TCP_HEADER_WIRE_SIZE + static_cast<uint64_t>(video_payload_size);
+    const auto selection = make_selection_payload(128);
+    const uint64_t selection_wire_size = WD_TCP_HEADER_WIRE_SIZE + selection.size();
+    ClientAsyncTcpSender* sender = client_async_tcp_sender_create(8, video_wire_size + selection_wire_size);
+    if (!sender)
+    {
+        return 77;
+    }
+
+    int sockets[2] = {-1, -1};
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    int send_buffer_size = 4096;
+    CHECK(::setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer_size, sizeof(send_buffer_size)) == 0);
+
+    std::vector<uint8_t> video(video_payload_size);
+    reinterpret_cast<wd_video_frame_payload_header*>(video.data())->data_size = TestVideoBytes;
+    CHECK(client_async_tcp_send_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, video.data(), video_payload_size));
+    CHECK(client_async_tcp_send_message(sender, sockets[0], WD_MSG_CLIPBOARD_SET, selection.data(), selection.size()));
+
+    auto replacement = selection;
+    replacement.back() = 'y';
+    CHECK(client_async_tcp_send_message(sender, sockets[0], WD_MSG_CLIPBOARD_SET, replacement.data(), replacement.size()));
+
+    const ClientAsyncTcpSenderStats live = client_async_tcp_sender_stats(sender);
+    CHECK(live.coalesced == 1);
+    CHECK(live.overflows == 0);
+    CHECK(live.pending_bytes <= video_wire_size + selection_wire_size);
+
+    (void)client_async_tcp_sender_destroy(sender);
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    return 0;
+}
+
 int test_pointer_motion_coalesces_before_capacity_rejection() {
     using namespace waydisplay;
 
@@ -189,5 +267,17 @@ int main() {
     {
         return result;
     }
+    result = test_selection_backpressure_is_nonfatal();
+    if (result != 0)
+    {
+        return result;
+    }
+    result = test_selection_state_coalesces_before_capacity_rejection();
+    if (result != 0)
+    {
+        return result;
+    }
+    CHECK(WD_CLIENT_SELECTION_TX_PENDING_BYTES >=
+          WD_TCP_HEADER_WIRE_SIZE + sizeof(wd_selection_payload_header) + WD_SELECTION_MAX_TEXT_BYTES);
     return test_pointer_motion_coalesces_before_capacity_rejection();
 }

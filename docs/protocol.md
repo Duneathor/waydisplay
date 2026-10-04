@@ -33,7 +33,7 @@ that was selected before the planned resize without re-running automatic
 content thresholds. No wire field is added for this intent; it is server-side
 session state guarded by the existing configuration and presentation epochs.
 
-Input, selection, video, and audio sockets are bound to the control session by their channel-hello payload. A channel is accepted only when its session ID and connection token match the active control connection, the channel has not already been bound, and any negotiated codec/transport fields match. Established traffic remains channel-specific; for example, primary-selection messages are never valid on the control socket.
+Input, selection, video, and audio sockets are bound to the control session by their channel-hello payload. A channel is accepted only when its session ID and connection token match the active control connection, the channel is not currently bound, and any negotiated codec/transport fields match. If an established selection socket fails, its binding is released and a replacement selection socket may reattach with the same active session ID and connection token; stale or foreign credentials remain invalid. Established traffic remains channel-specific; for example, primary-selection messages are never valid on the control socket.
 
 
 ## Protocol descriptor completeness

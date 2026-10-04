@@ -117,6 +117,33 @@ static void wd_log_tcp_channel_endpoint(const char* channel, int fd) {
     WD_LOG_INFO("%s TCP channel connected local=%s remote=%s", channel, local, remote);
 }
 
+
+static void wd_log_tcp_reader_failure(const char* channel, int fd, enum wd_tcp_reader_status status,
+                                      const struct wd_tcp_reader* reader) {
+    struct wd_tcp_reader_failure failure;
+    int                          socket_error = 0;
+    socklen_t                    socket_error_size = sizeof(socket_error);
+    char                         local[64];
+    char                         remote[64];
+
+    wd_tcp_reader_get_failure(reader, &failure);
+    if (fd < 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &socket_error_size) != 0)
+    {
+        socket_error = 0;
+    }
+    wd_format_socket_endpoint(fd, false, local, sizeof(local));
+    wd_format_socket_endpoint(fd, true, remote, sizeof(remote));
+
+    WD_LOG_WARN("%s TCP receive failed status=%s(%u) stage=%s errno=%d(%s) so_error=%d(%s) fd=%d local=%s remote=%s "
+                "header=%zu/%u payload=%u/%u message=%s(%u)",
+                channel ? channel : "unknown", wd_tcp_reader_status_name(status), (unsigned)status,
+                wd_tcp_reader_failure_stage_name(failure.stage), failure.sys_errno,
+                failure.sys_errno ? strerror(failure.sys_errno) : "none", socket_error,
+                socket_error ? strerror(socket_error) : "none", fd, local, remote, failure.header_received,
+                (unsigned)WD_TCP_HEADER_WIRE_SIZE, failure.payload_received, failure.payload_size,
+                failure.header_decoded ? wd_protocol_message_name(failure.message_type) : "undecoded", failure.message_type);
+}
+
 static bool wd_server_negotiation_should_continue(void* user_data) {
     struct wd_server* server = user_data;
     return server && wd_net_run_state_is_running(&server->net.run_state);
@@ -539,6 +566,43 @@ static bool wd_server_rotate_session_tcp_senders(struct wd_server* server) {
     wd_async_tcp_sender_destroy(retired_control_tx);
     wd_async_tcp_sender_destroy(retired_selection_tx);
     wd_async_tcp_sender_destroy(retired_video_tx);
+    pthread_mutex_unlock(&net->lock);
+    return true;
+}
+
+static bool wd_server_rotate_selection_tcp_sender(struct wd_server* server) {
+    if (!server)
+    {
+        return false;
+    }
+
+    struct wd_async_tcp_sender* replacement_selection_tx = NULL;
+    if (!wd_async_tcp_sender_create(&replacement_selection_tx, WD_SERVER_CONTROL_TX_RING_ENTRIES))
+    {
+        return false;
+    }
+    wd_async_tcp_sender_set_max_pending_bytes(replacement_selection_tx, WD_SERVER_CONTROL_TX_PENDING_BYTES);
+
+    struct wd_net_state* net = &server->net;
+    pthread_mutex_lock(&net->lock);
+    struct wd_async_tcp_sender* retired_selection_tx = net->selection_tx;
+    net->selection_tx = replacement_selection_tx;
+
+    /* Selection-channel recovery creates a new transport lifetime inside the
+     * same display session. The sender's counters and socket pin are tied to
+     * the retired transport, so reset the sampled baselines together with the
+     * sender before a replacement fd can be published. */
+    net->selection_tx_transport_failed_seen = 0;
+    net->selection_tx_queued_seen           = 0;
+    net->selection_tx_completed_seen        = 0;
+    net->selection_tx_partial_seen          = 0;
+    net->selection_tx_overflow_seen         = 0;
+
+    /* Keep destruction under net->lock for the same reason as full-session
+     * sender rotation: completion callbacks are normally reaped under this
+     * lock and the retired socket pin must be gone before an fd number can be
+     * rebound to the replacement channel. */
+    wd_async_tcp_sender_destroy(retired_selection_tx);
     pthread_mutex_unlock(&net->lock);
     return true;
 }
@@ -2176,7 +2240,7 @@ void* wd_net_thread_main(void* arg) {
                 nfds++;
             }
 
-            if ((client_video_tcp && video_tcp_fd < 0) || (client_audio_tcp && audio_tcp_fd < 0))
+            if (selection_tcp_fd < 0 || (client_video_tcp && video_tcp_fd < 0) || (client_audio_tcp && audio_tcp_fd < 0))
             {
                 listen_pfd_idx    = nfds;
                 have_listen_pfd   = true;
@@ -2203,13 +2267,33 @@ void* wd_net_thread_main(void* arg) {
 
             if (have_listen_pfd && (pfds[listen_pfd_idx].revents & POLLIN))
             {
-                int old_video_fd = video_tcp_fd;
+                int old_selection_fd = selection_tcp_fd;
+                int old_video_fd     = video_tcp_fd;
                 int old_audio_fd     = audio_tcp_fd;
 
                 const uint64_t aux_handshake_deadline_ns =
                     wd_now_ns() + (uint64_t)WD_TCP_HANDSHAKE_TIMEOUT_MS * WD_NSEC_PER_MSEC;
                 (void)wd_accept_aux_channel_fd(server, &aux_identity, &input_tcp_fd, &selection_tcp_fd,
                                                &video_tcp_fd, &audio_tcp_fd, aux_handshake_deadline_ns);
+
+                if (selection_tcp_fd >= 0 && old_selection_fd < 0)
+                {
+                    if (!wd_server_rotate_selection_tcp_sender(server))
+                    {
+                        WD_LOG_ERROR("failed to rotate selection TCP sender for replacement channel");
+                        close(selection_tcp_fd);
+                        selection_tcp_fd = -1;
+                    }
+                    else
+                    {
+                        pthread_mutex_lock(&net->lock);
+                        net->selection_tcp_fd = selection_tcp_fd;
+                        net->stats.tcp_selection_channel_accepted++;
+                        pthread_mutex_unlock(&net->lock);
+                        wd_tcp_reader_reset(&selection_reader);
+                        wd_log_tcp_channel_endpoint("replacement selection", selection_tcp_fd);
+                    }
+                }
 
                 if (video_tcp_fd >= 0 && old_video_fd < 0)
                 {
@@ -2281,10 +2365,7 @@ void* wd_net_thread_main(void* arg) {
                 }
                 else if (input_status != WD_TCP_READER_NEED_MORE)
                 {
-                    if (input_status == WD_TCP_READER_TIMED_OUT)
-                    {
-                        WD_LOG_WARN("input TCP channel frame timed out");
-                    }
+                    wd_log_tcp_reader_failure("input", input_tcp_fd, input_status, &input_reader);
                     wd_tcp_reader_reset(&input_reader);
                     close(input_tcp_fd);
                     input_tcp_fd = -1;
@@ -2373,22 +2454,20 @@ void* wd_net_thread_main(void* arg) {
                 }
                 else if (selection_status != WD_TCP_READER_NEED_MORE)
                 {
-                    if (selection_status == WD_TCP_READER_TIMED_OUT)
-                    {
-                        WD_LOG_WARN("selection TCP channel frame timed out");
-                    }
+                    const int failed_selection_fd = selection_tcp_fd;
+                    wd_log_tcp_reader_failure("selection", failed_selection_fd, selection_status, &selection_reader);
                     wd_tcp_reader_reset(&selection_reader);
-                    close(selection_tcp_fd);
+                    close(failed_selection_fd);
                     selection_tcp_fd = -1;
 
                     pthread_mutex_lock(&net->lock);
-                    if (net->selection_tcp_fd >= 0)
+                    if (net->selection_tcp_fd == failed_selection_fd)
                     {
                         net->selection_tcp_fd = -1;
                         net->stats.tcp_selection_channel_closed++;
                     }
                     pthread_mutex_unlock(&net->lock);
-                    break;
+                    WD_LOG_WARN("selection TCP channel closed; display session remains active while waiting for replacement");
                 }
             }
 
@@ -2419,10 +2498,7 @@ void* wd_net_thread_main(void* arg) {
                 }
                 else if (video_status != WD_TCP_READER_NEED_MORE)
                 {
-                    if (video_status == WD_TCP_READER_TIMED_OUT)
-                    {
-                        WD_LOG_WARN("video TCP channel frame timed out");
-                    }
+                    wd_log_tcp_reader_failure("video", video_tcp_fd, video_status, &video_reader);
                     wd_tcp_reader_reset(&video_reader);
                     close(video_tcp_fd);
                     video_tcp_fd = -1;
@@ -2461,10 +2537,7 @@ void* wd_net_thread_main(void* arg) {
                 }
                 if (control_status != WD_TCP_READER_MESSAGE)
                 {
-                    if (control_status == WD_TCP_READER_TIMED_OUT)
-                    {
-                        WD_LOG_WARN("control TCP channel frame timed out");
-                    }
+                    wd_log_tcp_reader_failure("control", tcp_fd, control_status, &control_reader);
                     break;
                 }
 

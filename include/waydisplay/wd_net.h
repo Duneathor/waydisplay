@@ -23,6 +23,26 @@ enum wd_tcp_reader_status {
     WD_TCP_READER_CANCELLED,
 };
 
+enum wd_tcp_reader_failure_stage {
+    WD_TCP_READER_STAGE_NONE = 0,
+    WD_TCP_READER_STAGE_ARGUMENT,
+    WD_TCP_READER_STAGE_HEADER,
+    WD_TCP_READER_STAGE_PAYLOAD,
+    WD_TCP_READER_STAGE_ALLOCATION,
+    WD_TCP_READER_STAGE_VALIDATION,
+    WD_TCP_READER_STAGE_POLL,
+};
+
+struct wd_tcp_reader_failure {
+    int                              sys_errno;
+    enum wd_tcp_reader_failure_stage stage;
+    size_t                           header_received;
+    uint32_t                         payload_received;
+    uint32_t                         payload_size;
+    uint16_t                         message_type;
+    bool                             header_decoded;
+};
+
 typedef bool (*wd_tcp_wait_continue_fn)(void* user_data);
 
 struct wd_tcp_message {
@@ -45,6 +65,8 @@ struct wd_tcp_reader {
     uint64_t idle_deadline_ns;
     uint64_t frame_deadline_ns;
     bool     header_decoded;
+    int                              failure_errno;
+    enum wd_tcp_reader_failure_stage failure_stage;
 };
 
 /* The reader is a single-owner state machine. NEED_MORE may be resumed
@@ -56,6 +78,9 @@ void wd_tcp_reader_reset(struct wd_tcp_reader* reader);
 void wd_tcp_reader_destroy(struct wd_tcp_reader* reader);
 bool wd_tcp_reader_has_partial_frame(const struct wd_tcp_reader* reader);
 uint64_t wd_tcp_reader_deadline_ns(const struct wd_tcp_reader* reader);
+void wd_tcp_reader_get_failure(const struct wd_tcp_reader* reader, struct wd_tcp_reader_failure* out_failure);
+const char* wd_tcp_reader_status_name(enum wd_tcp_reader_status status);
+const char* wd_tcp_reader_failure_stage_name(enum wd_tcp_reader_failure_stage stage);
 enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, int fd, uint64_t now_ns, uint64_t idle_timeout_ns,
                                                 uint64_t max_frame_lifetime_ns, struct wd_tcp_message* out_message);
 enum wd_tcp_reader_status wd_tcp_reader_wait_for_message(struct wd_tcp_reader* reader, int fd, uint64_t idle_timeout_ns,

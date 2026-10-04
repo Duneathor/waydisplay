@@ -143,8 +143,8 @@ bool configure_connected_tcp_socket(int fd, const char* label) {
 
 } // namespace
 
-ClientAsyncTcpSender* create_client_tcp_sender(const char* label) {
-    ClientAsyncTcpSender* sender = client_async_tcp_sender_create(WD_CLIENT_TCP_TX_RING_ENTRIES, WD_CLIENT_TCP_TX_PENDING_BYTES);
+ClientAsyncTcpSender* create_client_tcp_sender(const char* label, uint64_t max_pending_bytes) {
+    ClientAsyncTcpSender* sender = client_async_tcp_sender_create(WD_CLIENT_TCP_TX_RING_ENTRIES, max_pending_bytes);
     if (!sender) [[unlikely]]
     {
         WD_LOG_ERROR("failed to create io_uring TCP sender for %s channel", label ? label : "unknown");
@@ -256,14 +256,20 @@ ClientAsyncTcpSender* sender_for_fd(ClientState& state, int fd) {
     return nullptr;
 }
 
-bool client_send_tcp_message_queued(ClientState& state, int fd, uint16_t message_type, const void* payload, uint32_t payload_size) {
+ClientAsyncTcpSendResult client_try_send_tcp_message_queued(ClientState& state, int fd, uint16_t message_type, const void* payload,
+                                                            uint32_t payload_size) {
     if (fd < 0) [[unlikely]]
     {
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     ClientAsyncTcpSender* sender = sender_for_fd(state, fd);
-    return sender && client_async_tcp_send_message(sender, fd, message_type, payload, payload_size);
+    return sender ? client_async_tcp_try_send_message(sender, fd, message_type, payload, payload_size)
+                  : ClientAsyncTcpSendResult::Failed;
+}
+
+bool client_send_tcp_message_queued(ClientState& state, int fd, uint16_t message_type, const void* payload, uint32_t payload_size) {
+    return client_try_send_tcp_message_queued(state, fd, message_type, payload, payload_size) == ClientAsyncTcpSendResult::Queued;
 }
 
 bool update_async_seen(ClientState& state, ClientAsyncTcpSender* sender, ClientAsyncTcpStatsSeen& seen) {
@@ -590,7 +596,14 @@ bool open_input_tcp_socket(ClientState& state) {
     return true;
 }
 
-bool open_selection_tcp_socket(ClientState& state) {
+bool create_selection_tcp_transport(ClientState& state, int* out_fd, ClientAsyncTcpSender** out_sender) {
+    if (!out_fd || !out_sender)
+    {
+        return false;
+    }
+    *out_fd     = -1;
+    *out_sender = nullptr;
+
     int fd = connect_tcp_fd(state, "connect selection TCP");
     if (fd < 0)
     {
@@ -598,8 +611,11 @@ bool open_selection_tcp_socket(ClientState& state) {
     }
 
     wd_selection_channel_hello_payload hello{};
-    hello.session_id       = state.config.session_id;
-    hello.connection_token = state.config.connection_token;
+    {
+        std::lock_guard<std::mutex> lock(state.config_mutex);
+        hello.session_id       = state.config.session_id;
+        hello.connection_token = state.config.connection_token;
+    }
 
     if (!wd_send_tcp_message(fd, WD_MSG_SELECTION_CHANNEL_HELLO, &hello, sizeof(hello))) [[unlikely]]
     {
@@ -607,15 +623,31 @@ bool open_selection_tcp_socket(ClientState& state) {
         return false;
     }
 
-    ClientAsyncTcpSender* sender = create_client_tcp_sender("selection");
+    static_assert(WD_CLIENT_SELECTION_TX_PENDING_BYTES >=
+                  WD_TCP_HEADER_WIRE_SIZE + sizeof(wd_selection_payload_header) + WD_SELECTION_MAX_TEXT_BYTES);
+    ClientAsyncTcpSender* sender = create_client_tcp_sender("selection", WD_CLIENT_SELECTION_TX_PENDING_BYTES);
     if (!sender)
     {
         ::close(fd);
         return false;
     }
 
+    *out_fd     = fd;
+    *out_sender = sender;
+    return true;
+}
+
+bool open_selection_tcp_socket(ClientState& state) {
+    int                   fd     = -1;
+    ClientAsyncTcpSender* sender = nullptr;
+    if (!create_selection_tcp_transport(state, &fd, &sender))
+    {
+        return false;
+    }
+
     state.session.transport.selection_fd = fd;
     state.session.selection_tcp_sender   = sender;
+    state.session.selection_tcp_connected.store(true, std::memory_order_release);
     log_tcp_channel_endpoint("selection", state.session.transport.selection_fd);
     return true;
 }

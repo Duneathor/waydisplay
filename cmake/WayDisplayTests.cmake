@@ -181,6 +181,14 @@ if(WAYDISPLAY_BUILD_TESTS)
 
 
     waydisplay_add_test(
+        NAME waydisplay.vaapi_drm_prime_diagnostic_policy
+        TARGET waydisplay_test_vaapi_drm_prime_diagnostic_policy
+        SOURCES tests/test_vaapi_drm_prime_diagnostic_policy.cpp
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/tests
+        LABELS "unit;video;vaapi;drm-prime"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.video_gpu_capture_policy
         TARGET waydisplay_test_video_gpu_capture_policy
         SOURCES tests/test_video_gpu_capture_policy.c
@@ -625,6 +633,18 @@ if(WAYDISPLAY_BUILD_TESTS)
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "clipboard;lifecycle"
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.two_client_clipboard_topology
+        TARGET waydisplay_test_two_client_clipboard_topology
+        SOURCES
+            tests/test_two_client_clipboard_topology.cpp
+            src/client/selection_sync.cpp
+        INCLUDE_DIRECTORIES
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+        LABELS "clipboard;lifecycle;multi-client;regression"
     )
 
     waydisplay_add_test(
@@ -1542,6 +1562,17 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
     set_tests_properties(waydisplay.video_session_mode_transition_contract PROPERTIES
         LABELS "unit;lifecycle;client;server;video;cmake"
+        TIMEOUT 10
+    )
+
+    add_test(
+        NAME waydisplay.selection_channel_recovery_contract
+        COMMAND ${CMAKE_COMMAND}
+            -DWAYDISPLAY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_selection_channel_recovery_contract.cmake
+    )
+    set_tests_properties(waydisplay.selection_channel_recovery_contract PROPERTIES
+        LABELS "unit;cmake;clipboard;lifecycle;network"
         TIMEOUT 10
     )
 

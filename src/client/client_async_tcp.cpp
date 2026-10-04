@@ -239,6 +239,56 @@ uint64_t drop_replaceable_tail_pointer_motion_locked(ClientAsyncTcpSender* sende
     return dropped;
 }
 
+bool is_selection_state_type(uint16_t message_type) {
+    return message_type == WD_MSG_CLIPBOARD_SET || message_type == WD_MSG_PRIMARY_SET;
+}
+
+uint64_t replaceable_selection_state_bytes_locked(const ClientAsyncTcpSender* sender, int fd, uint16_t message_type) {
+    if (!sender || fd < 0 || !is_selection_state_type(message_type))
+    {
+        return 0;
+    }
+
+    uint64_t bytes = 0;
+    for (const Message* msg = sender->tail; msg; msg = msg->prev)
+    {
+        if (msg->fd != fd || !is_selection_state_type(msg->message_type))
+        {
+            break;
+        }
+        if (msg->message_type == message_type && wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
+        {
+            bytes += msg->bytes.size();
+        }
+    }
+    return bytes;
+}
+
+uint64_t drop_replaceable_selection_state_locked(ClientAsyncTcpSender* sender, int fd, uint16_t message_type) {
+    if (!sender || fd < 0 || !is_selection_state_type(message_type))
+    {
+        return 0;
+    }
+
+    uint64_t dropped = 0;
+    for (Message* msg = sender->tail; msg;)
+    {
+        Message* previous = msg->prev;
+        if (msg->fd != fd || !is_selection_state_type(msg->message_type))
+        {
+            break;
+        }
+        if (msg->message_type == message_type && wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
+        {
+            pending_remove(sender, msg);
+            delete msg;
+            dropped++;
+        }
+        msg = previous;
+    }
+    return dropped;
+}
+
 bool bind_socket_locked(ClientAsyncTcpSender* sender, int fd) {
     if (!sender || fd < 0)
     {
@@ -726,68 +776,85 @@ void client_async_tcp_sender_reap(ClientAsyncTcpSender* sender) {
     try_start_head_locked(sender);
 }
 
-bool client_async_tcp_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
-                                   uint32_t payload_size) {
+ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type,
+                                                            const void* payload, uint32_t payload_size) {
     if (!sender || fd < 0)
     {
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     std::lock_guard<std::mutex> lock(sender->mutex);
     reap_locked(sender);
     if (sender->fatal)
     {
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     if (!bind_socket_locked(sender, fd))
     {
         sender->failed++;
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     uint32_t wire_payload_size = 0;
     if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size))
     {
         sender->failed++;
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     const uint64_t total_size = static_cast<uint64_t>(WD_TCP_HEADER_WIRE_SIZE) + static_cast<uint64_t>(wire_payload_size);
     const bool coalesce_pointer_motion = message_type == WD_MSG_POINTER_EVENT && payload_size == sizeof(wd_pointer_event_payload) &&
                                          payload &&
                                          static_cast<const wd_pointer_event_payload*>(payload)->event_type == WD_POINTER_EVENT_MOTION;
-    const uint64_t replaceable_bytes = coalesce_pointer_motion
-                                           ? replaceable_tail_pointer_motion_bytes_locked(sender, fd)
-                                           : 0;
+    const bool coalesce_selection_state = is_selection_state_type(message_type);
+    uint64_t replaceable_bytes = 0;
+    if (coalesce_pointer_motion)
+    {
+        replaceable_bytes = replaceable_tail_pointer_motion_bytes_locked(sender, fd);
+    }
+    else if (coalesce_selection_state)
+    {
+        replaceable_bytes = replaceable_selection_state_bytes_locked(sender, fd, message_type);
+    }
+
     if (!wd_async_tcp_can_enqueue_after_replacing(sender->pending_bytes, replaceable_bytes, total_size,
                                                    sender->max_pending_bytes))
     {
         sender->overflows++;
-        sender->failed++;
-        return false;
+        return ClientAsyncTcpSendResult::Backpressure;
     }
 
     Message* msg = create_message(fd, message_type, payload, payload_size);
     if (!msg)
     {
         sender->failed++;
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     if (coalesce_pointer_motion)
     {
         sender->coalesced += drop_replaceable_tail_pointer_motion_locked(sender, fd);
     }
+    else if (coalesce_selection_state)
+    {
+        sender->coalesced += drop_replaceable_selection_state_locked(sender, fd, message_type);
+    }
 
     pending_add(sender, msg);
     if (!try_start_head_locked(sender) || sender->fatal)
     {
-        return false;
+        return ClientAsyncTcpSendResult::Failed;
     }
 
     sender->queued++;
-    return true;
+    return ClientAsyncTcpSendResult::Queued;
+}
+
+bool client_async_tcp_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
+                                   uint32_t payload_size) {
+    return client_async_tcp_try_send_message(sender, fd, message_type, payload, payload_size) ==
+           ClientAsyncTcpSendResult::Queued;
 }
 
 

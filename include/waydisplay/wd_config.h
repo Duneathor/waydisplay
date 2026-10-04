@@ -138,6 +138,7 @@ extern "C" {
 #define WD_SERVER_UDP_TX_RING_ENTRIES             4096u
 #define WD_CLIENT_TCP_TX_RING_ENTRIES             128u
 #define WD_CLIENT_TCP_TX_PENDING_BYTES            (1024ull * 1024ull)
+#define WD_CLIENT_SELECTION_TX_PENDING_BYTES      (4ull * 1024ull * 1024ull)
 #define WD_CLIENT_UDP_RX_RING_ENTRIES             512u
 #define WD_CLIENT_UDP_RECV_SLACK_BYTES            512u
 #define WD_CLIENT_INPUT_TIMESTAMP_HISTORY_ENTRIES 256u

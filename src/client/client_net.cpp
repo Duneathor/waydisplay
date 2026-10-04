@@ -6,6 +6,7 @@
 #include "client_async_udp.hpp"
 #include "client_config_validation.hpp"
 #include "client_receive.hpp"
+#include "selection_sync.hpp"
 #include "content_order.hpp"
 #include "video_decoder.hpp"
 #include "video_decode_queue_policy.h"
@@ -42,6 +43,10 @@
 #include <vector>
 
 namespace waydisplay {
+
+static bool flush_deferred_selection_texts(ClientState& state);
+static bool resynchronize_selection_transport(ClientState& state);
+
 namespace {
 
 constexpr size_t MAX_TILE_REPAIR_REQUEST_PAYLOAD_BYTES = WD_TCP_MAX_PAYLOAD_SIZE;
@@ -55,6 +60,7 @@ constexpr uint64_t RETRANSMIT_GRACE_MAX_NS           = WD_LINK_RETRANSMIT_INFLIG
 constexpr uint64_t MTU_PROBE_SERVER_STARTUP_DELAY_NS = WD_NET_PROBE_STARTUP_DELAY_MS * WD_NSEC_PER_MSEC;
 constexpr size_t CLIENT_VIDEO_DECODE_QUEUE_CAPACITY = WD_CLIENT_VIDEO_DECODE_INPUT_QUEUE_CAPACITY;
 constexpr size_t CLIENT_AUDIO_DECODE_QUEUE_CAPACITY = WD_CLIENT_AUDIO_DECODE_QUEUE_CAPACITY;
+constexpr uint64_t CLIENT_SELECTION_RECONNECT_INTERVAL_NS = 500u * WD_NSEC_PER_MSEC;
 
 struct DeferredVideoFeedback {
     ClientState& state;
@@ -1956,6 +1962,72 @@ const char* client_tcp_drain_result_name(ClientTcpDrainResult result) {
 
 using ClientTcpMessageHandler = bool (*)(ClientState&, wd_tcp_message&);
 
+void format_tcp_endpoint_for_failure(int fd, bool peer, char* buffer, size_t buffer_size) {
+    if (!buffer || buffer_size == 0)
+    {
+        return;
+    }
+    std::snprintf(buffer, buffer_size, "unavailable");
+    if (fd < 0)
+    {
+        std::snprintf(buffer, buffer_size, "closed");
+        return;
+    }
+
+    sockaddr_in address{};
+    socklen_t   address_size = sizeof(address);
+    const int   rc = peer ? ::getpeername(fd, reinterpret_cast<sockaddr*>(&address), &address_size)
+                          : ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &address_size);
+    if (rc != 0 || address.sin_family != AF_INET)
+    {
+        return;
+    }
+
+    char ip[INET_ADDRSTRLEN]{};
+    if (::inet_ntop(AF_INET, &address.sin_addr, ip, sizeof(ip)))
+    {
+        std::snprintf(buffer, buffer_size, "%s:%u", ip, static_cast<unsigned>(ntohs(address.sin_port)));
+    }
+}
+
+void log_tcp_reader_failure(const char* channel_name, int fd, wd_tcp_reader_status status, const wd_tcp_reader& reader) {
+    wd_tcp_reader_failure failure{};
+    wd_tcp_reader_get_failure(&reader, &failure);
+
+    int       socket_error = 0;
+    socklen_t socket_error_size = sizeof(socket_error);
+    if (fd < 0 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &socket_error_size) != 0)
+    {
+        socket_error = 0;
+    }
+
+    char local[64]{};
+    char remote[64]{};
+    format_tcp_endpoint_for_failure(fd, false, local, sizeof(local));
+    format_tcp_endpoint_for_failure(fd, true, remote, sizeof(remote));
+
+    WD_LOG_WARN("%s TCP receive failed status=%s(%u) stage=%s errno=%d(%s) so_error=%d(%s) fd=%d local=%s remote=%s "
+                "header=%zu/%u payload=%u/%u message=%s(%u)",
+                channel_name ? channel_name : "unknown", wd_tcp_reader_status_name(status), static_cast<unsigned>(status),
+                wd_tcp_reader_failure_stage_name(failure.stage), failure.sys_errno,
+                failure.sys_errno ? std::strerror(failure.sys_errno) : "none", socket_error,
+                socket_error ? std::strerror(socket_error) : "none", fd, local, remote, failure.header_received,
+                static_cast<unsigned>(WD_TCP_HEADER_WIRE_SIZE), failure.payload_received, failure.payload_size,
+                failure.header_decoded ? wd_protocol_message_name(failure.message_type) : "undecoded", failure.message_type);
+}
+
+const char* protocol_channel_name(wd_protocol_channel channel) {
+    switch (channel)
+    {
+    case WD_PROTOCOL_CHANNEL_CONTROL: return "control";
+    case WD_PROTOCOL_CHANNEL_INPUT: return "input";
+    case WD_PROTOCOL_CHANNEL_SELECTION: return "selection";
+    case WD_PROTOCOL_CHANNEL_VIDEO: return "video";
+    case WD_PROTOCOL_CHANNEL_AUDIO: return "audio";
+    default: return "unknown";
+    }
+}
+
 ClientTcpDrainResult drain_tcp_channel(ClientState& state, int fd, wd_tcp_reader& reader, wd_protocol_channel channel,
                                        ClientTcpMessageHandler handler, uint32_t max_messages) {
     for (uint32_t processed = 0; processed < max_messages; ++processed)
@@ -1968,11 +2040,12 @@ ClientTcpDrainResult drain_tcp_channel(ClientState& state, int fd, wd_tcp_reader
         }
         if (status == WD_TCP_READER_PEER_CLOSED)
         {
+            log_tcp_reader_failure(protocol_channel_name(channel), fd, status, reader);
             return ClientTcpDrainResult::PeerClosed;
         }
         if (status != WD_TCP_READER_MESSAGE)
         {
-            WD_LOG_WARN("TCP channel=%u receive failed status=%u", static_cast<unsigned>(channel), static_cast<unsigned>(status));
+            log_tcp_reader_failure(protocol_channel_name(channel), fd, status, reader);
             return ClientTcpDrainResult::Failed;
         }
 
@@ -1995,6 +2068,78 @@ ClientTcpDrainResult drain_tcp_channel(ClientState& state, int fd, wd_tcp_reader
 
 void clear_video_decode_queue(ClientState& state);
 void clear_audio_decode_queue(ClientState& state);
+
+void request_selection_transport_recovery_locked(ClientState& state) {
+    const int fd = state.session.transport.selection_fd;
+    if (fd >= 0)
+    {
+        state.session.selection_tcp_connected.store(false, std::memory_order_release);
+        (void)::shutdown(fd, SHUT_RDWR);
+    }
+}
+
+void retire_selection_transport(ClientState& state, int failed_fd) {
+    {
+        std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.async_tcp_stats_mutex);
+        if (failed_fd < 0 || state.session.transport.selection_fd != failed_fd)
+        {
+            return;
+        }
+
+        state.session.selection_tcp_connected.store(false, std::memory_order_release);
+        (void)::shutdown(failed_fd, SHUT_RDWR);
+        destroy_client_tcp_sender(state.session.selection_tcp_sender);
+        ::close(failed_fd);
+        state.session.transport.selection_fd = -1;
+        state.session.selection_tcp_seen     = ClientAsyncTcpStatsSeen{};
+    }
+
+    /* Selection messages buffered from the retired socket belong to the old
+     * transport epoch. Do not apply them after a replacement channel has
+     * already started resynchronizing state. */
+    std::lock_guard<std::mutex> selection_lock(state.selection_mutex);
+    state.pending_clipboard_text.clear();
+    state.pending_clipboard_text_valid = false;
+    state.pending_primary_text.clear();
+    state.pending_primary_text_valid = false;
+}
+
+bool reconnect_selection_transport(ClientState& state) {
+    int                   replacement_fd     = -1;
+    ClientAsyncTcpSender* replacement_sender = nullptr;
+    if (!create_selection_tcp_transport(state, &replacement_fd, &replacement_sender))
+    {
+        return false;
+    }
+
+    bool published = false;
+    {
+        std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.async_tcp_stats_mutex);
+        if (state.session.running.load(std::memory_order_acquire) && state.session.transport.selection_fd < 0 &&
+            !state.session.selection_tcp_sender)
+        {
+            state.session.transport.selection_fd = replacement_fd;
+            state.session.selection_tcp_sender   = replacement_sender;
+            state.session.selection_tcp_seen     = ClientAsyncTcpStatsSeen{};
+            state.session.selection_tcp_connected.store(true, std::memory_order_release);
+            published = true;
+        }
+    }
+
+    if (!published)
+    {
+        destroy_client_tcp_sender(replacement_sender);
+        ::close(replacement_fd);
+        return false;
+    }
+
+    WD_LOG_INFO("selection TCP replacement channel established fd=%d", replacement_fd);
+    if (!resynchronize_selection_transport(state))
+    {
+        WD_LOG_WARN("selection TCP replacement could not complete clipboard resynchronization");
+    }
+    return true;
+}
 
 void close_video_receive_channel(ClientState& state, int fd) {
     clear_video_decode_queue(state);
@@ -2183,8 +2328,12 @@ void client_network_reader_main(ClientState* state) {
     }
 
     int control_fd   = state->session.transport.control_fd;
-    int selection_fd = state->session.transport.selection_fd;
-    int video_fd     = -1;
+    int selection_fd = -1;
+    {
+        std::lock_guard<std::mutex> lock(state->session.selection_tcp_mutex);
+        selection_fd = state->session.transport.selection_fd;
+    }
+    int video_fd = -1;
     int audio_fd     = -1;
     {
         std::scoped_lock lock(state->session.video_tcp_mutex, state->session.audio_tcp_mutex);
@@ -2208,6 +2357,8 @@ void client_network_reader_main(ClientState* state) {
     wd_tcp_reader_init(&audio_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED,
                                                                       WD_PROTOCOL_SERVER_TO_CLIENT));
 
+    const char* session_exit_reason = "session-stopped";
+    uint64_t next_selection_reconnect_ns = 0;
     ClientReceiveState* udp_state = client_receive_state_create(*state);
     if (!udp_state)
     {
@@ -2218,16 +2369,41 @@ void client_network_reader_main(ClientState* state) {
     while (udp_state && state->session.running.load(std::memory_order_acquire))
     {
         const uint64_t now_ns = wd_now_ns();
-        uint64_t deadline_ns  = client_receive_udp_deadline_ns(*state, *udp_state, now_ns);
+        if (selection_fd < 0 && (next_selection_reconnect_ns == 0 || now_ns >= next_selection_reconnect_ns))
+        {
+            if (reconnect_selection_transport(*state))
+            {
+                std::lock_guard<std::mutex> lock(state->session.selection_tcp_mutex);
+                selection_fd = state->session.transport.selection_fd;
+                wd_tcp_reader_reset(&selection_reader);
+                next_selection_reconnect_ns = 0;
+            }
+            else
+            {
+                next_selection_reconnect_ns = wd_now_ns() + CLIENT_SELECTION_RECONNECT_INTERVAL_NS;
+            }
+        }
+
+        uint64_t deadline_ns = client_receive_udp_deadline_ns(*state, *udp_state, now_ns);
         include_reader_deadline(control_reader, deadline_ns);
-        include_reader_deadline(selection_reader, deadline_ns);
+        if (selection_fd >= 0)
+        {
+            include_reader_deadline(selection_reader, deadline_ns);
+        }
+        else if (next_selection_reconnect_ns != 0 && next_selection_reconnect_ns < deadline_ns)
+        {
+            deadline_ns = next_selection_reconnect_ns;
+        }
         include_reader_deadline(video_reader, deadline_ns);
         include_reader_deadline(audio_reader, deadline_ns);
 
         std::array<pollfd, 5> pfds{};
         nfds_t                nfds = 0;
-        pfds[nfds++]               = pollfd{control_fd, POLLIN, 0};
-        pfds[nfds++]               = pollfd{selection_fd, POLLIN, 0};
+        pfds[nfds++] = pollfd{control_fd, POLLIN, 0};
+        if (selection_fd >= 0)
+        {
+            pfds[nfds++] = pollfd{selection_fd, POLLIN, 0};
+        }
         if (video_fd >= 0)
         {
             pfds[nfds++] = pollfd{video_fd, POLLIN, 0};
@@ -2254,6 +2430,7 @@ void client_network_reader_main(ClientState* state) {
         if (rc < 0)
         {
             WD_LOG_ERROR("client network poll failed: %s", std::strerror(errno));
+            session_exit_reason = "poll-failed";
             break;
         }
 
@@ -2263,21 +2440,30 @@ void client_network_reader_main(ClientState* state) {
         if (control_result != ClientTcpDrainResult::Healthy)
         {
             WD_LOG_WARN("control TCP channel %s; reconnecting", client_tcp_drain_result_name(control_result));
+            session_exit_reason = "control-channel-failed";
             break;
         }
 
-        const ClientTcpDrainResult selection_result =
-            drain_tcp_channel(*state, selection_fd, selection_reader, WD_PROTOCOL_CHANNEL_SELECTION,
-                              handle_selection_tcp_message, WD_CLIENT_TCP_DRAIN_BATCH);
-        if (selection_result != ClientTcpDrainResult::Healthy)
+        if (selection_fd >= 0)
         {
-            WD_LOG_WARN("selection TCP channel %s; reconnecting", client_tcp_drain_result_name(selection_result));
-            break;
+            const ClientTcpDrainResult selection_result =
+                drain_tcp_channel(*state, selection_fd, selection_reader, WD_PROTOCOL_CHANNEL_SELECTION,
+                                  handle_selection_tcp_message, WD_CLIENT_TCP_DRAIN_BATCH);
+            if (selection_result != ClientTcpDrainResult::Healthy)
+            {
+                WD_LOG_WARN("selection TCP channel %s; recovering without reconnecting the display session",
+                            client_tcp_drain_result_name(selection_result));
+                wd_tcp_reader_reset(&selection_reader);
+                retire_selection_transport(*state, selection_fd);
+                selection_fd = -1;
+                next_selection_reconnect_ns = wd_now_ns() + CLIENT_SELECTION_RECONNECT_INTERVAL_NS;
+            }
         }
 
         if (!client_receive_udp_service(*state, *udp_state))
         {
             WD_LOG_ERROR("client UDP receive service failed");
+            session_exit_reason = "udp-receive-failed";
             break;
         }
 
@@ -2307,6 +2493,7 @@ void client_network_reader_main(ClientState* state) {
         }
     }
 
+    WD_LOG_INFO("client network reader exiting: reason=%s", session_exit_reason);
     client_receive_state_destroy(udp_state);
     wd_tcp_reader_destroy(&control_reader);
     wd_tcp_reader_destroy(&selection_reader);
@@ -2350,6 +2537,13 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     }
 
     client_selection_sync_reset(state.selection_sync);
+    {
+        std::lock_guard<std::mutex> lock(state.selection_tx_mutex);
+        state.deferred_clipboard_tx.clear();
+        state.deferred_clipboard_tx_valid = false;
+        state.deferred_primary_tx.clear();
+        state.deferred_primary_tx_valid = false;
+    }
     {
         std::lock_guard<std::mutex> lock(state.selection_mutex);
         state.pending_clipboard_text.clear();
@@ -2495,13 +2689,129 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     return true;
 }
 
+static std::string& deferred_selection_text(ClientState& state, bool primary) {
+    return primary ? state.deferred_primary_tx : state.deferred_clipboard_tx;
+}
+
+static bool& deferred_selection_valid(ClientState& state, bool primary) {
+    return primary ? state.deferred_primary_tx_valid : state.deferred_clipboard_tx_valid;
+}
+
+static ClientAsyncTcpSendResult flush_deferred_selection_locked(ClientState& state, bool primary) {
+    bool& valid = deferred_selection_valid(state, primary);
+    if (!valid)
+    {
+        return ClientAsyncTcpSendResult::Queued;
+    }
+
+    const int fd = state.session.transport.selection_fd;
+    if (fd < 0 || !state.session.selection_tcp_sender)
+    {
+        return ClientAsyncTcpSendResult::Backpressure;
+    }
+
+    const std::string& text = deferred_selection_text(state, primary);
+    std::vector<uint8_t> payload(sizeof(wd_selection_payload_header) + text.size());
+    uint32_t payload_size = 0;
+    if (!wd_selection_payload_encode(state.config.session_id, state.config.connection_token, WD_SELECTION_MIME_TEXT_UTF8,
+                                     reinterpret_cast<const uint8_t*>(text.data()), static_cast<uint32_t>(text.size()),
+                                     payload.data(), payload.size(), &payload_size))
+    {
+        return ClientAsyncTcpSendResult::Failed;
+    }
+
+    const uint16_t message_type = primary ? WD_MSG_PRIMARY_SET : WD_MSG_CLIPBOARD_SET;
+    const ClientAsyncTcpSendResult result =
+        client_try_send_tcp_message_queued(state, fd, message_type, payload.data(), payload_size);
+    if (result == ClientAsyncTcpSendResult::Queued)
+    {
+        state.stats.tcp_selection_channel_tx.fetch_add(1, std::memory_order_relaxed);
+        deferred_selection_text(state, primary).clear();
+        valid = false;
+    }
+    else if (result == ClientAsyncTcpSendResult::Failed)
+    {
+        request_selection_transport_recovery_locked(state);
+        return ClientAsyncTcpSendResult::Backpressure;
+    }
+    return result;
+}
+
+static bool flush_deferred_selection_texts(ClientState& state) {
+    std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
+    for (const bool primary : {false, true})
+    {
+        const ClientAsyncTcpSendResult result = flush_deferred_selection_locked(state, primary);
+        if (result == ClientAsyncTcpSendResult::Failed)
+        {
+            return false;
+        }
+        if (result == ClientAsyncTcpSendResult::Backpressure)
+        {
+            return true;
+        }
+    }
+    return true;
+}
+
+static ClientAsyncTcpSendResult queue_selection_request_locked(ClientState& state, uint16_t message_type) {
+    const int fd = state.session.transport.selection_fd;
+    if (fd < 0 || !state.session.selection_tcp_sender)
+    {
+        return ClientAsyncTcpSendResult::Backpressure;
+    }
+
+    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, fd, message_type, nullptr, 0);
+    if (result == ClientAsyncTcpSendResult::Failed)
+    {
+        request_selection_transport_recovery_locked(state);
+    }
+    return result;
+}
+
+static bool resynchronize_selection_transport(ClientState& state) {
+    std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
+
+    const bool replay_clipboard = state.deferred_clipboard_tx_valid;
+    const bool replay_primary   = state.deferred_primary_tx_valid;
+    const ClientSelectionRecoveryPlan plan = client_selection_recovery_plan(replay_clipboard, replay_primary);
+
+    const ClientAsyncTcpSendResult clipboard_replay = flush_deferred_selection_locked(state, false);
+    if (clipboard_replay != ClientAsyncTcpSendResult::Queued)
+    {
+        return false;
+    }
+    const ClientAsyncTcpSendResult primary_replay = flush_deferred_selection_locked(state, true);
+    if (primary_replay != ClientAsyncTcpSendResult::Queued)
+    {
+        return false;
+    }
+
+    if (plan.request_clipboard &&
+        queue_selection_request_locked(state, WD_MSG_CLIPBOARD_REQUEST) != ClientAsyncTcpSendResult::Queued)
+    {
+        return false;
+    }
+    if (plan.request_primary &&
+        queue_selection_request_locked(state, WD_MSG_PRIMARY_REQUEST) != ClientAsyncTcpSendResult::Queued)
+    {
+        return false;
+    }
+
+    WD_LOG_INFO("selection TCP resync: clipboard=%s primary=%s",
+                replay_clipboard ? "replayed-local" : "requested-server",
+                replay_primary ? "replayed-local" : "requested-server");
+    return true;
+}
+
 void client_disconnect(ClientState& state) {
     state.session.running.store(false, std::memory_order_release);
     (void)wd_client_session_begin_shutdown(&state.session.transport);
 
     {
-        std::scoped_lock lock(state.session.video_tcp_mutex, state.session.audio_tcp_mutex);
+        std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.video_tcp_mutex, state.session.audio_tcp_mutex);
         wd_client_session_shutdown_open_fds(&state.session.transport);
+        state.session.selection_tcp_connected.store(false, std::memory_order_release);
         state.session.video_tcp_connected.store(false, std::memory_order_release);
         state.session.audio_tcp_connected.store(false, std::memory_order_release);
     }
@@ -2531,11 +2841,27 @@ void client_disconnect(ClientState& state) {
 }
 
 void client_reap_async_sends(ClientState& state) {
-    std::lock_guard<std::mutex> lock(state.session.async_tcp_stats_mutex);
-    const bool control_healthy = update_async_seen(state, state.session.control_tcp_sender, state.session.control_tcp_seen);
-    const bool input_healthy = update_async_seen(state, state.session.input_tcp_sender, state.session.input_tcp_seen);
-    const bool selection_healthy = update_async_seen(state, state.session.selection_tcp_sender, state.session.selection_tcp_seen);
-    if (!control_healthy || !input_healthy || !selection_healthy)
+    bool control_healthy = true;
+    bool input_healthy = true;
+    {
+        std::lock_guard<std::mutex> lock(state.session.async_tcp_stats_mutex);
+        control_healthy = update_async_seen(state, state.session.control_tcp_sender, state.session.control_tcp_seen);
+        input_healthy = update_async_seen(state, state.session.input_tcp_sender, state.session.input_tcp_seen);
+    }
+
+    bool selection_healthy = true;
+    {
+        std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.async_tcp_stats_mutex);
+        selection_healthy = update_async_seen(state, state.session.selection_tcp_sender, state.session.selection_tcp_seen);
+        if (!selection_healthy && state.session.running.load(std::memory_order_acquire) &&
+            state.session.selection_tcp_connected.exchange(false, std::memory_order_acq_rel))
+        {
+            WD_LOG_WARN("selection TCP async sender failed; recovering the selection channel without reconnecting the display session");
+            request_selection_transport_recovery_locked(state);
+        }
+    }
+
+    if (!control_healthy || !input_healthy)
     {
         /* client_disconnect() deliberately shuts the sockets down before it
          * reaps/destroys the io_uring senders. Do not report those expected
@@ -2543,10 +2869,15 @@ void client_reap_async_sends(ClientState& state) {
         const bool was_running = state.session.running.exchange(false, std::memory_order_acq_rel);
         if (was_running)
         {
-            WD_LOG_ERROR("client io_uring TCP sender failed: control=%s input=%s selection=%s; reconnecting the session",
-                         control_healthy ? "ok" : "failed", input_healthy ? "ok" : "failed",
-                         selection_healthy ? "ok" : "failed");
+            WD_LOG_ERROR("client io_uring TCP sender failed: control=%s input=%s; reconnecting the session",
+                         control_healthy ? "ok" : "failed", input_healthy ? "ok" : "failed");
         }
+        return;
+    }
+
+    if (state.session.running.load(std::memory_order_acquire))
+    {
+        (void)flush_deferred_selection_texts(state);
     }
 }
 
@@ -2682,8 +3013,8 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
 }
 
 bool client_send_selection_text(ClientState& state, uint16_t message_type, const char* text) {
-    const int fd = state.session.transport.selection_fd;
-    if (fd < 0 || !text)
+    const bool primary = message_type == WD_MSG_PRIMARY_SET;
+    if ((message_type != WD_MSG_CLIPBOARD_SET && !primary) || !text)
     {
         return false;
     }
@@ -2694,61 +3025,64 @@ bool client_send_selection_text(ClientState& state, uint16_t message_type, const
         WD_LOG_ERROR("selection text too large: %zu bytes, max %u", text_len, WD_SELECTION_MAX_TEXT_BYTES);
         return false;
     }
-
-    std::vector<uint8_t> payload(sizeof(wd_selection_payload_header) + text_len);
-    uint32_t             payload_size = 0;
-    if (!wd_selection_payload_encode(state.config.session_id, state.config.connection_token, WD_SELECTION_MIME_TEXT_UTF8,
-                                     reinterpret_cast<const uint8_t*>(text), static_cast<uint32_t>(text_len), payload.data(),
-                                     payload.size(), &payload_size))
+    if (!wd_selection_text_is_valid(reinterpret_cast<const uint8_t*>(text), static_cast<uint32_t>(text_len)))
     {
         WD_LOG_ERROR("selection text is not valid UTF-8");
         return false;
     }
 
-    const bool ok = client_send_tcp_message_queued(state, fd, message_type, payload.data(), payload_size);
-    if (ok)
+    std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
+    std::string& deferred = deferred_selection_text(state, primary);
+    deferred.assign(text, text_len);
+    deferred_selection_valid(state, primary) = true;
+
+    const ClientAsyncTcpSendResult result = flush_deferred_selection_locked(state, primary);
+    if (result == ClientAsyncTcpSendResult::Failed)
     {
-        state.stats.tcp_selection_channel_tx.fetch_add(1, std::memory_order_relaxed);
+        return false;
     }
-    else
+    if (result == ClientAsyncTcpSendResult::Backpressure)
     {
-        state.session.running.store(false, std::memory_order_release);
+        WD_LOG_DEBUG("selection TCP queue pressure: deferred latest %s state bytes=%zu",
+                     primary ? "primary" : "clipboard", text_len);
     }
-    return ok;
+    return true;
 }
 
 static bool client_send_selection_request(ClientState& state, uint16_t message_type) {
-    const int fd = state.session.transport.selection_fd;
-    if (fd < 0)
-    {
-        return false;
-    }
-
-    const bool ok = client_send_tcp_message_queued(state, fd, message_type, nullptr, 0);
-    if (!ok)
-    {
-        state.session.running.store(false, std::memory_order_release);
-    }
-    return ok;
+    std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
+    return queue_selection_request_locked(state, message_type) == ClientAsyncTcpSendResult::Queued;
 }
 
 static bool client_send_selection_action(ClientState& state, uint16_t message_type, const void* payload, uint32_t payload_size) {
+    std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
     const int fd = state.session.transport.selection_fd;
-    if (fd < 0)
+    if (fd < 0 || !state.session.selection_tcp_sender)
     {
         return false;
     }
 
-    const bool ok = client_send_tcp_message_queued(state, fd, message_type, payload, payload_size);
-    if (ok)
+    if (message_type == WD_MSG_CLIPBOARD_PASTE || message_type == WD_MSG_PRIMARY_PASTE)
+    {
+        const bool primary = message_type == WD_MSG_PRIMARY_PASTE;
+        const ClientAsyncTcpSendResult flush_result = flush_deferred_selection_locked(state, primary);
+        if (flush_result != ClientAsyncTcpSendResult::Queued)
+        {
+            return false;
+        }
+    }
+
+    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, fd, message_type, payload, payload_size);
+    if (result == ClientAsyncTcpSendResult::Queued)
     {
         state.stats.tcp_selection_channel_tx.fetch_add(1, std::memory_order_relaxed);
+        return true;
     }
-    else
+    if (result == ClientAsyncTcpSendResult::Failed)
     {
-        state.session.running.store(false, std::memory_order_release);
+        request_selection_transport_recovery_locked(state);
     }
-    return ok;
+    return false;
 }
 
 bool client_send_clipboard_text(ClientState& state, const char* text) {

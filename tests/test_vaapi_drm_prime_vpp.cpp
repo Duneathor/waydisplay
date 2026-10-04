@@ -1,4 +1,5 @@
 #include "vaapi_drm_prime_test_common.hpp"
+#include "vaapi_drm_prime_diagnostic_policy.hpp"
 
 #include <cstdio>
 #include <string>
@@ -9,7 +10,7 @@ int main() {
 #if !defined(__linux__)
     return 77;
 #else
-    bool imported_any = false;
+    DiagnosticProgress progress{};
     const uint32_t usages[] = {
         GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR,
         GBM_BO_USE_RENDERING,
@@ -21,12 +22,14 @@ int main() {
         const std::string path = "/dev/dri/renderD" + std::to_string(index);
         if (!open_node(path, node))
             continue;
+        progress.opened_vaapi = true;
 
         for (uint32_t usage : usages)
         {
             Buffer buffer;
             if (!create_buffer(node, usage, buffer))
                 continue;
+            progress.created_bo = true;
             print_buffer(node, buffer);
 
             ImportResult imported = import_any(node, buffer);
@@ -35,7 +38,7 @@ int main() {
                 print_import_failure(imported);
                 continue;
             }
-            imported_any = true;
+            progress.imported = true;
             std::fprintf(stderr, "  import: method=%s success\n", imported.method);
 
             VppResult vpp{};
@@ -43,6 +46,7 @@ int main() {
             (void)vaDestroySurfaces(node.display, &imported.surface, 1);
             if (converted)
             {
+                progress.vpp_converted = true;
                 std::fprintf(stderr, "PASS: imported RGB dma-buf -> NV12 VPP node=%s method=%s\n",
                              node.path.c_str(), imported.method);
                 return 0;
@@ -51,12 +55,25 @@ int main() {
         }
     }
 
-    if (!imported_any)
+    switch (classify_vpp_diagnostic(progress))
     {
-        std::fprintf(stderr, "FAIL: no dma-buf reached the VPP stage because VAAPI import failed\n");
+    case DiagnosticOutcome::skip:
+        if (!progress.opened_vaapi)
+            std::fprintf(stderr, "SKIP: no DRM render node initialized as a VAAPI display\n");
+        else
+            std::fprintf(stderr, "SKIP: no single-plane GBM XRGB8888 dma-buf could be exported\n");
+        return 77;
+    case DiagnosticOutcome::fail:
+        if (!progress.imported)
+            std::fprintf(stderr, "FAIL: GBM dma-bufs were exported but neither PRIME_2 nor legacy PRIME import reached VPP\n");
+        else
+            std::fprintf(stderr, "FAIL: VAAPI dma-buf import succeeded, but RGB -> NV12 VPP failed on every candidate\n");
         return 1;
+    case DiagnosticOutcome::pass:
+        break;
     }
-    std::fprintf(stderr, "FAIL: VAAPI dma-buf import succeeded, but RGB -> NV12 VPP failed on every candidate\n");
+
+    std::fprintf(stderr, "FAIL: inconsistent DRM PRIME VPP diagnostic state\n");
     return 1;
 #endif
 }

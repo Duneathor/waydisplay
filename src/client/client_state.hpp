@@ -65,6 +65,9 @@ struct ClientSessionRuntime {
     ClientAsyncTcpSender*   input_tcp_sender     = nullptr;
     ClientAsyncTcpSender*   selection_tcp_sender = nullptr;
     ClientAsyncUdpReceiver* udp_receiver         = nullptr;
+
+    std::mutex        selection_tcp_mutex;
+    std::atomic<bool> selection_tcp_connected{false};
     ClientVideoDecoder*     video_decoder        = nullptr;
     ClientAudioPlayback*    audio_playback       = nullptr;
 
@@ -597,6 +600,11 @@ struct ClientState {
 
     std::mutex               selection_mutex;
     ClientSelectionSyncState selection_sync;
+    std::mutex               selection_tx_mutex;
+    std::string              deferred_clipboard_tx;
+    bool                     deferred_clipboard_tx_valid = false;
+    std::string              deferred_primary_tx;
+    bool                     deferred_primary_tx_valid = false;
     std::string              pending_clipboard_text;
     bool                     pending_clipboard_text_valid = false;
     std::string              pending_primary_text;

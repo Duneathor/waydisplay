@@ -152,6 +152,55 @@ void test_wait_for_message_deadline_and_cancellation() {
     wd_tcp_reader_destroy(&reader);
 }
 
+void test_reader_failure_provenance() {
+    {
+        SocketPair pair;
+        wd_tcp_reader reader{};
+        wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
+        wd_tcp_message message{};
+        CHECK(wd_tcp_reader_receive(&reader, pair.fd[1], 1, 100, 1000, &message) == WD_TCP_READER_NEED_MORE);
+        wd_tcp_reader_failure failure{};
+        wd_tcp_reader_get_failure(&reader, &failure);
+        CHECK(failure.stage == WD_TCP_READER_STAGE_NONE);
+        CHECK(failure.sys_errno == 0);
+        wd_tcp_reader_destroy(&reader);
+    }
+    {
+        int pipe_fds[2]{-1, -1};
+        CHECK(pipe2(pipe_fds, O_CLOEXEC | O_NONBLOCK) == 0);
+        wd_tcp_reader reader{};
+        wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
+        wd_tcp_message message{};
+        CHECK(wd_tcp_reader_receive(&reader, pipe_fds[0], 1, 100, 1000, &message) == WD_TCP_READER_IO_ERROR);
+        wd_tcp_reader_failure failure{};
+        wd_tcp_reader_get_failure(&reader, &failure);
+        CHECK(failure.stage == WD_TCP_READER_STAGE_HEADER);
+        CHECK(failure.sys_errno == ENOTSOCK);
+        CHECK(failure.header_received == 0);
+        wd_tcp_reader_destroy(&reader);
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+    }
+    {
+        SocketPair pair;
+        wd_tcp_reader reader{};
+        wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
+        const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
+        CHECK(write(pair.fd[0], header.data(), 1) == 1);
+        wd_tcp_message message{};
+        CHECK(wd_tcp_reader_receive(&reader, pair.fd[1], 100, 50, 1000, &message) == WD_TCP_READER_NEED_MORE);
+        CHECK(wd_tcp_reader_receive(&reader, pair.fd[1], 151, 50, 1000, &message) == WD_TCP_READER_TIMED_OUT);
+        wd_tcp_reader_failure failure{};
+        wd_tcp_reader_get_failure(&reader, &failure);
+        CHECK(failure.stage == WD_TCP_READER_STAGE_HEADER);
+        CHECK(failure.header_received == 1);
+        CHECK(failure.sys_errno == 0);
+        wd_tcp_reader_destroy(&reader);
+    }
+    CHECK(std::strcmp(wd_tcp_reader_status_name(WD_TCP_READER_IO_ERROR), "io-error") == 0);
+    CHECK(std::strcmp(wd_tcp_reader_failure_stage_name(WD_TCP_READER_STAGE_PAYLOAD), "payload") == 0);
+}
+
 void test_invalid_and_partial_frames() {
     {
         SocketPair pair;
@@ -161,6 +210,9 @@ void test_invalid_and_partial_frames() {
         CHECK(write(pair.fd[0], header.data(), header.size()) == static_cast<ssize_t>(header.size()));
         wd_tcp_message message{};
         CHECK(wd_tcp_reader_receive(&reader, pair.fd[1], 1, 100, 100, &message) == WD_TCP_READER_INVALID_FRAME);
+        wd_tcp_reader_failure failure{};
+        wd_tcp_reader_get_failure(&reader, &failure);
+        CHECK(failure.stage == WD_TCP_READER_STAGE_VALIDATION);
         wd_tcp_reader_destroy(&reader);
     }
     {
@@ -175,6 +227,11 @@ void test_invalid_and_partial_frames() {
         pair.fd[0] = -1;
         wd_tcp_message message{};
         CHECK(wd_tcp_reader_receive(&reader, pair.fd[1], 1, 100, 100, &message) == WD_TCP_READER_PEER_CLOSED);
+        wd_tcp_reader_failure failure{};
+        wd_tcp_reader_get_failure(&reader, &failure);
+        CHECK(failure.stage == WD_TCP_READER_STAGE_PAYLOAD);
+        CHECK(failure.payload_received == sizeof(partial));
+        CHECK(failure.payload_size == sizeof(wd_client_hello_payload));
         wd_tcp_reader_destroy(&reader);
     }
 }
@@ -215,6 +272,12 @@ void test_auxiliary_channel_binding() {
           WD_AUX_CHANNEL_INVALID);
 
     wd_selection_channel_hello_payload selection{p.identity.session_id, p.identity.connection_token};
+    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
+          WD_AUX_CHANNEL_SELECTION);
+    p.selection_bound = true;
+    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
+          WD_AUX_CHANNEL_INVALID);
+    p.selection_bound = false;
     CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
           WD_AUX_CHANNEL_SELECTION);
 
@@ -259,6 +322,7 @@ int main() {
     test_fragmented_hello();
     test_frame_lifetime_and_idle_timeout();
     test_wait_for_message_deadline_and_cancellation();
+    test_reader_failure_provenance();
     test_invalid_and_partial_frames();
     test_auxiliary_channel_binding();
     test_channel_dispatch_matrix();

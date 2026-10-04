@@ -45,6 +45,66 @@ bool wd_send_all(int fd, const void* data, size_t size) {
 }
 
 
+static void wd_tcp_reader_mark_failure(struct wd_tcp_reader* reader, enum wd_tcp_reader_failure_stage stage, int sys_errno) {
+    if (!reader)
+    {
+        return;
+    }
+    reader->failure_stage = stage;
+    reader->failure_errno = sys_errno;
+}
+
+static enum wd_tcp_reader_failure_stage wd_tcp_reader_current_stage(const struct wd_tcp_reader* reader) {
+    return reader && reader->header_decoded ? WD_TCP_READER_STAGE_PAYLOAD : WD_TCP_READER_STAGE_HEADER;
+}
+
+const char* wd_tcp_reader_status_name(enum wd_tcp_reader_status status) {
+    switch (status)
+    {
+    case WD_TCP_READER_NEED_MORE: return "need-more";
+    case WD_TCP_READER_MESSAGE: return "message";
+    case WD_TCP_READER_PEER_CLOSED: return "peer-closed";
+    case WD_TCP_READER_INVALID_FRAME: return "invalid-frame";
+    case WD_TCP_READER_IO_ERROR: return "io-error";
+    case WD_TCP_READER_TIMED_OUT: return "timed-out";
+    case WD_TCP_READER_CANCELLED: return "cancelled";
+    }
+    return "unknown";
+}
+
+const char* wd_tcp_reader_failure_stage_name(enum wd_tcp_reader_failure_stage stage) {
+    switch (stage)
+    {
+    case WD_TCP_READER_STAGE_NONE: return "none";
+    case WD_TCP_READER_STAGE_ARGUMENT: return "argument";
+    case WD_TCP_READER_STAGE_HEADER: return "header";
+    case WD_TCP_READER_STAGE_PAYLOAD: return "payload";
+    case WD_TCP_READER_STAGE_ALLOCATION: return "allocation";
+    case WD_TCP_READER_STAGE_VALIDATION: return "validation";
+    case WD_TCP_READER_STAGE_POLL: return "poll";
+    }
+    return "unknown";
+}
+
+void wd_tcp_reader_get_failure(const struct wd_tcp_reader* reader, struct wd_tcp_reader_failure* out_failure) {
+    if (!out_failure)
+    {
+        return;
+    }
+    memset(out_failure, 0, sizeof(*out_failure));
+    if (!reader)
+    {
+        return;
+    }
+    out_failure->sys_errno        = reader->failure_errno;
+    out_failure->stage            = reader->failure_stage;
+    out_failure->header_received  = reader->header_size;
+    out_failure->payload_received = reader->payload_received;
+    out_failure->payload_size     = reader->payload_size;
+    out_failure->message_type     = reader->message_type;
+    out_failure->header_decoded   = reader->header_decoded;
+}
+
 static void wd_tcp_reader_clear_frame(struct wd_tcp_reader* reader) {
     const uint32_t max_payload_size = reader->max_payload_size;
     memset(reader, 0, sizeof(*reader));
@@ -142,7 +202,7 @@ static void wd_tcp_reader_note_progress(struct wd_tcp_reader* reader, uint64_t n
 
 static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* reader, int fd, uint8_t* destination, size_t* received,
                                                            size_t expected, uint64_t now_ns, uint64_t idle_timeout_ns,
-                                                           uint64_t max_frame_lifetime_ns) {
+                                                           uint64_t max_frame_lifetime_ns, enum wd_tcp_reader_failure_stage stage) {
     while (*received < expected)
     {
         ssize_t count = recv(fd, destination + *received, expected - *received, MSG_DONTWAIT);
@@ -155,6 +215,7 @@ static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* 
 
         if (count == 0)
         {
+            wd_tcp_reader_mark_failure(reader, stage, 0);
             return WD_TCP_READER_PEER_CLOSED;
         }
 
@@ -168,6 +229,7 @@ static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* 
             break;
         }
 
+        wd_tcp_reader_mark_failure(reader, stage, errno);
         return WD_TCP_READER_IO_ERROR;
     }
 
@@ -176,25 +238,32 @@ static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* 
         return WD_TCP_READER_MESSAGE;
     }
 
-    return wd_tcp_reader_timed_out(reader, now_ns) ? WD_TCP_READER_TIMED_OUT : WD_TCP_READER_NEED_MORE;
+    if (wd_tcp_reader_timed_out(reader, now_ns))
+    {
+        wd_tcp_reader_mark_failure(reader, stage, 0);
+        return WD_TCP_READER_TIMED_OUT;
+    }
+    return WD_TCP_READER_NEED_MORE;
 }
 
 enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, int fd, uint64_t now_ns, uint64_t idle_timeout_ns,
                                                 uint64_t max_frame_lifetime_ns, struct wd_tcp_message* out_message) {
     if (!reader || fd < 0 || !out_message || reader->max_payload_size == 0)
     {
+        wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_ARGUMENT, EINVAL);
         return WD_TCP_READER_IO_ERROR;
     }
 
     memset(out_message, 0, sizeof(*out_message));
     if (wd_tcp_reader_has_partial_frame(reader) && wd_tcp_reader_timed_out(reader, now_ns))
     {
+        wd_tcp_reader_mark_failure(reader, wd_tcp_reader_current_stage(reader), 0);
         return WD_TCP_READER_TIMED_OUT;
     }
 
     enum wd_tcp_reader_status status = wd_tcp_reader_recv_bytes(reader, fd, reader->header_bytes, &reader->header_size,
                                                                 WD_TCP_HEADER_WIRE_SIZE, now_ns, idle_timeout_ns,
-                                                                max_frame_lifetime_ns);
+                                                                max_frame_lifetime_ns, WD_TCP_READER_STAGE_HEADER);
     if (status != WD_TCP_READER_MESSAGE)
     {
         return status;
@@ -205,6 +274,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
         struct wd_tcp_header header;
         if (!wd_tcp_header_decode(reader->header_bytes, &header))
         {
+            wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_VALIDATION, 0);
             return WD_TCP_READER_INVALID_FRAME;
         }
 
@@ -212,6 +282,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
             header.payload_size > reader->max_payload_size ||
             !wd_protocol_payload_size_is_valid(header.message_type, header.payload_size))
         {
+            wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_VALIDATION, 0);
             return WD_TCP_READER_INVALID_FRAME;
         }
 
@@ -223,6 +294,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
             reader->payload_buffer = wd_buffer_alloc_padded(reader->payload_size, WD_TCP_PAYLOAD_PADDING_BYTES);
             if (!reader->payload_buffer)
             {
+                wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_ALLOCATION, ENOMEM);
                 return WD_TCP_READER_IO_ERROR;
             }
             reader->payload = wd_buffer_data(reader->payload_buffer);
@@ -233,7 +305,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
     {
         size_t payload_received = reader->payload_received;
         status = wd_tcp_reader_recv_bytes(reader, fd, reader->payload, &payload_received, reader->payload_size, now_ns, idle_timeout_ns,
-                                          max_frame_lifetime_ns);
+                                          max_frame_lifetime_ns, WD_TCP_READER_STAGE_PAYLOAD);
         reader->payload_received = (uint32_t)payload_received;
         if (status != WD_TCP_READER_MESSAGE)
         {
@@ -243,6 +315,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
 
     if (!wd_protocol_payload_validate(reader->message_type, reader->payload, reader->payload_size))
     {
+        wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_VALIDATION, 0);
         return WD_TCP_READER_INVALID_FRAME;
     }
 
@@ -262,6 +335,7 @@ enum wd_tcp_reader_status wd_tcp_reader_wait_for_message(struct wd_tcp_reader* r
                                                          void* keep_waiting_data, struct wd_tcp_message* out_message) {
     if (!reader || fd < 0 || !out_message || poll_slice_ms == 0)
     {
+        wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_ARGUMENT, EINVAL);
         return WD_TCP_READER_IO_ERROR;
     }
 
@@ -269,12 +343,14 @@ enum wd_tcp_reader_status wd_tcp_reader_wait_for_message(struct wd_tcp_reader* r
     {
         if (keep_waiting && !keep_waiting(keep_waiting_data))
         {
+            wd_tcp_reader_mark_failure(reader, wd_tcp_reader_current_stage(reader), 0);
             return WD_TCP_READER_CANCELLED;
         }
 
         uint64_t now_ns = wd_now_ns();
         if (absolute_deadline_ns != 0 && now_ns >= absolute_deadline_ns)
         {
+            wd_tcp_reader_mark_failure(reader, wd_tcp_reader_current_stage(reader), 0);
             return WD_TCP_READER_TIMED_OUT;
         }
 
@@ -325,6 +401,7 @@ enum wd_tcp_reader_status wd_tcp_reader_wait_for_message(struct wd_tcp_reader* r
 
         if (poll_result < 0 || (poll_result > 0 && (pfd.revents & POLLNVAL) != 0))
         {
+            wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_POLL, poll_result < 0 ? errno : EBADF);
             return WD_TCP_READER_IO_ERROR;
         }
     }
