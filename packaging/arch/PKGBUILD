@@ -1,10 +1,8 @@
 # Maintainer: Local WayDisplay build
-# Local-only recipe: run makepkg -si at the checkout root.
-# Build the current working tree directly, including uncommitted edits.
-
+# Local checkout recipe. Run makepkg -si from packaging/arch/.
 pkgname=waydisplay
 pkgver=0.1.0
-pkgrel=48
+pkgrel=49
 pkgdesc='Low-latency remote Wayland display (SDL3 client and wlroots compositor)'
 arch=('x86_64')
 license=('AGPL-3.0-only')
@@ -26,26 +24,17 @@ optdepends=(
   'x264: software H.264 encoding (if supported by installed FFmpeg)'
   'x265: software H.265 encoding (if supported by installed FFmpeg)'
 )
-# No source archive: this local recipe intentionally builds the current checkout.
-# Do not publish as an AUR recipe without replacing this with pinned sources.
 source=()
 
-# makepkg parses this file before its cleanbuild / cleanup operations. Never
-# let those options remove the checkout's real src/ directory. For -C/-c,
-# configure an out-of-tree BUILDDIR in makepkg.conf (see BUILDING.md).
-if [[ ${srcdir:-} == "${startdir:-}/src" && -f "${startdir:-}/src/common/wd_time.c" ]] &&
-   (( ${CLEANBUILD:-0} || ${CLEANUP:-0} )); then
-  printf 'Refusing makepkg -C/-c: its srcdir is WayDisplay source code.\n' >&2
-  printf 'Set BUILDDIR outside the checkout before running a clean build.\n' >&2
-  return 1
-fi
+# makepkg's startdir is packaging/arch when invoked there. The source
+# checkout is two levels above it; do not use makepkg's generated srcdir.
+_repo_root="$(realpath -m "$startdir/../..")"
 
 prepare() {
-  [[ -f "$startdir/CMakeLists.txt" && -f "$startdir/LICENSE" ]] || {
-    printf "Run makepkg from the WayDisplay repository root.\n" >&2
+  [[ -f "$_repo_root/CMakeLists.txt" && -f "$_repo_root/LICENSE" && -f "$_repo_root/src/common/wd_time.c" ]] || {
+    printf 'Run makepkg from packaging/arch inside the WayDisplay checkout.\n' >&2
     return 1
   }
-  # Stop on missing optional backends rather than silently packaging only a client.
   local required=(
     liburing libzstd sdl3 wlroots-0.20
     wayland-server wayland-protocols xkbcommon pixman-1 libdrm
@@ -53,19 +42,14 @@ prepare() {
   )
   pkg-config --print-errors --exists "${required[@]}"
   pkg-config --atleast-version=0.20.0 wlroots-0.20 || {
-    printf "wlroots >= 0.20.0 is required for the server.\n" >&2
+    printf 'wlroots >= 0.20.0 is required for the server.\n' >&2
     return 1
   }
   command -v wayland-scanner >/dev/null
 }
 
-# Release defines NDEBUG in this project; its assert-based tests would be inert.
-# Build a separate Debug test tree so check() runs meaningful assertions.
 _configure_waydisplay() {
   local tree=$1 profile=$2 tests=$3
-  # INFO is the lightweight production compile-time ceiling. Use -v at
-  # runtime to show compiled-in diagnostics (including STATS/DEBUG builds).
-  # The Debug CTest tree always retains DEBUG regardless of this override.
   local release_log_level=${WAYDISPLAY_PACKAGE_LOG_LEVEL:-INFO}
   case $release_log_level in
     OFF|ERROR|WARN|INFO|STATS|DEBUG) ;;
@@ -73,20 +57,14 @@ _configure_waydisplay() {
   esac
   local -a _debug_flags=()
   if [[ $profile == Debug ]]; then
-    # Arch can define fortify via -Wp,-D_FORTIFY_SOURCE=3. GCC processes
-    # -Wp flags after ordinary -U, so explicitly undo that definition in
-    # the preprocessor as well. Debug keeps -O0/assertions; Release retains
-    # the host's fortification and optimization flags.
     _debug_flags=(
       '-DCMAKE_C_FLAGS_DEBUG=-g -U_FORTIFY_SOURCE -Wp,-U_FORTIFY_SOURCE'
       '-DCMAKE_CXX_FLAGS_DEBUG=-g -U_FORTIFY_SOURCE -Wp,-U_FORTIFY_SOURCE'
     )
   fi
   local log_level=DEBUG
-  if [[ $profile == Release ]]; then
-    log_level=$release_log_level
-  fi
-  cmake -S "$startdir" -B "$srcdir/$tree" \
+  if [[ $profile == Release ]]; then log_level=$release_log_level; fi
+  cmake -S "$_repo_root" -B "$srcdir/$tree" \
     -DWAYDISPLAY_LOG_LEVEL="$log_level" \
     -G 'Unix Makefiles' \
     -DCMAKE_C_COMPILER=gcc \
@@ -111,22 +89,18 @@ _configure_waydisplay() {
     -DWAYDISPLAY_ENABLE_VAAPI_CLIENT_DECODER=ON \
     "${_debug_flags[@]}"
 }
-
 build() {
   _configure_waydisplay build-release Release OFF
   cmake --build "$srcdir/build-release" --parallel "$(nproc)"
-
   _configure_waydisplay build-tests Debug ON
   cmake --build "$srcdir/build-tests" --parallel "$(nproc)"
 }
-
 check() {
   ctest --test-dir "$srcdir/build-tests" --output-on-failure
 }
-
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build-release"
-  install -Dm644 "$startdir/LICENSE" \
+  install -Dm644 "$_repo_root/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   test -x "$pkgdir/usr/bin/waydisplay-client"
   test -x "$pkgdir/usr/bin/waydisplay-server"

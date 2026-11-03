@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1.7
+FROM ubuntu:26.04 AS build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+ ca-certificates git build-essential cmake ninja-build meson pkg-config python3 \
+ libsdl3-dev libwayland-dev wayland-protocols libxkbcommon-dev libpixman-1-dev \
+ libdrm-dev libinput-dev libseat-dev libudev-dev libdisplay-info-dev libliftoff-dev \
+ libegl-dev libgles-dev libgbm-dev libvulkan-dev glslang-tools \
+ libxcb1-dev libxcb-composite0-dev libxcb-render0-dev libxcb-render-util0-dev \
+ libxcb-icccm4-dev libxcb-ewmh-dev libxcb-errors-dev libxcb-res0-dev libxcb-dri3-dev \
+ liblcms2-dev hwdata xwayland libzstd-dev liburing-dev libpipewire-0.3-dev \
+ libopus-dev libasound2-dev libavcodec-dev libavformat-dev libavutil-dev \
+ libswscale-dev libswresample-dev libavfilter-dev libva-dev libva-drm2 libva-x11-2 \
+ libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+ libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev \
+ libpulse-dev patchelf file binutils pax-utils dpkg-dev && rm -rf /var/lib/apt/lists/*
+ARG WLROOTS_REF=0.20.2
+ARG WAYDISPLAY_REF=main
+WORKDIR /src
+RUN if ! pkg-config --exists 'wlroots-0.20 >= 0.20.0'; then \
+ git clone --depth 1 --branch "$WLROOTS_REF" https://gitlab.freedesktop.org/wlroots/wlroots.git wlroots && \
+ meson setup wlroots/build wlroots --prefix=/opt/waydisplay-deps --buildtype=release -Dexamples=false -Dxwayland=enabled && \
+ ninja -C wlroots/build -j "$(nproc)" && ninja -C wlroots/build install; fi
+ENV PKG_CONFIG_PATH=/opt/waydisplay-deps/lib/x86_64-linux-gnu/pkgconfig:/opt/waydisplay-deps/lib/pkgconfig
+ENV CMAKE_PREFIX_PATH=/opt/waydisplay-deps
+ENV LD_LIBRARY_PATH=/opt/waydisplay-deps/lib/x86_64-linux-gnu:/opt/waydisplay-deps/lib
+COPY packaging/ubuntu/verify-deps.sh /usr/local/bin/verify-waydisplay-deps
+COPY packaging/ubuntu/bundle.sh /usr/local/bin/bundle-waydisplay
+COPY packaging/ubuntu/package-deb.sh /usr/local/bin/package-waydisplay-deb
+COPY packaging/ubuntu/build-waydisplay.sh /usr/local/bin/build-waydisplay
+COPY . /src/waydisplay
+RUN bash /usr/local/bin/build-waydisplay "$WAYDISPLAY_REF"
+ARG WAYDISPLAY_PACKAGE_VERSION=0.0.0+git
+RUN bash /usr/local/bin/bundle-waydisplay && WAYDISPLAY_PACKAGE_VERSION="$WAYDISPLAY_PACKAGE_VERSION" bash /usr/local/bin/package-waydisplay-deb
+FROM scratch AS artifacts
+COPY --from=build /export/ /
