@@ -1100,6 +1100,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     if(TARGET waydisplay_server_wlroots)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(
+                NAME waydisplay.xdg_configure_guards
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xdg_configure_guard.py
+            )
+            set_tests_properties(waydisplay.xdg_configure_guards PROPERTIES LABELS "wayland;wlroots;xdg;regression")
+        endif()
         waydisplay_add_test(
             NAME waydisplay.wlroots_scene_graph
             TARGET waydisplay_test_wlroots_scene_graph

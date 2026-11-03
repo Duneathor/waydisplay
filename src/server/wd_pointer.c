@@ -700,7 +700,7 @@ void wd_pointer_begin_resize(struct wd_server* server, struct wd_view* view, uin
                                           : WD_INPUT_BUTTON_LEFT;
     wd_cursor_set_shape(server, wd_cursor_shape_for_resize_edges(edges));
 
-    if (view->xdg_surface && view->xdg_surface->toplevel)
+    if (view->xdg_surface && view->xdg_surface->initialized && view->xdg_surface->toplevel)
     {
         wlr_xdg_toplevel_set_resizing(view->xdg_surface->toplevel, true);
     }
@@ -791,7 +791,7 @@ void wd_pointer_update_resize(struct wd_server* server) {
     view->y = new_y;
 
     wd_scene_set_view_position(view);
-    if (view->xdg_surface && view->xdg_surface->toplevel)
+    if (view->xdg_surface && view->xdg_surface->initialized && view->xdg_surface->toplevel)
     {
         wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, (uint32_t)new_width, (uint32_t)new_height);
     }
@@ -816,7 +816,8 @@ void wd_pointer_end_resize(struct wd_server* server) {
         return;
     }
 
-    if (server->resize_grab.view && server->resize_grab.view->xdg_surface && server->resize_grab.view->xdg_surface->toplevel)
+    if (server->resize_grab.view && server->resize_grab.view->xdg_surface && server->resize_grab.view->xdg_surface->initialized &&
+        server->resize_grab.view->xdg_surface->toplevel)
     {
         wlr_xdg_toplevel_set_resizing(server->resize_grab.view->xdg_surface->toplevel, false);
     }

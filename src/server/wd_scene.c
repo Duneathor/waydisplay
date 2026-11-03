@@ -1439,7 +1439,10 @@ static bool popup_commit_tracker_ensure_scene_tree(struct wd_popup_commit_tracke
 
     struct wd_view*       view  = state->view;
     struct wlr_xdg_popup* popup = state->popup;
-    if (!view || !view->server || !view->xdg_surface_tree || !popup || !popup->base || !popup->parent)
+    /* Qt file dialogs can create popups before their first commit.  Scene
+     * creation must not observe an uninitialized xdg_surface. */
+    if (!view || !view->server || !view->xdg_surface_tree || !popup || !popup->base || !popup->parent ||
+        !xdg_surface_can_configure(popup->base))
     {
         return false;
     }
@@ -1577,9 +1580,15 @@ static void popup_commit_tracker_handle_commit(struct wl_listener* listener, voi
 
     struct wd_popup_commit_tracker* state = wl_container_of(listener, state, commit);
 
-    if (state->popup && state->popup->base && state->popup->base->initial_commit)
+    if (state->popup && state->popup->base && xdg_surface_can_configure(state->popup->base))
     {
-        popup_unconstrain_now(state->view, state->popup);
+        /* A popup skipped during new_popup becomes eligible after its first
+         * commit; nested popups may also depend on this parent's tree. */
+        popup_commit_tracker_ensure_scene_tree(state);
+        if (state->popup->base->initial_commit)
+        {
+            popup_unconstrain_now(state->view, state->popup);
+        }
     }
     popup_commit_tracker_mark_dirty(state, "commit");
 }
