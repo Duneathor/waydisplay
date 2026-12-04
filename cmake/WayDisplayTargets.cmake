@@ -62,6 +62,7 @@ add_library(waydisplay_server_runtime STATIC
     src/server/wd_input_correlation.c
     src/server/wd_scene_policy.c
     src/server/wd_readback_regions.c
+    src/server/wd_readback_pixels.c
     src/server/wd_connection_identity.c
     src/server/wd_channel_binding.c
     src/server/wd_audio_ring.c

@@ -12,6 +12,7 @@
 #include "video_presentation_geometry.hpp"
 #include "sdl_input.hpp"
 #include "sdl_direct_tile_upload.hpp"
+#include "sdl_frame_texture.hpp"
 #include "window_render_policy.hpp"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_input.h"
@@ -128,7 +129,7 @@ uint32_t client_present_delay_ms(const ClientState& state, uint64_t last_present
 }
 
 void update_window_size(SDL_Window* window);
-void release_forwarded_keyboard_keys(ClientState& state);
+void release_forwarded_input_state(ClientState& state);
 
 enum class ContextMenuAction {
     Disabled,
@@ -655,7 +656,7 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
         {
             SDL_StopTextInput(window);
         }
-        release_forwarded_keyboard_keys(state);
+        release_forwarded_input_state(state);
         open_context_menu(menu, event.button.x, event.button.y);
         out_frame_dirty = true;
         return true;
@@ -772,7 +773,8 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
         return true;
     }
 
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL)
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
+        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)
     {
         return true;
     }
@@ -1131,8 +1133,8 @@ void update_window_size(SDL_Window* window) {
 }
 
 SDL_Texture* create_frame_texture(SDL_Renderer* renderer, uint32_t width, uint32_t height) {
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(width),
-                                             static_cast<int>(height));
+    SDL_Texture* texture = waydisplay::create_opaque_frame_texture(renderer, static_cast<int>(width),
+                                                                   static_cast<int>(height));
 
     if (texture)
     {
@@ -2459,6 +2461,15 @@ int run_sdl_viewer(ClientState& state) {
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
             {
                 handle_sdl_event(state, event);
+                if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && context_menu.open)
+                {
+                    if (context_menu.editing)
+                    {
+                        SDL_StopTextInput(window);
+                    }
+                    close_context_menu(context_menu);
+                    frame_dirty = true;
+                }
                 continue;
             }
 

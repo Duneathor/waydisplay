@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  libwayland-dev wayland-protocols libxkbcommon-dev libpixman-1-dev \
  libdrm-dev libinput-dev libseat-dev libudev-dev libdisplay-info-dev libliftoff-dev \
  libegl-dev libgles-dev libgbm-dev libvulkan-dev glslang-tools \
- libxcb1-dev libxcb-composite0-dev libxcb-render0-dev libxcb-render-util0-dev \
+ libxcb1-dev xcb-proto libxcb-composite0-dev libxcb-render0-dev libxcb-render-util0-dev \
  libxcb-icccm4-dev libxcb-ewmh-dev libxcb-res0-dev libxcb-dri3-dev \
  liblcms2-dev hwdata xwayland libzstd-dev liburing-dev libpipewire-0.3-dev \
  libopus-dev libasound2-dev libva-dev libva-drm2 libva-x11-2 \

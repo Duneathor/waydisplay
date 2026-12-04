@@ -1,5 +1,6 @@
 #include "waydisplay/wd_config.h"
 #include "wd_server_cli.h"
+#include "wd_renderer_policy.h"
 
 #include <arpa/inet.h>
 #include <math.h>
@@ -99,6 +100,7 @@ static void test_parse_defaults(void) {
     CHECK(options.output_scale == WD_SERVER_DEFAULT_OUTPUT_SCALE);
     CHECK(strcmp(options.app_command, WD_SERVER_DEFAULT_APP_COMMAND) == 0);
     CHECK(strcmp(options.renderer_name, WD_SERVER_DEFAULT_RENDERER) == 0);
+    CHECK(!options.renderer_explicit);
     CHECK(strcmp(options.video_encoder_backend, WD_SERVER_DEFAULT_VIDEO_ENCODER_BACKEND) == 0);
     struct in_addr expected_listen_address;
     CHECK(inet_pton(AF_INET, WD_SERVER_DEFAULT_LISTEN_IPV4, &expected_listen_address) == 1);
@@ -117,7 +119,45 @@ static void test_retained_arguments(void) {
     CHECK(options.display_width == 1920 && options.display_height == 1080);
     CHECK(options.output_scale == 1.25);
     CHECK(strcmp(options.renderer_name, "vulkan") == 0);
+    CHECK(options.renderer_explicit);
     CHECK(strcmp(options.video_encoder_backend, "software") == 0);
+}
+
+static void test_renderer_environment(void) {
+    char* defaults[] = {MUTABLE_ARG("server")};
+    char* automatic[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("auto")};
+    char* pixman[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("pixman")};
+    char* gles2[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("gles2")};
+    struct wd_server_cli_options options;
+
+    CHECK(setenv("WLR_RENDERER", "pixman", 1) == 0);
+    CHECK(parse_args(1, defaults, &options) == WD_SERVER_CLI_OK);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") && strcmp(getenv("WLR_RENDERER"), "pixman") == 0);
+
+    CHECK(parse_args(3, gles2, &options) == WD_SERVER_CLI_OK);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") && strcmp(getenv("WLR_RENDERER"), "gles2") == 0);
+
+    CHECK(parse_args(3, pixman, &options) == WD_SERVER_CLI_OK);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") && strcmp(getenv("WLR_RENDERER"), "pixman") == 0);
+
+    CHECK(parse_args(3, automatic, &options) == WD_SERVER_CLI_OK);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") == NULL);
+
+    CHECK(parse_args(1, defaults, &options) == WD_SERVER_CLI_OK);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") == NULL);
+
+    CHECK(setenv("WLR_RENDERER", "auto", 1) == 0);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") == NULL);
+
+    CHECK(setenv("WLR_RENDERER", "", 1) == 0);
+    CHECK(wd_server_cli_apply_renderer(&options) == 0);
+    CHECK(getenv("WLR_RENDERER") == NULL);
 }
 
 static void test_verbose(void) {
@@ -182,6 +222,21 @@ static void test_help_and_errors(void) {
     CHECK(parse_args(3, invalid_size, &options) == WD_SERVER_CLI_ERROR);
 }
 
+static void test_renderer_video_encoder_policy(void) {
+    const char* automatic[] = {NULL, "", "auto"};
+    for (size_t i = 0; i < sizeof(automatic) / sizeof(automatic[0]); ++i)
+    {
+        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], true), "software") == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], false), "auto") == 0);
+    }
+    const char* explicit_modes[] = {"software", "vaapi", "off"};
+    for (size_t i = 0; i < sizeof(explicit_modes) / sizeof(explicit_modes[0]); ++i)
+    {
+        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], true), explicit_modes[i]) == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], false), explicit_modes[i]) == 0);
+    }
+}
+
 int main(void) {
     test_u16_parsing();
     test_size_parsing();
@@ -190,8 +245,10 @@ int main(void) {
     test_tile_grid_overflow_checks();
     test_parse_defaults();
     test_retained_arguments();
+    test_renderer_environment();
     test_verbose();
     test_encoder_modes();
+    test_renderer_video_encoder_policy();
     test_removed_arguments();
     test_help_and_errors();
     return 0;

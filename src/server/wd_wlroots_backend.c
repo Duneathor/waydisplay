@@ -2,6 +2,7 @@
 
 #include <drm_fourcc.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/render/gles2.h>
 #include <wlr/render/pixman.h>
 #include <wlr/render/vulkan.h>
@@ -49,7 +50,7 @@ static void output_handle_destroy(struct wl_listener* listener, void* data) {
     server->scene_output = NULL;
 }
 
-bool wd_wlroots_init(struct wd_server* server) {
+bool wd_wlroots_init_renderer(struct wd_server* server) {
     server->display = wl_display_create();
     if (!server->display)
     {
@@ -64,25 +65,69 @@ bool wd_wlroots_init(struct wd_server* server) {
         return false;
     }
 
-    server->renderer = wlr_renderer_autocreate(server->backend);
-    if (!server->renderer)
+    const char* requested = getenv("WLR_RENDERER");
+    const bool automatic = !requested || requested[0] == '\0' || strcmp(requested, "auto") == 0;
+    const bool pixman_requested = !automatic && strcmp(requested, "pixman") == 0;
+
+    /* Pixman does not need an EGL device or a DRM render node. Do not ask
+     * wlroots to discover a GPU when the software renderer was requested. */
+    server->renderer = pixman_requested ? wlr_pixman_renderer_create() : wlr_renderer_autocreate(server->backend);
+    if (server->renderer)
     {
+        server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+    }
+
+    /* A DRM node may exist even when the VM exposes no usable 3D device.
+     * Retry with a CPU renderer before publishing any renderer globals. */
+    if (automatic && !server->allocator && (!server->renderer || !wlr_renderer_is_pixman(server->renderer)))
+    {
+        WD_LOG_WARN("automatic renderer/allocator initialization failed; retrying with pixman");
+        if (server->renderer)
+        {
+            wlr_renderer_destroy(server->renderer);
+        }
+        server->renderer = wlr_pixman_renderer_create();
+        if (server->renderer)
+        {
+            server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+        }
+    }
+
+    if (!server->renderer || !server->allocator)
+    {
+        WD_LOG_ERROR("failed to initialize wlroots renderer/allocator (requested=%s)", automatic ? "auto" : requested);
+        if (server->renderer)
+        {
+            wlr_renderer_destroy(server->renderer);
+            server->renderer = NULL;
+        }
         return false;
     }
 
     WD_LOG_INFO("wlroots renderer: active=%s requested=%s", wd_wlroots_renderer_name(server->renderer),
-                getenv("WLR_RENDERER") ? getenv("WLR_RENDERER") : "auto");
+                automatic ? "auto" : requested);
 
+#if WAYDISPLAY_ENABLE_XWAYLAND
+    /* Xwayland is lazy and may start (or restart) after initialization.
+     * Keep this setting in the server environment for its entire lifetime. */
+    if (server->enable_xwayland && wlr_renderer_is_pixman(server->renderer))
+    {
+        if (setenv("XWAYLAND_NO_GLAMOR", "1", 1) != 0)
+        {
+            WD_LOG_ERROR("failed to configure software Xwayland");
+            return false;
+        }
+        WD_LOG_INFO("Xwayland: software rendering requested (XWAYLAND_NO_GLAMOR=1; runtime not yet verified)");
+    }
+#endif
+
+    return true;
+}
+
+bool wd_wlroots_init(struct wd_server* server) {
     if (!wlr_renderer_init_wl_display(server->renderer, server->display))
     {
         WD_LOG_ERROR("failed to initialize renderer globals for Wayland display");
-        return false;
-    }
-
-    server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
-
-    if (!server->allocator)
-    {
         return false;
     }
 

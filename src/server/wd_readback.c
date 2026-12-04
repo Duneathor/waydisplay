@@ -3,45 +3,20 @@
 #include "wd_server_internal.h"
 #include "wd_stream_pipeline_internal.h"
 #include "wd_readback_regions.h"
+#include "wd_readback_pixels.h"
 #include "wd_gpu_capture.h"
 #include "video_gpu_capture_policy.h"
 #include "video_gpu_capture_runtime_policy.h"
 
 #include <drm_fourcc.h>
 #include <string.h>
+#include <wlr/render/pixman.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_damage_ring.h>
 
-static uint32_t xrgb_from_pixel(uint32_t pixel, uint32_t format) {
-    switch (format)
-    {
-    case DRM_FORMAT_XRGB8888:
-        return pixel | 0xff000000u;
-
-    case DRM_FORMAT_ARGB8888:
-        return pixel | 0xff000000u;
-
-    case DRM_FORMAT_XBGR8888: {
-        uint32_t r = pixel & 0x000000ffu;
-        uint32_t g = pixel & 0x0000ff00u;
-        uint32_t b = pixel & 0x00ff0000u;
-        return 0xff000000u | (r << 16) | g | (b >> 16);
-    }
-
-    case DRM_FORMAT_ABGR8888: {
-        uint32_t r = pixel & 0x000000ffu;
-        uint32_t g = pixel & 0x0000ff00u;
-        uint32_t b = pixel & 0x00ff0000u;
-        return 0xff000000u | (r << 16) | g | (b >> 16);
-    }
-
-    default:
-        return 0xff000000u;
-    }
-}
-
-static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct wlr_buffer* buffer, int read_width, int read_height,
-                                                uint32_t* destination) {
-    if (!server || !buffer || !destination || read_width <= 0 || read_height <= 0)
+static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct wlr_buffer* buffer,
+                                             uint32_t* destination) {
+    if (!server || !buffer || !destination)
     {
         return false;
     }
@@ -55,15 +30,17 @@ static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct w
         return false;
     }
 
-    bool ok = false;
-
+    enum wd_readback_pixel_layout layout;
     switch (format)
     {
     case DRM_FORMAT_XRGB8888:
     case DRM_FORMAT_ARGB8888:
+        layout = WD_READBACK_RGB8888;
+        break;
+
     case DRM_FORMAT_XBGR8888:
     case DRM_FORMAT_ABGR8888:
-        ok = true;
+        layout = WD_READBACK_BGR8888;
         break;
 
     default: {
@@ -74,42 +51,14 @@ static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct w
         {
             WD_LOG_ERROR("data-ptr readback unsupported DRM format 0x%08x", format);
         }
-        break;
+        wlr_buffer_end_data_ptr_access(buffer);
+        return false;
     }
     }
 
-    if (ok)
-    {
-        int copy_width  = read_width;
-        int copy_height = read_height;
-
-        if (copy_width > buffer->width)
-        {
-            copy_width = buffer->width;
-        }
-
-        if (copy_height > buffer->height)
-        {
-            copy_height = buffer->height;
-        }
-
-        if (copy_width < (int)server->display_width || copy_height < (int)server->display_height)
-        {
-            memset(destination, 0, server->framebuffer_bytes);
-        }
-
-        for (int y = 0; y < copy_height; ++y)
-        {
-            const uint32_t* src = (const uint32_t*)((const uint8_t*)data + (size_t)y * stride);
-            uint32_t*       dst = destination + (size_t)y * server->display_width;
-
-            for (int x = 0; x < copy_width; ++x)
-            {
-                dst[x] = xrgb_from_pixel(src[x], format);
-            }
-        }
-    }
-
+    const bool ok = wd_readback_copy_pixels(destination, server->framebuffer_bytes,
+                                            server->display_width, server->display_height,
+                                            data, stride, buffer->width, buffer->height, layout);
     wlr_buffer_end_data_ptr_access(buffer);
     return ok;
 }
@@ -201,7 +150,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
      * before committing the wlroots output state. Tile ownership and every
      * unsupported GPU path continue through the existing CPU readback below. */
     wd_frame_reset(&server->captured_video_frame);
-    const bool gpu_capture_requested = wd_stream_video_gpu_capture_needed(server);
+    const bool gpu_capture_requested = !wlr_renderer_is_pixman(server->renderer) && wd_stream_video_gpu_capture_needed(server);
     if (gpu_capture_requested)
     {
         pthread_mutex_lock(&server->net.lock);
@@ -273,7 +222,18 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     memcpy(readback, server->framebuffer_xrgb8888, server->framebuffer_bytes);
     if (full_readback && (full_read_width < (int)server->display_width || full_read_height < (int)server->display_height))
     {
-        memset(readback, 0, server->framebuffer_bytes);
+        wd_readback_clear_pixels(readback, server->framebuffer_bytes / sizeof(*readback));
+    }
+
+    /* Pixman has already composited into CPU-accessible storage. Read that
+     * buffer directly instead of importing it as another texture. The copy
+     * also makes the X byte opaque for older clients using ARGB textures. */
+    if (wlr_renderer_is_pixman(server->renderer) &&
+        readback_buffer_data_ptr_xrgb8888(server, state.buffer, readback))
+    {
+        cpu_capture_ready = true;
+        result = WD_RENDER_RESULT_FRAME;
+        goto commit_only;
     }
 
     struct wlr_texture* texture = wlr_texture_from_buffer(server->renderer, state.buffer);
@@ -282,7 +242,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     {
         static uint64_t last_log_ns = 0;
 
-        if (readback_buffer_data_ptr_xrgb8888(server, state.buffer, full_read_width, full_read_height, readback))
+        if (readback_buffer_data_ptr_xrgb8888(server, state.buffer, readback))
         {
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
             ++server->compositor_capture.buffer_data_fallbacks;
@@ -335,6 +295,14 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
             readback_ok = false;
             break;
         }
+
+        /* XRGB8888 has no alpha channel. Canonicalize the padding byte for
+         * compatibility with older clients and deterministic tile hashing. */
+        for (int y = region->y; y < region->y + region->height; ++y)
+        {
+            uint32_t* row = readback + (size_t)y * server->display_width + region->x;
+            wd_readback_normalize_pixels(row, (size_t)region->width);
+        }
     }
 
     if (!readback_ok)
@@ -345,7 +313,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
          * Try the buffer data-ptr path as a complete fallback before failing
          * the capture. It writes only scratch storage, so failed retries cannot
          * expose a partially updated live framebuffer. */
-        if (readback_buffer_data_ptr_xrgb8888(server, state.buffer, full_read_width, full_read_height, readback))
+        if (readback_buffer_data_ptr_xrgb8888(server, state.buffer, readback))
         {
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
             ++server->compositor_capture.buffer_data_fallbacks;
@@ -397,6 +365,13 @@ commit_only:
     }
 
 out:
+    /* Building a scene state rotates the damage ring before the backend
+     * commits it. A failed capture or commit must invalidate that history. */
+    if (result == WD_RENDER_RESULT_ERROR)
+    {
+        wlr_damage_ring_add_whole(&server->scene_output->damage_ring);
+        wlr_output_schedule_frame(server->output);
+    }
     wlr_output_state_finish(&state);
 
     return result;

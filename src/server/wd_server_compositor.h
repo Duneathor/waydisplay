@@ -19,6 +19,8 @@ struct wlr_surface;
  * explicitly documented otherwise. wd_server_request_full_refresh() is the
  * cross-thread exception and is safe to call from any server thread. */
 
+/* Select renderer before network/encoder initialization; publish globals later. */
+bool wd_wlroots_init_renderer(struct wd_server* server);
 bool wd_wlroots_init(struct wd_server* server);
 bool wd_wlroots_start(struct wd_server* server);
 bool wd_wlroots_create_headless_output(struct wd_server* server);

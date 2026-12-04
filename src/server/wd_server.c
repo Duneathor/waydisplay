@@ -9,6 +9,7 @@
 #include "wd_audio_stream.h"
 #include "wd_dirty_region_scheduler.h"
 #include "wd_stream_pipeline_internal.h"
+#include "wd_renderer_policy.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -19,6 +20,8 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wlr/render/pixman.h>
+#include <wlr/types/wlr_damage_ring.h>
 
 static struct wd_server*     g_server_for_signal   = NULL;
 static volatile sig_atomic_t g_terminate_requested = 0;
@@ -210,6 +213,12 @@ static bool server_spawn_app_command(struct wd_server* server, const char* comma
     WD_ADD_ENV("SDL_VIDEODRIVER", "wayland", WD_PROCESS_ENV_SET);
     WD_ADD_ENV("CLUTTER_BACKEND", "wayland", WD_PROCESS_ENV_SET);
     WD_ADD_ENV("MOZ_ENABLE_WAYLAND", "1", WD_PROCESS_ENV_SET);
+    if (wlr_renderer_is_pixman(server->renderer))
+    {
+        /* Apply to both startup and remotely launched apps, not the host session.
+         * An explicit application environment setting remains authoritative. */
+        WD_ADD_ENV("LIBGL_ALWAYS_SOFTWARE", "1", WD_PROCESS_ENV_SET_IF_ABSENT);
+    }
 
     if (audio_routing.enabled)
     {
@@ -335,6 +344,13 @@ static void server_apply_pending_compositor_requests(struct wd_server* server) {
     {
         wd_server_mark_scene_dirty(server);
         server->framebuffer_shadow_valid = false;
+        /* Tile invalidation alone does not invalidate the wlroots render
+         * buffers. A post-resize refresh must capture a real new frame. */
+        if (server->scene_output && server->output)
+        {
+            wlr_damage_ring_add_whole(&server->scene_output->damage_ring);
+            wlr_output_schedule_frame(server->output);
+        }
     }
 }
 
@@ -1688,7 +1704,6 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
     server->scene_dirty = true;
 
     server->startup_command       = config->app_command;
-    server->video_encoder_backend = config->video_encoder_backend;
     server->output_scale          = config->output_scale;
     server->output_refresh_mhz =
         (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
@@ -1723,6 +1738,18 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
         server->framebuffer_shadow_xrgb8888 = NULL;
         return false;
     }
+
+    /* Resolve the actual renderer before creating the encoder or starting any
+     * worker that probes VAAPI. Explicit video encoder choices remain independent. */
+    if (!wd_wlroots_init_renderer(server))
+    {
+        return false;
+    }
+    server->video_encoder_backend = wd_renderer_video_encoder_backend(
+        config->video_encoder_backend, wlr_renderer_is_pixman(server->renderer));
+    WD_LOG_INFO("video encoder: requested=%s selected=%s",
+                config->video_encoder_backend && config->video_encoder_backend[0] ? config->video_encoder_backend : "auto",
+                server->video_encoder_backend);
 
     if (!wd_net_init(server, config->tcp_port, config->listen_address))
     {
@@ -1978,6 +2005,9 @@ struct wd_server* wd_server_create(const struct wd_server_config* config) {
         return NULL;
     }
 
+    /* Renderer initialization diagnostics are needed before the server runs. */
+    wlr_log_init(wd_log_is_verbose() ? WLR_INFO : WLR_ERROR, NULL);
+
     if (!wd_server_init(server, config))
     {
         wd_server_destroy(server);
@@ -1998,9 +2028,6 @@ void wd_server_free(struct wd_server* server) {
 }
 
 int wd_server_run(struct wd_server* server) {
-/* Keep wlroots' own surface/buffer DEBUG chatter off even in -v mode. */
-    wlr_log_init(wd_log_is_verbose() ? WLR_INFO : WLR_ERROR, NULL);
-
     g_server_for_signal   = server;
     g_terminate_requested = 0;
 

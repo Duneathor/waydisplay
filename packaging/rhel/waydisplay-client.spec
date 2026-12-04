@@ -1,0 +1,161 @@
+%global sdl_version 3.4.2
+%global opt_prefix /opt/waydisplay
+%global private_libdir %{opt_prefix}/lib64
+%global _build_id_links none
+%global __provides_exclude_from ^%{private_libdir}/.*$
+%global __requires_exclude ^(libSDL3[.]so[.].*|@BUNDLE_REQUIRES@)$
+
+Name:           waydisplay-client
+Version:        0.1.0
+Release:        7%{?dist}
+Summary:        Low-latency remote Wayland display client
+License:        AGPL-3.0-only AND Zlib AND @BUNDLE_LICENSES@
+URL:            https://github.com/Duneathor/waydisplay
+Source0:        waydisplay-%{version}.tar.gz
+Source1:        https://github.com/libsdl-org/SDL/releases/download/release-%{sdl_version}/SDL3-%{sdl_version}.tar.gz
+Source2:        ffmpeg-runtime.tar.gz
+ExclusiveArch:  x86_64
+
+BuildRequires:  gcc, gcc-c++, cmake >= 3.20, make, pkgconf-pkg-config
+BuildRequires:  binutils, patchelf, tar, gzip
+BuildRequires:  liburing-devel, libzstd-devel, opus-devel
+# Select RPM Fusion explicitly: EPEL ffmpeg-free may omit H.264/HEVC.
+BuildRequires:  ffmpeg-devel >= 7.1, ffmpeg-devel < 8
+# FFmpeg links against the OpenH264 ABI, but uses native H.264 decoding here.
+BuildRequires:  noopenh264
+BuildRequires:  pkgconfig(libavcodec) >= 61, pkgconfig(libavutil) >= 59, pkgconfig(libswscale) >= 8
+BuildRequires:  alsa-lib-devel, pulseaudio-libs-devel
+BuildRequires:  libX11-devel, libXext-devel, libXcursor-devel, libXi-devel
+BuildRequires:  libXrandr-devel, libXfixes-devel, libXScrnSaver-devel, libXinerama-devel
+BuildRequires:  libXtst-devel
+BuildRequires:  libxkbcommon-devel, libglvnd-devel
+BuildRequires:  vulkan-headers, vulkan-loader-devel
+BuildRequires:  systemd-devel, dbus-devel
+Requires:       vulkan-loader
+Requires:       (xorg-x11-server-Xwayland if gnome-shell)
+Requires(post): systemd
+Recommends:     mesa-vulkan-drivers
+Provides:       bundled(SDL3) = %{sdl_version}
+
+%description
+WayDisplay SDL3 client with tile streaming and Opus audio. SDL3 is bundled
+privately under /opt/waydisplay, along with FFmpeg runtime libraries copied
+from EL9 RPMs. Software video decoding is enabled; available
+codecs are negotiated at runtime. The compositor, encoders and VAAPI
+client hardware decoding are not built.
+
+%prep
+%setup -q -n waydisplay-%{version} -a 1 -a 2
+
+%build
+export CC=gcc CXX=g++
+export CFLAGS="%{optflags}" CXXFLAGS="%{optflags}"
+export LDFLAGS="%{?build_ldflags} -Wl,--disable-new-dtags"
+deps="$PWD/.client-deps"
+cmake -S SDL3-%{sdl_version} -B sdl-build \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$deps" \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
+    -DSDL_X11=ON -DSDL_WAYLAND=OFF -DSDL_VULKAN=ON -DSDL_RENDER_VULKAN=ON \
+    -DSDL_X11_SHARED=OFF -DSDL_ALSA_SHARED=OFF -DSDL_PULSEAUDIO_SHARED=OFF \
+    -DSDL_PIPEWIRE=OFF
+cmake --build sdl-build --parallel %{_smp_build_ncpus}
+cmake --install sdl-build
+export PKG_CONFIG_PATH="$deps/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+for module in sdl3 opus liburing libzstd libavcodec libavutil libswscale; do
+    pkg-config --exists "$module" || { echo "Missing $module" >&2; exit 1; }
+done
+cmake -S . -B client-build \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{opt_prefix} \
+    -DCMAKE_INSTALL_LIBDIR=%{_lib} -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib64' \
+    -DWAYDISPLAY_BUILD_CLIENT_SDL=ON -DWAYDISPLAY_BUILD_WLROOTS_SERVER=OFF \
+    -DWAYDISPLAY_BUILD_TESTS=ON -DWAYDISPLAY_RUN_TESTS_ON_BUILD=OFF \
+    -DWAYDISPLAY_REQUIRE_CODEC_TESTS=ON \
+    -DWAYDISPLAY_ENABLE_XWAYLAND=OFF -DWAYDISPLAY_ENABLE_AUDIO=ON \
+    -DWAYDISPLAY_ENABLE_H264_SERVER_ENCODER=OFF \
+    -DWAYDISPLAY_ENABLE_H265_SERVER_ENCODER=OFF \
+    -DWAYDISPLAY_ENABLE_AV1_SERVER_ENCODER=OFF \
+    -DWAYDISPLAY_ENABLE_H264_CLIENT_DECODER=ON \
+    -DWAYDISPLAY_ENABLE_H265_CLIENT_DECODER=ON \
+    -DWAYDISPLAY_ENABLE_AV1_CLIENT_DECODER=ON \
+    -DWAYDISPLAY_ENABLE_VAAPI_CLIENT_DECODER=OFF
+cmake --build client-build --target waydisplay_client_sdl waydisplay_test_video_decoder waydisplay_test_sdl_direct_tile_upload_runtime --parallel %{_smp_build_ncpus}
+
+%install
+DESTDIR="%{buildroot}" cmake --install client-build --component Runtime
+# EL9 toolchain specs can produce DT_RUNPATH despite --disable-new-dtags.
+# Normalize the installed executable before RPM debug/strip processing:
+# DT_RPATH is needed for the bundled FFmpeg libraries' indirect dependencies.
+patchelf --force-rpath --set-rpath '$ORIGIN/../lib64' \
+    "%{buildroot}%{opt_prefix}/bin/waydisplay-client"
+install -d "%{buildroot}%{private_libdir}"
+cp -a .client-deps/lib/libSDL3.so.* "%{buildroot}%{private_libdir}/"
+cp -a ffmpeg-runtime/lib/. "%{buildroot}%{private_libdir}/"
+install -d "%{buildroot}%{_bindir}"
+ln -s %{opt_prefix}/bin/waydisplay-client "%{buildroot}%{_bindir}/waydisplay-client"
+cp SDL3-%{sdl_version}/LICENSE.txt SDL3-LICENSE.txt
+install -D -m 0644 packaging/rhel/waydisplay-io-uring.conf \
+    "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
+
+%check
+private="%{buildroot}%{private_libdir}"
+unset LD_LIBRARY_PATH
+client="%{buildroot}%{opt_prefix}/bin/waydisplay-client"
+test -x "$client"
+test ! -e "%{buildroot}%{opt_prefix}/bin/waydisplay-server"
+test "$(readlink "%{buildroot}%{_bindir}/waydisplay-client")" = %{opt_prefix}/bin/waydisplay-client
+readelf -d "$client" > client-dynamic.txt
+cat client-dynamic.txt
+grep '(RPATH)' client-dynamic.txt | grep -F '[$ORIGIN/../lib64]'
+if grep -F '(RUNPATH)' client-dynamic.txt; then
+    echo 'Unexpected DT_RUNPATH in installed client' >&2
+    exit 1
+fi
+# Verify the installed client's own RPATH without LD_LIBRARY_PATH masking it.
+ldd "$client" > client-ldd.txt
+cat client-ldd.txt
+check_private_resolution() {
+    if grep -F 'not found' "$1"; then exit 1; fi
+    while read -r soname arrow path rest; do
+        if [ "$arrow" = '=>' ] && [ -e "$private/$soname" ]; then
+            test "$(realpath "$path")" = "$(realpath "$private/$soname")" || exit 1
+        fi
+    done < "$1"
+}
+check_private_resolution client-ldd.txt
+for lib in libavcodec libavutil libswscale libSDL3; do
+    grep -F "$lib.so." client-ldd.txt
+done
+# Verify each private DSO's full dependency closure, including indirect codecs.
+for lib in ffmpeg-runtime/lib/*; do
+    test -L "$lib" && continue
+    LD_LIBRARY_PATH="$private" ldd "$private/$(basename "$lib")" > runtime-ldd.txt
+    check_private_resolution runtime-ldd.txt
+done
+# Run the real software decoder fixture test, not just a library presence
+# check. Both H.264 and HEVC must be present and pass their fixtures.
+LD_LIBRARY_PATH="$private" client-build/waydisplay_test_video_decoder --require-h264-hevc
+# Verify that the production tile texture ignores the XRGB padding byte.
+LD_LIBRARY_PATH="$private" client-build/waydisplay_test_sdl_direct_tile_upload_runtime
+grep -Fx 'kernel.io_uring_disabled = 0' "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
+"$client" --help
+
+%post
+# Apply only the packaged setting, honoring the normal sysctl.d precedence.
+# Chroots/containers may expose a read-only /proc/sys; do not fail the install.
+if [ -e /proc/sys/kernel/io_uring_disabled ]; then
+    /usr/lib/systemd/systemd-sysctl --prefix=/kernel/io_uring_disabled || \
+        echo 'WayDisplay: unable to apply io_uring policy; check host sysctl configuration.' >&2
+fi
+
+%files
+%license LICENSE SDL3-LICENSE.txt ffmpeg-runtime/licenses/
+%doc README.md BUILDING.md packaging/rhel/README.md ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
+%{_bindir}/waydisplay-client
+%dir %{opt_prefix}
+%dir %{opt_prefix}/bin
+%{opt_prefix}/bin/waydisplay-client
+%dir %{private_libdir}
+%{private_libdir}/*
+%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf

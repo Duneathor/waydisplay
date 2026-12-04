@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+ARG RHEL_BASE=registry.access.redhat.com/ubi9/ubi:9.9
+FROM ${RHEL_BASE} AS build
+# Full RHEL CRB is required for opus-devel; the UBI subset omits it.
+# Override for another approved EL9 builder with equivalent dependencies.
+ARG RHEL_CRB_REPO=codeready-builder-for-rhel-9-x86_64-rpms
+RUN dnf -y --enablerepo="$RHEL_CRB_REPO" install \
+    rpm-build dnf-plugins-core ca-certificates curl-minimal tar gzip python3 \
+    && dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
+    && dnf -y install https://download1.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm \
+    && dnf config-manager --set-disabled epel-cisco-openh264 epel-cisco-openh264-source \
+    && dnf clean all
+WORKDIR /src/waydisplay
+COPY packaging/rhel/waydisplay-client.spec /tmp/waydisplay-client.spec
+RUN dnf -y --enablerepo="$RHEL_CRB_REPO" builddep /tmp/waydisplay-client.spec \
+    && dnf clean all
+COPY . .
+RUN WAYDISPLAY_RPM_TOPDIR=/tmp/waydisplay-rpm bash packaging/rhel/build-rpm.sh \
+    && mkdir -p /export/RPMS /export/SRPMS /export/VENDOR-SRPMS \
+    && cp -a /tmp/waydisplay-rpm/RPMS/. /export/RPMS/ \
+    && cp -a /tmp/waydisplay-rpm/SRPMS/. /export/SRPMS/ \
+    && cp -a /tmp/waydisplay-rpm/VENDOR-SRPMS/. /export/VENDOR-SRPMS/
+FROM scratch AS artifacts
+COPY --from=build /export/ /

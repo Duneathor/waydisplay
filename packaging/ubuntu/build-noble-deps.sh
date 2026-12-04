@@ -37,15 +37,9 @@ if ! pkg-config --exists 'sdl3 >= 3.2.0'; then
  cmake --build SDL/build --parallel "$(nproc)"
  cmake --install SDL/build
 fi
-# FFmpeg 8 is needed when the current WayDisplay checkout requires libavcodec 62.
-# Noble's FFmpeg 6 libraries remain APT-managed; this is a private, distinct ABI.
-if ! pkg-config --exists 'libavcodec >= 62.0.0'; then
- git clone --depth 1 --branch n8.0.1 https://github.com/FFmpeg/FFmpeg.git FFmpeg
- (cd FFmpeg && ./configure --prefix="$prefix" --libdir="$prefix/lib/x86_64-linux-gnu" \
-   --enable-shared --disable-static --disable-doc --disable-programs \
-   --enable-gpl --enable-libx264 --enable-libx265 --enable-libaom --enable-libdav1d \
-   --enable-vaapi --enable-vulkan --enable-pic && \
-   make -j "$(nproc)" && make install)
-fi
+# Use Noble's APT-managed FFmpeg libraries. Build newer wlroots dependencies
+# before configuring wlroots 0.20.
+meson_build libdrm https://gitlab.freedesktop.org/mesa/libdrm.git libdrm-2.4.129 'libdrm >= 2.4.129' -Dtests=false -Dman-pages=disabled
+meson_build xkbcommon https://github.com/xkbcommon/libxkbcommon.git xkbcommon-1.8.0 'xkbcommon >= 1.8.0' -Denable-docs=false -Denable-tools=false
 # wlroots 0.20: only source-build when Noble cannot supply the exact ABI.
 meson_build wlroots https://gitlab.freedesktop.org/wlroots/wlroots.git "$wlroots_ref" 'wlroots-0.20 >= 0.20.0' -Dexamples=false -Dxwayland=enabled

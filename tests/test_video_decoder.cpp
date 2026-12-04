@@ -478,7 +478,13 @@ bool test_delayed_codec(uint32_t codec, const char* fixture_name, const char* ma
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool require_h264_hevc = argc == 2 && std::strcmp(argv[1], "--require-h264-hevc") == 0;
+    if (argc != 1 && !require_h264_hevc)
+    {
+        std::fprintf(stderr, "usage: %s [--require-h264-hevc]\n", argv[0]);
+        return 1;
+    }
     if (!test_invalid_api())
     {
         return 1;
@@ -503,6 +509,13 @@ int main() {
         return 1;
     }
     waydisplay::client_video_decoder_destroy(decoder);
+
+    const uint32_t required = WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265;
+    if (require_h264_hevc && (supported & required) != required)
+    {
+        std::fprintf(stderr, "Required H.264/HEVC software decoders unavailable (mask=0x%x)\n", supported);
+        return 1;
+    }
 
     if (supported == 0)
     {

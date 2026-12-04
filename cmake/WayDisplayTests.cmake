@@ -707,6 +707,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.readback_pixels
+        TARGET waydisplay_test_readback_pixels
+        SOURCES tests/test_readback_pixels.c
+        LIBRARIES waydisplay_server_runtime
+        LABELS "unit;scene;server;render"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.bandwidth_plan
         TARGET waydisplay_test_bandwidth_plan
         SOURCES tests/test_bandwidth_plan.cpp

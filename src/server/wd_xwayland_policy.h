@@ -23,3 +23,10 @@ static inline bool wd_xwayland_decoration_layout_changed(bool valid, uint16_t pr
                                                           bool decorated) {
     return !valid || previous_width != width || previous_decorated != decorated;
 }
+
+/* Menus must not take keyboard focus from an already focused owner, even
+ * when the X11 window-type heuristic considers them focusable. Standalone
+ * override-redirect windows can still request focus. */
+static inline bool wd_xwayland_popup_should_focus(bool wants_focus, bool owner_focused) {
+    return wants_focus && !owner_focused;
+}

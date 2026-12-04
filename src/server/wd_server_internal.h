@@ -154,6 +154,7 @@ struct wd_view {
     struct wl_listener xwayland_commit;
     struct wl_listener xwayland_map_request;
     struct wl_listener xwayland_request_configure;
+    struct wl_listener xwayland_set_geometry;
     struct wl_listener xwayland_request_move;
     struct wl_listener xwayland_request_resize;
     struct wl_listener xwayland_request_maximize;

@@ -344,6 +344,13 @@ static bool target_is_view_root_surface(struct wd_view* view, struct wlr_surface
 }
 
 static bool target_allows_compositor_fallback_gestures(struct wd_view* view, struct wlr_surface* surface) {
+#if WAYDISPLAY_ENABLE_XWAYLAND
+    /* Override-redirect menus own every pixel, including their edges. */
+    if (view && view->xwayland_surface && view->xwayland_surface->override_redirect)
+    {
+        return false;
+    }
+#endif
     return target_is_view_root_surface(view, surface);
 }
 
@@ -375,7 +382,7 @@ void wd_pointer_clear_focus(struct wd_server* server) {
         return;
     }
 
-    wlr_seat_pointer_clear_focus(server->seat);
+    wlr_seat_pointer_notify_clear_focus(server->seat);
     wlr_seat_pointer_notify_frame(server->seat);
 }
 
@@ -1054,6 +1061,12 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
                              "mods=0x%x",
                              event->button_state == WD_POINTER_BUTTON_PRESSED ? "press" : "release", lx, ly, event->modifiers);
             }
+            /* The pressed surface may have disappeared while a menu was open.
+             * Balance a previously delivered press even over empty space. */
+            if (event->event_type == WD_POINTER_EVENT_BUTTON && event->button_state == WD_POINTER_BUTTON_RELEASED)
+            {
+                pointer_forward_interactive_release_if_needed(server, time_msec, event->button);
+            }
             wd_cursor_set_shape(server, WD_CURSOR_SHAPE_DEFAULT);
             wd_pointer_clear_focus(server);
             continue;
@@ -1108,6 +1121,10 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
                 {
                     wd_xwayland_view_handle_decoration_press(target_view, sx, sy);
                 }
+                else if (event->button_state == WD_POINTER_BUTTON_RELEASED)
+                {
+                    pointer_forward_interactive_release_if_needed(server, time_msec, event->button);
+                }
                 break;
             case WD_POINTER_EVENT_AXIS:
                 break;
@@ -1142,7 +1159,10 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
 
             if (event->button_state == WD_POINTER_BUTTON_PRESSED)
             {
-                wd_scene_focus_view(target_view);
+                if (server->pointer_button_grab_count == 0)
+                {
+                    wd_scene_focus_view(target_view);
+                }
 
                 if (allow_fallback_gestures && pointer_event_is_alt_left_press(event))
                 {
@@ -1185,6 +1205,13 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
 
                 ++server->pointer_button_grab_count;
                 server->pointer_button_grab_buttons |= event->button ? (1u << (event->button & 31u)) : 0;
+            }
+
+            /* Do not deliver releases for compositor-owned presses to a new
+             * surface. Real releases must still reach the seat after unmap. */
+            if (event->button_state == WD_POINTER_BUTTON_RELEASED && pointer_pressed_button_find(server, event->button) < 0)
+            {
+                break;
             }
 
             notify_pointer_enter_if_needed(server, target_surface, sx, sy);

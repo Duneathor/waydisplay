@@ -231,16 +231,20 @@ const AVCodec* find_av1_software_decoder() {
 }
 #endif
 
+/* Only select native H.264/HEVC decoders. Some distribution FFmpeg builds
+ * expose hardware-only wrappers or an OpenH264 placeholder under these codec
+ * IDs, even when native software decoding is unavailable. Advertising those
+ * as software decoders can negotiate a stream that cannot be decoded. */
 const AVCodec* find_decoder_for_codec(uint32_t codec) {
     switch (codec)
     {
 #if WAYDISPLAY_HAVE_H264_CLIENT_DECODER
     case WD_VIDEO_CODEC_H264:
-        return avcodec_find_decoder(AV_CODEC_ID_H264);
+        return avcodec_find_decoder_by_name("h264");
 #endif
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER
     case WD_VIDEO_CODEC_H265:
-        return avcodec_find_decoder(AV_CODEC_ID_HEVC);
+        return avcodec_find_decoder_by_name("hevc");
 #endif
 #if WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
     case WD_VIDEO_CODEC_AV1:
@@ -254,13 +258,13 @@ const AVCodec* find_decoder_for_codec(uint32_t codec) {
 uint32_t supported_software_decoder_codecs() {
     uint32_t codecs = 0;
 #if WAYDISPLAY_HAVE_H264_CLIENT_DECODER
-    if (avcodec_find_decoder(AV_CODEC_ID_H264))
+    if (find_decoder_for_codec(WD_VIDEO_CODEC_H264))
     {
         codecs |= WD_VIDEO_CODEC_H264;
     }
 #endif
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER
-    if (avcodec_find_decoder(AV_CODEC_ID_HEVC))
+    if (find_decoder_for_codec(WD_VIDEO_CODEC_H265))
     {
         codecs |= WD_VIDEO_CODEC_H265;
     }
@@ -332,19 +336,20 @@ static uint32_t vaapi_device_decode_codecs(const AVBufferRef* device) {
 
     uint32_t codecs = 0;
 #if WAYDISPLAY_HAVE_H264_CLIENT_DECODER
-    if (has_profile(VAProfileH264High) || has_profile(VAProfileH264Main) || has_profile(VAProfileH264ConstrainedBaseline))
+    if (find_decoder_for_codec(WD_VIDEO_CODEC_H264) &&
+        (has_profile(VAProfileH264High) || has_profile(VAProfileH264Main) || has_profile(VAProfileH264ConstrainedBaseline)))
     {
         codecs |= WD_VIDEO_CODEC_H264;
     }
 #endif
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER
-    if (has_profile(VAProfileHEVCMain))
+    if (find_decoder_for_codec(WD_VIDEO_CODEC_H265) && has_profile(VAProfileHEVCMain))
     {
         codecs |= WD_VIDEO_CODEC_H265;
     }
 #endif
 #if WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
-    if (has_profile(VAProfileAV1Profile0))
+    if (avcodec_find_decoder_by_name("av1") && has_profile(VAProfileAV1Profile0))
     {
         codecs |= WD_VIDEO_CODEC_AV1;
     }

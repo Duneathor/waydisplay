@@ -519,7 +519,7 @@ static void xwayland_view_mark_mapped(struct wd_view* view, bool focus) {
     if (view->scene_tree)
     {
         wlr_scene_node_set_enabled(&view->scene_tree->node, true);
-        if (view->parent && view->parent->mapped && !view->parent->minimized)
+        if (xwayland_view_is_managed(view) && view->parent && view->parent->mapped && !view->parent->minimized)
         {
             wd_scene_raise_view(view->parent);
         }
@@ -560,6 +560,12 @@ static void handle_xwayland_ready(struct wl_listener* listener, void* data) {
     {
         WD_LOG_INFO("Xwayland ready");
     }
+
+    /* This runs on each ready event, including restarts. The environment
+     * expresses a launch policy; it does not report the X server's backend. */
+    const char* no_glamor = getenv("XWAYLAND_NO_GLAMOR");
+    WD_LOG_INFO("Xwayland ready: XWAYLAND_NO_GLAMOR=%s (requested policy, not observed acceleration)",
+                no_glamor ? no_glamor : "unset");
 }
 
 static void handle_xwayland_surface_commit(struct wl_listener* listener, void* data) {
@@ -986,6 +992,28 @@ static void handle_xwayland_request_resize(struct wl_listener* listener, void* d
     wd_pointer_begin_resize(view->server, view, event->edges);
 }
 
+/* Override-redirect windows bypass the X11 window manager when configuring
+ * themselves. ConfigureNotify (set_geometry), not request_configure, is their
+ * authoritative position. Keep rendering and pointer hit testing in sync. */
+static void handle_xwayland_set_geometry(struct wl_listener* listener, void* data) {
+    (void)data;
+    struct wd_view* view = wl_container_of(listener, view, xwayland_set_geometry);
+    if (!view->xwayland_surface || xwayland_view_is_managed(view))
+    {
+        return;
+    }
+
+    view->x = view->xwayland_surface->x;
+    view->y = view->xwayland_surface->y;
+    wd_scene_set_view_position(view);
+    if (view->mapped)
+    {
+        /* The old dimensions may no longer be available. Invalidate both
+         * the previous popup footprint and its new one conservatively. */
+        xwayland_mark_scene_dirty(view);
+    }
+}
+
 static void handle_xwayland_request_configure(struct wl_listener* listener, void* data) {
     struct wd_view*                              view  = wl_container_of(listener, view, xwayland_request_configure);
     struct wlr_xwayland_surface_configure_event* event = data;
@@ -1070,6 +1098,7 @@ static void handle_xwayland_surface_destroy(struct wl_listener* listener, void* 
     remove_listener_if_linked(&view->xwayland_commit);
     remove_listener_if_linked(&view->xwayland_map_request);
     remove_listener_if_linked(&view->xwayland_request_configure);
+    remove_listener_if_linked(&view->xwayland_set_geometry);
     remove_listener_if_linked(&view->xwayland_request_move);
     remove_listener_if_linked(&view->xwayland_request_resize);
     remove_listener_if_linked(&view->xwayland_request_maximize);
@@ -1148,6 +1177,7 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
     wl_list_init(&view->xwayland_commit.link);
     wl_list_init(&view->xwayland_map_request.link);
     wl_list_init(&view->xwayland_request_configure.link);
+    wl_list_init(&view->xwayland_set_geometry.link);
     wl_list_init(&view->xwayland_request_move.link);
     wl_list_init(&view->xwayland_request_resize.link);
     wl_list_init(&view->xwayland_request_maximize.link);
@@ -1186,6 +1216,9 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
 
     view->xwayland_request_configure.notify = handle_xwayland_request_configure;
     wl_signal_add(&xsurface->events.request_configure, &view->xwayland_request_configure);
+
+    view->xwayland_set_geometry.notify = handle_xwayland_set_geometry;
+    wl_signal_add(&xsurface->events.set_geometry, &view->xwayland_set_geometry);
 
     view->xwayland_request_move.notify = handle_xwayland_request_move;
     wl_signal_add(&xsurface->events.request_move, &view->xwayland_request_move);

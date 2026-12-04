@@ -1,5 +1,6 @@
 #include "client_state.hpp"
 #include "sdl_direct_tile_upload.hpp"
+#include "sdl_frame_texture.hpp"
 #include "stream_ownership.h"
 
 #include <SDL3/SDL.h>
@@ -28,8 +29,8 @@ waydisplay::ClientTileUpload make_upload(uint64_t ownership_epoch) {
     upload.generation = 7;
     upload.source_pitch = 2u * sizeof(uint32_t);
     const uint32_t pixels[] = {
-        UINT32_C(0xff112233), UINT32_C(0xff445566),
-        UINT32_C(0xff778899), UINT32_C(0xffaabbcc),
+        UINT32_C(0x00112233), UINT32_C(0x80445566),
+        UINT32_C(0x01778899), UINT32_C(0xffaabbcc),
     };
     upload.pixels.resize(sizeof(pixels));
     std::memcpy(upload.pixels.data(), pixels, sizeof(pixels));
@@ -65,7 +66,7 @@ int main() {
         return 77;
     }
 
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 4, 4);
+    SDL_Texture* texture = waydisplay::create_opaque_frame_texture(renderer, 4, 4);
     CHECK(texture != nullptr);
 
     waydisplay::ClientState state{};
@@ -82,9 +83,9 @@ int main() {
     CHECK(uploaded_rects.size() == 1);
     CHECK(uploaded_rects[0].x == 1 && uploaded_rects[0].y == 1 && uploaded_rects[0].w == 2 && uploaded_rects[0].h == 2);
     CHECK(state.stats.tile_present_direct.load(std::memory_order_relaxed) == 1);
-    CHECK(state.framebuffer[5] == UINT32_C(0xff112233));
-    CHECK(state.framebuffer[6] == UINT32_C(0xff445566));
-    CHECK(state.framebuffer[9] == UINT32_C(0xff778899));
+    CHECK(state.framebuffer[5] == UINT32_C(0x00112233));
+    CHECK(state.framebuffer[6] == UINT32_C(0x80445566));
+    CHECK(state.framebuffer[9] == UINT32_C(0x01778899));
     CHECK(state.framebuffer[10] == UINT32_C(0xffaabbcc));
 
     CHECK(SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255));
@@ -94,6 +95,8 @@ int main() {
     SDL_Surface* readback = SDL_RenderReadPixels(renderer, nullptr);
     CHECK(readback != nullptr);
     CHECK(surface_pixel_argb8888(readback, 1, 1) == UINT32_C(0xff112233));
+    CHECK(surface_pixel_argb8888(readback, 2, 1) == UINT32_C(0xff445566));
+    CHECK(surface_pixel_argb8888(readback, 1, 2) == UINT32_C(0xff778899));
     CHECK(surface_pixel_argb8888(readback, 2, 2) == UINT32_C(0xffaabbcc));
     SDL_DestroySurface(readback);
 

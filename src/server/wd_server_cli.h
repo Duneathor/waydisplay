@@ -24,6 +24,7 @@ struct wd_server_cli_options {
     uint32_t       display_width;
     uint32_t       display_height;
     const char*    renderer_name;
+    bool           renderer_explicit;
     const char*    video_encoder_backend;
 };
 
@@ -32,6 +33,9 @@ bool wd_server_cli_parse_size(const char* text, uint32_t maximum_width, uint32_t
 bool wd_server_cli_parse_scale(const char* text, double minimum, double maximum, double* value);
 bool wd_server_cli_parse_ipv4(const char* text, struct in_addr* address);
 bool wd_server_cli_tile_grid_fits(uint32_t width, uint32_t height, uint16_t tile_width, uint16_t tile_height, uint32_t maximum_tiles);
+
+/* Apply CLI renderer selection without discarding an inherited WLR_RENDERER. */
+int wd_server_cli_apply_renderer(const struct wd_server_cli_options* options);
 
 enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* argv, struct wd_server_cli_options* options,
                                                          char* error_message, size_t error_message_size);

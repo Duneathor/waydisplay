@@ -79,6 +79,36 @@ waydisplay-server [options]
 | `--video-encoder <off|auto|software|vaapi>` | `off` disables encoded-video negotiation (tiles remain available); otherwise select automatic, software-only, or VA-API-only encoding. Default `auto`. | Hardware/driver compatibility. |
 | `--help`, `-h` | Print usage | Standard interface. |
 
+### Software rendering on headless hosts and virtual machines
+
+The default `auto` compositor renderer respects an inherited `WLR_RENDERER`
+when no renderer option is supplied. An explicit `--compositor-renderer`
+overrides that environment variable, including `auto`, which clears it.
+Automatic selection retries with Pixman if hardware renderer or allocator
+initialization fails. Explicit GLES2 and Vulkan selections remain strict.
+
+To avoid EGL/DRM device initialization entirely for compositing, select Pixman:
+
+```sh
+waydisplay-server --verbose --compositor-renderer pixman --video-encoder software
+```
+
+Equivalently, use `WLR_RENDERER=pixman waydisplay-server --verbose --video-encoder software`.
+Pixman composites on the CPU and uses the existing CPU framebuffer capture path;
+`--video-encoder auto` selects software encoding when the active compositor
+renderer is Pixman, without probing VAAPI. Explicit `--video-encoder vaapi`
+remains available for a separate hardware encoder, and `--video-encoder off`
+selects tile-only streaming. Pixman requests Xwayland software rendering via
+`XWAYLAND_NO_GLAMOR=1`. This is a launch policy, not proof of the active Xwayland
+backend. See [Xwayland runtime validation](xwayland-validation.md) for checks
+on initial startup and restart. Startup and remotely launched applications default
+to `LIBGL_ALWAYS_SOFTWARE=1` in this mode unless that variable is explicitly set.
+Applications using other graphics APIs may require their own software settings.
+
+An automatic renderer can still log unsuccessful EGL/Vulkan probes before
+selecting Pixman. To avoid those probes as well, use `--compositor-renderer pixman`
+(or `WLR_RENDERER=pixman` with no CLI override).
+
 ### Frame cadence ownership
 
 `WD_SERVER_IDLE_REFRESH_HZ` in `wd_config.h` initializes the headless output

@@ -10,7 +10,6 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 static void usage(const char* argv0) {
     fprintf(stderr,
@@ -56,13 +55,9 @@ int main(int argc, char** argv) {
 
     wd_log_set_verbose(options.verbose);
 
-    if (strcmp(options.renderer_name, "auto") == 0)
+    if (wd_server_cli_apply_renderer(&options) != 0)
     {
-        unsetenv("WLR_RENDERER");
-    }
-    else if (setenv("WLR_RENDERER", options.renderer_name, 1) != 0)
-    {
-        perror("setenv(WLR_RENDERER)");
+        perror("configure WLR_RENDERER");
         return 1;
     }
 

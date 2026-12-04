@@ -147,6 +147,26 @@ static bool wd_server_cli_video_encoder_is_valid(const char* name) {
     return name && (strcmp(name, "off") == 0 || strcmp(name, "auto") == 0 || strcmp(name, "software") == 0 || strcmp(name, "vaapi") == 0);
 }
 
+int wd_server_cli_apply_renderer(const struct wd_server_cli_options* options) {
+    const char* name      = options->renderer_name;
+    const char* inherited = getenv("WLR_RENDERER");
+    if (!options->renderer_explicit && inherited && inherited[0] != '\0')
+    {
+        name = inherited;
+    }
+
+    /* wlroots represents automatic selection by an unset variable. */
+    if (strcmp(name, "auto") == 0)
+    {
+        return unsetenv("WLR_RENDERER");
+    }
+    if (name == inherited)
+    {
+        return 0;
+    }
+    return setenv("WLR_RENDERER", name, 1);
+}
+
 enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* argv, struct wd_server_cli_options* options,
                                                          char* error_message, size_t error_message_size) {
     if (!argv || argc <= 0 || !argv[0] || !options)
@@ -244,7 +264,8 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
                                         "invalid --compositor-renderer value; expected auto, gles2, vulkan, or pixman");
                 return WD_SERVER_CLI_ERROR;
             }
-            options->renderer_name = argv[i];
+            options->renderer_name     = argv[i];
+            options->renderer_explicit = true;
         }
         else if (strcmp(argument, "--video-encoder") == 0)
         {

@@ -17,5 +17,9 @@ int main(void) {
     WD_TEST_CHECK(!wd_xwayland_decoration_layout_changed(true, 800, true, 800, true));
     WD_TEST_CHECK(wd_xwayland_decoration_layout_changed(true, 800, true, 800, false));
     WD_TEST_CHECK(wd_xwayland_decoration_layout_changed(true, 800, true, 801, true));
+    WD_TEST_CHECK(!wd_xwayland_popup_should_focus(false, false));
+    WD_TEST_CHECK(!wd_xwayland_popup_should_focus(false, true));
+    WD_TEST_CHECK(!wd_xwayland_popup_should_focus(true, true));
+    WD_TEST_CHECK(wd_xwayland_popup_should_focus(true, false));
     return 0;
 }
