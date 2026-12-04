@@ -26,3 +26,22 @@ cmake_install.cmake
 /pkg/
 /*.pkg.tar.*
 /packaging/arch/waydisplay-src.tar.gz
+
+# Local patch files
+/*.patch
+
+# Arch packaging artifacts
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/*.pkg.tar.*
+
+# RPM build artifacts
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Local RPM build intermediates
+/.client-deps/
+/client-build/
+/sdl-build/
+/out/rhel9/
