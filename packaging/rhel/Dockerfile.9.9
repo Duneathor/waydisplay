@@ -15,10 +15,27 @@ COPY packaging/rhel/waydisplay-client.spec /tmp/waydisplay-client.spec
 RUN dnf -y --enablerepo="$RHEL_CRB_REPO" builddep /tmp/waydisplay-client.spec \
     && dnf clean all
 COPY . .
-RUN WAYDISPLAY_RPM_TOPDIR=/tmp/waydisplay-rpm bash packaging/rhel/build-rpm.sh \
+RUN WAYDISPLAY_RPM_TOPDIR=/tmp/waydisplay-rpm WAYDISPLAY_RUNTIME_TEST_DIR=/runtime-tests \
+        bash packaging/rhel/build-rpm.sh \
     && mkdir -p /export/RPMS /export/SRPMS /export/VENDOR-SRPMS \
     && cp -a /tmp/waydisplay-rpm/RPMS/. /export/RPMS/ \
     && cp -a /tmp/waydisplay-rpm/SRPMS/. /export/SRPMS/ \
-    && cp -a /tmp/waydisplay-rpm/VENDOR-SRPMS/. /export/VENDOR-SRPMS/
+    && cp -a /tmp/waydisplay-rpm/VENDOR-SRPMS/. /export/VENDOR-SRPMS/ \
+    && cp /tmp/waydisplay-rpm/BUILD-INPUTS.tsv /tmp/waydisplay-rpm/SHA256SUMS /export/
+
+# Do not inherit the build stage or its third-party libraries. Install only
+# the exported RPM with the repositories available to a real RHEL client.
+FROM ${RHEL_BASE} AS runtime-check
+ARG RHEL_RUNTIME_REPOS=rhel-9-for-x86_64-baseos-rpms,rhel-9-for-x86_64-appstream-rpms
+COPY --from=build /export/RPMS/x86_64/waydisplay-client-[0-9]*.rpm /tmp/waydisplay-rpm/
+COPY --from=build /runtime-tests/ /tmp/waydisplay-tests/
+COPY packaging/rhel/check-runtime.sh /tmp/check-runtime.sh
+RUN dnf -y --disablerepo='*' --enablerepo="$RHEL_RUNTIME_REPOS" \
+        --setopt=install_weak_deps=False install /tmp/waydisplay-rpm/*.rpm \
+    && { bash /tmp/check-runtime.sh > /runtime-validation.txt 2>&1 \
+         || { cat /runtime-validation.txt; exit 1; }; } \
+    && cat /runtime-validation.txt
+
 FROM scratch AS artifacts
 COPY --from=build /export/ /
+COPY --from=runtime-check /runtime-validation.txt /runtime-validation.txt

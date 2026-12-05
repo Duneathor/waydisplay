@@ -494,9 +494,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     enum wd_stream_mode stream_mode                 = net->stream_policy.stream_mode;
     uint16_t            tile_width                  = server->tile_width;
     uint16_t            tile_height                 = server->tile_height;
-    bool                input_channel_connected     = net->input_tcp_fd >= 0;
-    bool                selection_channel_connected = net->selection_tcp_fd >= 0;
-    bool                video_channel_connected     = net->video_tcp_fd >= 0;
+    bool                input_channel_connected     = wd_net_input_ready(net);
+    bool                selection_channel_connected = wd_net_selection_ready(net);
+    bool                video_channel_connected     = wd_net_video_ready(net);
     bool                video_negotiated            = net->video_stream_negotiated;
     uint8_t             video_mode                  = net->stream_policy.video_mode;
     uint8_t             video_min_dirty_percent     = net->stream_policy.video_min_dirty_percent;

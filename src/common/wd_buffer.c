@@ -1,7 +1,9 @@
+#define _DEFAULT_SOURCE
 #include "waydisplay/wd_buffer.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct wd_buffer {
     _Atomic uint32_t    refs;
@@ -11,6 +13,7 @@ struct wd_buffer {
     wd_buffer_release_fn release;
     void*               release_data;
     bool                inline_storage;
+    bool                sensitive;
     uint8_t              storage[];
 };
 
@@ -36,6 +39,12 @@ struct wd_buffer* wd_buffer_alloc_padded(size_t size, size_t padding) {
     buffer->capacity       = capacity;
     buffer->inline_storage = true;
     buffer->data           = capacity != 0 ? buffer->storage : NULL;
+    return buffer;
+}
+
+struct wd_buffer* wd_buffer_alloc_sensitive(size_t size, size_t padding) {
+    struct wd_buffer* buffer = wd_buffer_alloc_padded(size, padding);
+    if (buffer) buffer->sensitive = true;
     return buffer;
 }
 
@@ -99,6 +108,7 @@ void wd_buffer_release(struct wd_buffer* buffer) {
     {
         buffer->release(buffer->release_data, buffer->data, buffer->size);
     }
+    if (buffer->sensitive && buffer->capacity) explicit_bzero(buffer->data, buffer->capacity);
     free(buffer);
 }
 

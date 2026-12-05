@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_security_policy.h"
 #include <cstdint>
 #include <string>
 
@@ -13,6 +14,8 @@ enum class ClientCliParseResult {
 
 struct ClientCliOptions {
     bool        verbose                    = false;
+    wd_security_policy security_policy     = wd_security_policy_default();
+    int security_password_fd = -1;
     std::string server_host;
     uint16_t    tcp_port                   = 0;
     uint16_t    client_udp_port            = 0;

@@ -6,6 +6,19 @@
 #include "client_async_udp.hpp"
 #include "client_config_validation.hpp"
 #include "client_receive.hpp"
+#include "waydisplay/wd_eventfd.h"
+#if WD_SECURITY_BACKEND_BUILT
+#include "wd_secure_connect.h"
+#include "waydisplay/wd_tcp_connect.h"
+#include "wd_secure_control_dispatch.h"
+#include "wd_security_probe.h"
+#include "wd_password_input.h"
+#include <sys/eventfd.h>
+extern "C" {
+#include "wd_security_memory.h"
+}
+#endif
+#include <array>
 #include "selection_sync.hpp"
 #include "content_order.hpp"
 #include "video_decoder.hpp"
@@ -43,6 +56,26 @@
 #include <vector>
 
 namespace waydisplay {
+#if WD_SECURITY_BACKEND_BUILT
+struct ClientSecureSession {
+    wd_security_runtime* runtime = nullptr;
+    wd_security_session_registry* registry = nullptr;
+    sockaddr_in peer{};
+    wd_security_handle control = 0, auxiliary[4]{}, paths[2]{};
+    wd_secure_control_negotiation negotiation{};
+    bool probes[2]{}, finished_path[2]{}, config_received = false;
+    wd_buffer* report[2]{};
+    std::array<uint8_t, WD_IPV4_UDP_PAYLOAD_MAX> probe_buffer{};
+
+    ~ClientSecureSession() {
+        for (auto* frame : report) wd_buffer_release(frame);
+        wd_secure_control_negotiation_clear(&negotiation);
+        wd_security_session_registry_destroy(registry);
+        wd_security_runtime_destroy(runtime);
+    }
+};
+#endif
+
 
 static bool flush_deferred_selection_texts(ClientState& state);
 static bool resynchronize_selection_transport(ClientState& state);
@@ -507,7 +540,7 @@ bool handle_link_probe_ping(ClientState& state, const uint8_t* payload, uint32_t
     return wd_send_tcp_message(state.session.transport.control_fd, WD_MSG_LINK_PROBE_PONG, &pong, sizeof(pong));
 }
 
-bool receive_server_config(ClientState& state) {
+wd_client_hello_payload build_client_hello(ClientState& state) {
     wd_client_hello_payload hello{};
     hello.client_udp_port                  = state.client_udp_port;
     hello.requested_session_fps            = state.stream_config.requested_session_fps;
@@ -552,6 +585,64 @@ bool receive_server_config(ClientState& state) {
                 state.stream_config.disable_audio ? "disabled" : "enabled", client_audio_playback_backend_name(),
                 audio_available ? "opus" : "none", audio_available ? "tcp" : "none", WD_AUDIO_TARGET_LATENCY_MS_DEFAULT);
 
+    return hello;
+}
+
+bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& hello) {
+    ClientConfigValidationError config_error{};
+    if (!client_normalize_and_validate_server_config(state.config, &config_error))
+    {
+        WD_LOG_ERROR("invalid or unsupported server config: reason=%s display=%ux%u tile=%ux%u grid=%ux%u total=%u udp=%u",
+                     client_config_validation_error_name(config_error), state.config.width, state.config.height, state.config.tile_width,
+                     state.config.tile_height, state.config.tiles_x, state.config.tiles_y, state.config.total_tiles,
+                     state.config.udp_payload_target);
+        return false;
+    }
+    if (!client_server_config_matches_offer(state.config, hello, &config_error))
+    {
+        WD_LOG_ERROR("server config exceeds client offer: reason=%s capabilities=0x%x video=0x%x/%u audio=%u/%u/%u",
+                     client_config_validation_error_name(config_error), state.config.capabilities, state.config.video_codecs,
+                     state.config.video_transport, state.config.audio_codec, state.config.audio_transport, state.config.audio_channels);
+        return false;
+    }
+
+    apply_link_timers_from_config(state, state.config);
+    state.media_clock_id              = state.config.media_clock_id;
+    state.media_clock_local_origin_ns = wd_now_ns();
+
+    state.video_stream_negotiated = (state.config.capabilities & WD_SERVER_CAP_VIDEO_STREAM) != 0 &&
+                                    (state.config.video_codecs & WD_VIDEO_CODEC_MASK) != 0 &&
+                                    state.config.video_transport == WD_VIDEO_TRANSPORT_TCP;
+    state.video_codecs            = state.video_stream_negotiated ? state.config.video_codecs : 0;
+    state.video_transport         = state.video_stream_negotiated ? state.config.video_transport : 0;
+    state.video_feedback_negotiated = state.video_stream_negotiated &&
+                                      (state.config.capabilities & WD_SERVER_CAP_VIDEO_FEEDBACK) != 0;
+    state.audio_stream_negotiated = !state.stream_config.disable_audio && (state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM) != 0 &&
+                                    state.config.audio_codec == WD_AUDIO_CODEC_OPUS &&
+                                    state.config.audio_transport == WD_AUDIO_TRANSPORT_TCP && state.session.audio_playback != nullptr;
+    state.audio_codec             = state.audio_stream_negotiated ? state.config.audio_codec : 0;
+    state.audio_transport         = state.audio_stream_negotiated ? state.config.audio_transport : 0;
+    state.audio_channels          = state.audio_stream_negotiated ? state.config.audio_channels : 0;
+    state.audio_target_latency_ms = state.audio_stream_negotiated ? state.config.audio_target_latency_ms : 0;
+
+    WD_LOG_INFO("UDP payload target: %u", state.config.udp_payload_target);
+    WD_LOG_INFO("video stream negotiation: %s codec=%s transport=%s", state.video_stream_negotiated ? "enabled" : "unavailable",
+                state.video_stream_negotiated ? video_codec_name(state.video_codecs) : "none",
+                state.video_stream_negotiated ? "tcp" : "none");
+    WD_LOG_INFO("audio stream negotiation: %s codec=%s transport=%s rate=%u channels=%u target_latency_ms=%u",
+                state.audio_stream_negotiated ? "enabled" : (state.stream_config.disable_audio ? "disabled by client" : "unavailable"),
+                state.audio_stream_negotiated ? "opus" : "none", state.audio_stream_negotiated ? "tcp" : "none",
+                state.audio_stream_negotiated ? state.config.audio_sample_rate : 0, state.audio_channels, state.audio_target_latency_ms);
+    WD_LOG_INFO("link timers: rtt=%ums summary_grace=%ums request_interval=%ums inflight=%ums reassembly=%ums summary_delta=%u/%ums",
+                state.config.link_rtt_ms, state.config.summary_retransmit_grace_ms, state.config.retransmit_request_interval_ms,
+                state.config.retransmit_inflight_grace_ms, state.config.tile_reassembly_timeout_ms, state.config.active_summary_interval_ms,
+                state.config.clean_summary_interval_ms);
+
+    return true;
+}
+
+bool receive_server_config(ClientState& state) {
+    const auto hello = build_client_hello(state);
     if (!wd_send_tcp_message(state.session.transport.control_fd, WD_MSG_CLIENT_HELLO, &hello, sizeof(hello)))
     {
         WD_LOG_ERROR("failed to send CLIENT_HELLO");
@@ -655,56 +746,7 @@ bool receive_server_config(ClientState& state) {
 
     wd_tcp_reader_destroy(&negotiation_reader);
 
-    ClientConfigValidationError config_error{};
-    if (!client_normalize_and_validate_server_config(state.config, &config_error))
-    {
-        WD_LOG_ERROR("invalid or unsupported server config: reason=%s display=%ux%u tile=%ux%u grid=%ux%u total=%u udp=%u",
-                     client_config_validation_error_name(config_error), state.config.width, state.config.height, state.config.tile_width,
-                     state.config.tile_height, state.config.tiles_x, state.config.tiles_y, state.config.total_tiles,
-                     state.config.udp_payload_target);
-        return false;
-    }
-    if (!client_server_config_matches_offer(state.config, hello, &config_error))
-    {
-        WD_LOG_ERROR("server config exceeds client offer: reason=%s capabilities=0x%x video=0x%x/%u audio=%u/%u/%u",
-                     client_config_validation_error_name(config_error), state.config.capabilities, state.config.video_codecs,
-                     state.config.video_transport, state.config.audio_codec, state.config.audio_transport, state.config.audio_channels);
-        return false;
-    }
-
-    apply_link_timers_from_config(state, state.config);
-    state.media_clock_id              = state.config.media_clock_id;
-    state.media_clock_local_origin_ns = wd_now_ns();
-
-    state.video_stream_negotiated = (state.config.capabilities & WD_SERVER_CAP_VIDEO_STREAM) != 0 &&
-                                    (state.config.video_codecs & WD_VIDEO_CODEC_MASK) != 0 &&
-                                    state.config.video_transport == WD_VIDEO_TRANSPORT_TCP;
-    state.video_codecs            = state.video_stream_negotiated ? state.config.video_codecs : 0;
-    state.video_transport         = state.video_stream_negotiated ? state.config.video_transport : 0;
-    state.video_feedback_negotiated = state.video_stream_negotiated &&
-                                      (state.config.capabilities & WD_SERVER_CAP_VIDEO_FEEDBACK) != 0;
-    state.audio_stream_negotiated = !state.stream_config.disable_audio && (state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM) != 0 &&
-                                    state.config.audio_codec == WD_AUDIO_CODEC_OPUS &&
-                                    state.config.audio_transport == WD_AUDIO_TRANSPORT_TCP && state.session.audio_playback != nullptr;
-    state.audio_codec             = state.audio_stream_negotiated ? state.config.audio_codec : 0;
-    state.audio_transport         = state.audio_stream_negotiated ? state.config.audio_transport : 0;
-    state.audio_channels          = state.audio_stream_negotiated ? state.config.audio_channels : 0;
-    state.audio_target_latency_ms = state.audio_stream_negotiated ? state.config.audio_target_latency_ms : 0;
-
-    WD_LOG_INFO("UDP payload target: %u", state.config.udp_payload_target);
-    WD_LOG_INFO("video stream negotiation: %s codec=%s transport=%s", state.video_stream_negotiated ? "enabled" : "unavailable",
-                state.video_stream_negotiated ? video_codec_name(state.video_codecs) : "none",
-                state.video_stream_negotiated ? "tcp" : "none");
-    WD_LOG_INFO("audio stream negotiation: %s codec=%s transport=%s rate=%u channels=%u target_latency_ms=%u",
-                state.audio_stream_negotiated ? "enabled" : (state.stream_config.disable_audio ? "disabled by client" : "unavailable"),
-                state.audio_stream_negotiated ? "opus" : "none", state.audio_stream_negotiated ? "tcp" : "none",
-                state.audio_stream_negotiated ? state.config.audio_sample_rate : 0, state.audio_channels, state.audio_target_latency_ms);
-    WD_LOG_INFO("link timers: rtt=%ums summary_grace=%ums request_interval=%ums inflight=%ums reassembly=%ums summary_delta=%u/%ums",
-                state.config.link_rtt_ms, state.config.summary_retransmit_grace_ms, state.config.retransmit_request_interval_ms,
-                state.config.retransmit_inflight_grace_ms, state.config.tile_reassembly_timeout_ms, state.config.active_summary_interval_ms,
-                state.config.clean_summary_interval_ms);
-
-    return true;
+    return apply_negotiated_config(state, hello);
 }
 
 struct SummaryRepairCandidate {
@@ -1920,27 +1962,6 @@ bool handle_selection_tcp_message(ClientState& state, wd_tcp_message& message) {
     return store_selection_text(state, message.payload, message.payload_size, message.message_type == WD_MSG_PRIMARY_SET);
 }
 
-bool handle_control_tcp_message(ClientState& state, wd_tcp_message& message) {
-    if (message.message_type == WD_MSG_TILE_GENERATION_SUMMARY)
-    {
-        queue_retransmits_from_summary(state, message.payload, message.payload_size);
-        state.stats.tcp_summaries_rx.fetch_add(1, std::memory_order_relaxed);
-    }
-    else if (message.message_type == WD_MSG_SERVER_CONFIG)
-    {
-        store_server_config_update(state, message.payload, message.payload_size);
-    }
-    else if (message.message_type == WD_MSG_CURSOR_SHAPE)
-    {
-        store_cursor_shape(state, message.payload, message.payload_size);
-    }
-    else
-    {
-        return false;
-    }
-    return true;
-}
-
 enum class ClientTcpDrainResult : uint8_t {
     Healthy,
     PeerClosed,
@@ -2070,6 +2091,11 @@ void clear_video_decode_queue(ClientState& state);
 void clear_audio_decode_queue(ClientState& state);
 
 void request_selection_transport_recovery_locked(ClientState& state) {
+    if (state.session.secure) {
+        state.session.selection_tcp_connected.store(false, std::memory_order_release);
+        (void)wd_eventfd_signal(state.session.secure_wake_fd);
+        return;
+    }
     const int fd = state.session.transport.selection_fd;
     if (fd >= 0)
     {
@@ -2252,8 +2278,10 @@ void client_audio_decode_worker_main(ClientState* state) {
         if (!ok)
         {
             std::lock_guard<std::mutex> lock(state->session.audio_tcp_mutex);
-            if (state->session.transport.audio_fd >= 0)
-            {
+            if (state->session.secure) {
+                state->session.audio_tcp_connected.store(false, std::memory_order_release);
+                (void)wd_eventfd_signal(state->session.secure_wake_fd);
+            } else if (state->session.transport.audio_fd >= 0) {
                 (void)::shutdown(state->session.transport.audio_fd, SHUT_RDWR);
             }
         }
@@ -2292,11 +2320,11 @@ bool start_client_media_workers(ClientState& state) {
 
     try
     {
-        if (state.session.transport.video_fd >= 0)
+        if (state.session.video_tcp_connected.load(std::memory_order_acquire))
         {
             state.session.video_decode_thread = std::thread(client_video_decode_worker_main, &state);
         }
-        if (state.session.transport.audio_fd >= 0)
+        if (state.session.audio_tcp_connected.load(std::memory_order_acquire))
         {
             state.session.audio_decode_thread = std::thread(client_audio_decode_worker_main, &state);
         }
@@ -2435,7 +2463,10 @@ void client_network_reader_main(ClientState* state) {
         }
 
         const ClientTcpDrainResult control_result =
-            drain_tcp_channel(*state, control_fd, control_reader, WD_PROTOCOL_CHANNEL_CONTROL, handle_control_tcp_message,
+            drain_tcp_channel(*state, control_fd, control_reader, WD_PROTOCOL_CHANNEL_CONTROL,
+                              [](ClientState& client, wd_tcp_message& message) {
+                                  return client_dispatch_established_control(client, message);
+                              },
                               WD_CLIENT_TCP_DRAIN_BATCH);
         if (control_result != ClientTcpDrainResult::Healthy)
         {
@@ -2513,12 +2544,307 @@ void client_network_reader_main(ClientState* state) {
 
 } // namespace
 
+wd_client_hello_payload client_build_control_hello(ClientState& state) {
+    return build_client_hello(state);
+}
+
+bool client_apply_negotiated_config(ClientState& state, const wd_client_hello_payload& hello) {
+    return apply_negotiated_config(state, hello);
+}
+
+bool client_dispatch_established_control(ClientState& state, const wd_tcp_message& message) {
+    if (message.message_type == WD_MSG_TILE_GENERATION_SUMMARY)
+    {
+        queue_retransmits_from_summary(state, message.payload, message.payload_size);
+        state.stats.tcp_summaries_rx.fetch_add(1, std::memory_order_relaxed);
+    }
+    else if (message.message_type == WD_MSG_SERVER_CONFIG)
+    {
+        store_server_config_update(state, message.payload, message.payload_size);
+    }
+    else if (message.message_type == WD_MSG_CURSOR_SHAPE)
+    {
+        store_cursor_shape(state, message.payload, message.payload_size);
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
 void client_promote_deferred_summary_retransmits(ClientState& state) {
     promote_deferred_summary_retransmits_locked(state);
 }
 
+#if WD_SECURITY_BACKEND_BUILT
+namespace {
+
+constexpr wd_security_channel_class auxiliary_channels[] = {
+    WD_SECURITY_CHANNEL_INPUT, WD_SECURITY_CHANNEL_SELECTION, WD_SECURITY_CHANNEL_VIDEO, WD_SECURITY_CHANNEL_AUDIO,
+};
+
+wd_security_control* secure_control(ClientSecureSession& secure) {
+    return wd_security_session_control(secure.registry, secure.control);
+}
+wd_security_path* secure_path(ClientSecureSession& secure, size_t index) {
+    return wd_security_session_path(secure.registry, secure.paths[index]);
+}
+
+int client_password(void* context, unsigned char* out, size_t capacity, size_t* length) {
+    const int fd = *static_cast<const int*>(context);
+    if (fd >= 0) return wd_secure_password_fd(context, out, capacity, length);
+    constexpr size_t bytes = WD_SECURITY_PASSWORD_MAX_BYTES + 1u;
+    auto* password = static_cast<unsigned char*>(wd_security_secret_alloc(bytes));
+    if (!password) return -ENOMEM;
+    int rc = wd_password_login(password, length) < 0 ? -errno : 0;
+    if (!rc && *length > capacity) rc = -EINVAL;
+    if (!rc) std::memcpy(out, password, *length);
+    wd_security_secret_free(password, bytes);
+    return rc;
+}
+
+bool secure_aux_start(ClientState& state, size_t index, int fd) {
+    auto& s = *state.session.secure;
+    auto* control = secure_control(s);
+    auto* keys = wd_security_control_keys(control);
+    const auto channel = auxiliary_channels[index];
+    wd_security_auxiliary* owner = nullptr;
+    int rc = wd_security_keys_allow(keys, channel, 1);
+    if (!rc) rc = wd_security_auxiliary_connect(&owner, fd, channel, wd_security_runtime_client_pin(s.runtime),
+        keys, state.config.session_id, state.config.connection_token, wd_now_ns());
+    if (!owner) { close(fd); return false; }
+    if (channel == WD_SECURITY_CHANNEL_VIDEO) rc = wd_security_auxiliary_set_video_codec(owner, state.config.video_codecs);
+    if (channel == WD_SECURITY_CHANNEL_AUDIO) rc = wd_security_auxiliary_set_audio_config(owner, &state.config);
+    if (!rc) rc = wd_security_session_track_auxiliary(s.registry, s.control, owner, &s.auxiliary[index]);
+    if (rc) wd_security_auxiliary_destroy(owner);
+    return !rc;
+}
+
+bool start_secure_auxiliaries(ClientState& state) {
+    auto& s = *state.session.secure;
+    wd_tcp_connect_request requests[4]{};
+    size_t indices[4]{};
+    size_t count = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        if ((i == 2 && !state.video_stream_negotiated) || (i == 3 && !state.audio_stream_negotiated)) continue;
+        indices[count] = i;
+        requests[count++] = {.label = "authenticated auxiliary", .message_type = 0, .payload = nullptr,
+            .payload_size = 0, .required = i < 2, .fd = -1, .error = 0};
+    }
+    if (!wd_tcp_connect_batch(&s.peer, requests, count, wd_tcp_aux_connect_timeout_ns(state.config.link_rtt_ms),
+        wd_security_control_fd(secure_control(s)), nullptr)) return false;
+    bool required = true;
+    for (size_t i = 0; i < count; ++i) {
+        const bool opened = requests[i].fd >= 0 && secure_aux_start(state, indices[i], requests[i].fd);
+        if (!opened && indices[i] < 2) required = false;
+    }
+    return required;
+}
+
+int receive_secure_config(void* context, wd_security_handle generation, const wd_tcp_message* message) {
+    auto& state = *static_cast<ClientState*>(context);
+    auto& s = *state.session.secure;
+    if (generation != s.control) return -ESTALE;
+    int rc = wd_secure_control_negotiation_receive(&s.negotiation, generation, message, wd_now_ns(), nullptr);
+    if (rc) return rc < 0 ? rc : 0;
+    switch (message->message_type) {
+    case WD_MSG_MTU_PROBE_START:
+        s.probes[1] = true;
+        return 0;
+    case WD_MSG_THROUGHPUT_PROBE_START:
+        s.probes[0] = true;
+        return 0;
+    case WD_MSG_SERVER_CONFIG:
+        if (s.config_received || message->payload_size != sizeof(state.config)) return -EPROTO;
+        std::memcpy(&state.config, message->payload, sizeof(state.config));
+        s.config_received = true;
+        return 0;
+    default: return -EPROTO;
+    }
+}
+
+bool secure_client_probes(ClientState& state, uint64_t now) {
+    auto& s = *state.session.secure;
+    auto* control = secure_control(s);
+    for (size_t i = 0; i < 2; ++i) {
+        const auto domain = i == 0 ? WD_SECURITY_UDP_DOMAIN_MAIN : WD_SECURITY_UDP_DOMAIN_MTU;
+        if (!s.paths[i] && !s.finished_path[i]) {
+            wd_security_path* path = nullptr;
+            int rc = wd_security_path_create(&path, control, domain, state.session.transport.udp_fd, now);
+            if (rc == -EAGAIN || (rc == -EACCES && !s.probes[i])) continue;
+            if (rc == -ETIMEDOUT && i == 1) { s.finished_path[i] = true; continue; }
+            if (rc) return false;
+            rc = wd_security_session_track_path(s.registry, s.control, path, &s.paths[i]);
+            if (rc) { wd_security_path_destroy(path); return false; }
+        }
+    }
+    const int fd = state.session.transport.udp_fd;
+    for (unsigned i = 0; i < WD_CLIENT_UDP_DRAIN_BATCH; ++i) {
+        sockaddr_in source{};
+        iovec iov{s.probe_buffer.data(), s.probe_buffer.size()};
+        msghdr msg{};
+        msg.msg_name = &source; msg.msg_namelen = sizeof(source);
+        msg.msg_iov = &iov; msg.msg_iovlen = 1;
+        const ssize_t n = recvmsg(fd, &msg, MSG_DONTWAIT);
+        if (n < 0) {
+            if (errno == EAGAIN) break;
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (!n || msg.msg_namelen != sizeof(source) || (msg.msg_flags & MSG_TRUNC)) continue;
+        for (size_t path_index = 0; path_index < 2; ++path_index) {
+            auto* path = secure_path(s, path_index);
+            if (!path) continue;
+            if (!wd_security_path_ready(path)) {
+                uint8_t reply[WD_SECURITY_UDP_OVERHEAD_BYTES + WD_SECURITY_PATH_TOKEN_BYTES]{};
+                size_t bytes = 0;
+                if (!wd_security_path_receive(path, fd, &source, s.probe_buffer.data(), n,
+                    reply, sizeof(reply), &bytes, now / WD_NSEC_PER_MSEC) && bytes) {
+                    (void)sendto(fd, reply, bytes, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&source), sizeof(source));
+                    break;
+                }
+            } else if (s.probes[path_index] &&
+                !wd_security_probe_receive(path, fd, &source, s.probe_buffer.data(), n, now)) {
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        if (!s.probes[i]) continue;
+        auto* path = secure_path(s, i);
+        if (!path) return false;
+        if (!s.report[i]) {
+            const int rc = wd_security_probe_report(path, now, &s.report[i]);
+            if (rc == -EAGAIN) continue;
+            if (rc) return false;
+        }
+        const int rc = wd_security_control_queue(control, s.report[i], now);
+        if (rc == -EAGAIN) continue;
+        if (rc) return false;
+        wd_buffer_release(s.report[i]);
+        s.report[i] = nullptr;
+        s.probes[i] = false;
+    }
+    return true;
+}
+
+bool finish_secure_activation(ClientState& state, uint64_t now) {
+    auto& s = *state.session.secure;
+    if (wd_security_session_mark_active(s.registry, s.control, now)) return false;
+    if (s.paths[1]) {
+        (void)wd_security_session_retire(s.registry, s.paths[1]);
+        s.paths[1] = 0;
+    }
+    state.session.control_tcp_sender = client_async_tcp_sender_create_secure(s.control, WD_CLIENT_TCP_TX_PENDING_BYTES);
+    state.session.input_tcp_sender = client_async_tcp_sender_create_secure(s.auxiliary[0], WD_CLIENT_TCP_TX_PENDING_BYTES);
+    state.session.selection_tcp_sender = client_async_tcp_sender_create_secure(s.auxiliary[1], WD_CLIENT_TCP_TX_PENDING_BYTES);
+    if (!state.session.control_tcp_sender || !state.session.input_tcp_sender || !state.session.selection_tcp_sender) return false;
+    state.session.selection_tcp_connected.store(true, std::memory_order_release);
+    state.session.video_tcp_connected.store(s.auxiliary[2] != 0, std::memory_order_release);
+    state.session.audio_tcp_connected.store(s.auxiliary[3] != 0, std::memory_order_release);
+    return true;
+}
+
+bool client_connect_secure(ClientState& state) {
+    state.session.secure = new (std::nothrow) ClientSecureSession;
+    if (!state.session.secure) return false;
+    auto& s = *state.session.secure;
+    s.peer.sin_family = AF_INET;
+    s.peer.sin_port = htons(state.tcp_port);
+    if (inet_pton(AF_INET, state.server_host.c_str(), &s.peer.sin_addr) != 1) return false;
+    const auto endpoint = state.server_host + ":" + std::to_string(state.tcp_port);
+    int rc = wd_security_runtime_client_create(&s.runtime, endpoint.c_str());
+    if (rc) {
+        WD_LOG_ERROR("could not load the pin for %s: %s", endpoint.c_str(), std::strerror(-rc));
+        return false;
+    }
+    rc = wd_security_session_registry_create(&s.registry, nullptr, nullptr);
+    if (rc) {
+        WD_LOG_ERROR("could not initialize the secure client session registry: %s", std::strerror(-rc));
+        return false;
+    }
+    state.session.secure_wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (state.session.secure_wake_fd < 0) {
+        WD_LOG_ERROR("could not create the secure client wake eventfd: %s", std::strerror(errno));
+        return false;
+    }
+    wd_secure_connect* attempt = nullptr;
+    rc = wd_secure_connect_start(&attempt, s.runtime, s.registry, &s.peer, client_password, &state.stream_config.security_password_fd);
+    if (!rc) {
+        short wake = 0;
+        do { rc = wd_secure_connect_turn(attempt, -1, -1, rc, &wake); } while (rc >= 0 && rc != 1);
+        s.control = wd_secure_connect_handle(attempt);
+        wd_secure_connect_destroy(attempt);
+    }
+    if (rc != 1 || !s.control) {
+        WD_LOG_ERROR("authenticated control connection failed (%d)", rc);
+        return false;
+    }
+    auto hello = build_client_hello(state);
+    sockaddr_in local{};
+    socklen_t length = sizeof(local);
+    if (getsockname(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&local), &length)) return false;
+    hello.client_udp_port = ntohs(local.sin_port);
+    if (wd_secure_control_negotiation_init(&s.negotiation, s.registry, s.control) ||
+        wd_secure_control_negotiation_hello(&s.negotiation, &hello)) return false;
+
+    bool started_aux = false;
+    const uint64_t deadline = wd_security_control_deadline_ns(secure_control(s));
+    while (wd_now_ns() < deadline) {
+        const uint64_t now = wd_now_ns();
+        rc = wd_secure_control_service(&s.negotiation, now, receive_secure_config, &state, nullptr, nullptr);
+        if (rc < 0) return false;
+        auto* control = secure_control(s);
+        if (!control) return false;
+        if (!s.config_received && !secure_client_probes(state, now)) return false;
+        if (s.config_received && !started_aux) {
+            wd_security_control_pause_negotiation_read(control);
+            if (auto* mtu = secure_path(s, 1); mtu && !wd_security_path_ready(mtu)) {
+                (void)wd_security_session_retire(s.registry, s.paths[1]);
+                s.paths[1] = 0;
+            }
+            if (!apply_negotiated_config(state, hello) || !start_secure_auxiliaries(state)) return false;
+            started_aux = true;
+        }
+
+        pollfd pfds[6] = {wd_secure_control_dispatch_pollfd(&s.negotiation.dispatch),
+            {.fd = state.session.transport.udp_fd, .events = static_cast<short>(started_aux ? 0 : POLLIN), .revents = 0}};
+        nfds_t count = 2;
+        bool ready = started_aux;
+        for (size_t i = 0; i < 4; ++i) {
+            const auto handle = s.auxiliary[i];
+            if (!handle) { if (i < 2) ready = false; continue; }
+            wd_tcp_message message{};
+            const int progress = wd_security_session_step(s.registry, handle, now, &message);
+            wd_tcp_message_release(&message);
+            auto* owner = wd_security_session_auxiliary(s.registry, handle);
+            if (progress < 0 || !owner) {
+                s.auxiliary[i] = 0;
+                if (i < 2) return false;
+                continue;
+            }
+            if (wd_security_auxiliary_state(owner) == WD_SECURITY_AUX_CANDIDATE &&
+                wd_security_session_commit(s.registry, handle, now)) return false;
+            if (!wd_security_auxiliary_bound(owner) || wd_security_auxiliary_pending_ciphertext(owner)) ready = false;
+            pfds[count++] = {.fd = wd_security_auxiliary_fd(owner), .events = wd_security_auxiliary_events(owner), .revents = 0};
+            if (progress > 0) rc = 2;
+        }
+        if (ready && wd_security_path_ready(secure_path(s, 0))) return finish_secure_activation(state, now);
+        if (poll(pfds, count, rc == 2 ? 0 : WD_SECURITY_RUNTIME_POLL_MS) < 0 && errno != EINTR) return false;
+    }
+    return false;
+}
+
+} // namespace
+#endif
+
 bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_port, uint16_t client_udp_port,
                     const ClientStreamConfig& stream_config, uint16_t desired_width, uint16_t desired_height) {
+    if (const char* error = wd_security_policy_startup_error(stream_config.security_policy)) {
+        WD_LOG_ERROR("%s", error);
+        return false;
+    }
     if (!wd_client_session_begin_connect(&state.session.transport))
     {
         WD_LOG_ERROR("client session is already active or still owns transport descriptors");
@@ -2586,54 +2912,71 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
         return false;
     }
 
-    if (!open_tcp_socket(state))
+    if (stream_config.security_policy == WD_SECURITY_POLICY_REQUIRED)
     {
+#if WD_SECURITY_BACKEND_BUILT
+        if (!client_connect_secure(state)) {
+            WD_LOG_ERROR("authenticated transport negotiation failed");
+            client_disconnect(state);
+            return false;
+        }
+#else
         client_disconnect(state);
         return false;
+#endif
     }
+    else
+    {
+        if (!open_tcp_socket(state))
+        {
+            client_disconnect(state);
+            return false;
+        }
 
-    if (!receive_server_config(state))
-    {
-        client_disconnect(state);
-        return false;
-    }
-    if (!connect_udp_socket_to_server(state, state.config))
-    {
-        client_disconnect(state);
-        return false;
-    }
+        if (!receive_server_config(state))
+        {
+            client_disconnect(state);
+            return false;
+        }
+        if (!connect_udp_socket_to_server(state, state.config))
+        {
+            client_disconnect(state);
+            return false;
+        }
 
-    state.session.control_tcp_sender = create_client_tcp_sender("control");
-    if (!state.session.control_tcp_sender)
-    {
-        client_disconnect(state);
-        return false;
-    }
+        state.session.control_tcp_sender = create_client_tcp_sender("control");
+        if (!state.session.control_tcp_sender)
+        {
+            client_disconnect(state);
+            return false;
+        }
 
-    if (!open_input_tcp_socket(state) || !open_selection_tcp_socket(state))
-    {
-        WD_LOG_ERROR("failed to establish required input and selection TCP channels");
-        client_disconnect(state);
-        return false;
-    }
-    WD_LOG_INFO("required input and selection TCP channels enabled");
+        if (!open_auxiliary_tcp_sockets(state))
+        {
+            WD_LOG_ERROR("failed to establish required input and selection TCP channels");
+            client_disconnect(state);
+            return false;
+        }
+        WD_LOG_INFO("required input and selection TCP channels enabled");
 
-    if (open_video_tcp_socket(state))
-    {
-        WD_LOG_INFO("video TCP channel: enabled");
-    }
-    else if (state.video_stream_negotiated)
-    {
-        WD_LOG_INFO("video TCP channel: unavailable");
-    }
+        if (state.session.transport.video_fd >= 0)
+        {
+            WD_LOG_INFO("video TCP channel: enabled");
+        }
+        else if (state.video_stream_negotiated)
+        {
+            WD_LOG_INFO("video TCP channel: unavailable");
+        }
 
-    if (open_audio_tcp_socket(state))
-    {
-        WD_LOG_INFO("audio TCP channel: enabled");
-    }
-    else if (state.audio_stream_negotiated)
-    {
-        WD_LOG_INFO("audio TCP channel: unavailable");
+        if (state.session.transport.audio_fd >= 0)
+        {
+            WD_LOG_INFO("audio TCP channel: enabled");
+        }
+        else if (state.audio_stream_negotiated)
+        {
+            WD_LOG_INFO("audio TCP channel: unavailable");
+        }
+
     }
 
     state.framebuffer.assign(state.framebuffer_pixels(), WD_CLIENT_FRAMEBUFFER_CLEAR_XRGB);
@@ -2673,7 +3016,11 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     }
 
     state.udp_recv_buffer.assign(WD_UDP_TILE_HEADER_MAX_SIZE + state.config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
-    state.session.udp_receiver = create_client_udp_receiver(state, state.config);
+    if (state.session.secure)
+        state.session.udp_receiver = client_async_udp_receiver_create_from(state.session.transport.udp_fd,
+            WD_CLIENT_UDP_RX_RING_ENTRIES, client_async_udp_packet_bytes(state.config) + WD_SECURITY_UDP_OVERHEAD_BYTES);
+    else
+        state.session.udp_receiver = create_client_udp_receiver(state, state.config);
     if (!state.session.udp_receiver || !client_async_udp_receiver_ready(state.session.udp_receiver))
     {
         client_disconnect(state);
@@ -2704,8 +3051,7 @@ static ClientAsyncTcpSendResult flush_deferred_selection_locked(ClientState& sta
         return ClientAsyncTcpSendResult::Queued;
     }
 
-    const int fd = state.session.transport.selection_fd;
-    if (fd < 0 || !state.session.selection_tcp_sender)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Selection))
     {
         return ClientAsyncTcpSendResult::Backpressure;
     }
@@ -2722,7 +3068,7 @@ static ClientAsyncTcpSendResult flush_deferred_selection_locked(ClientState& sta
 
     const uint16_t message_type = primary ? WD_MSG_PRIMARY_SET : WD_MSG_CLIPBOARD_SET;
     const ClientAsyncTcpSendResult result =
-        client_try_send_tcp_message_queued(state, fd, message_type, payload.data(), payload_size);
+        client_try_send_tcp_message_queued(state, ClientTcpChannel::Selection, message_type, payload.data(), payload_size);
     if (result == ClientAsyncTcpSendResult::Queued)
     {
         state.stats.tcp_selection_channel_tx.fetch_add(1, std::memory_order_relaxed);
@@ -2755,13 +3101,12 @@ static bool flush_deferred_selection_texts(ClientState& state) {
 }
 
 static ClientAsyncTcpSendResult queue_selection_request_locked(ClientState& state, uint16_t message_type) {
-    const int fd = state.session.transport.selection_fd;
-    if (fd < 0 || !state.session.selection_tcp_sender)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Selection))
     {
         return ClientAsyncTcpSendResult::Backpressure;
     }
 
-    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, fd, message_type, nullptr, 0);
+    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, ClientTcpChannel::Selection, message_type, nullptr, 0);
     if (result == ClientAsyncTcpSendResult::Failed)
     {
         request_selection_transport_recovery_locked(state);
@@ -2806,11 +3151,12 @@ static bool resynchronize_selection_transport(ClientState& state) {
 
 void client_disconnect(ClientState& state) {
     state.session.running.store(false, std::memory_order_release);
+    if (state.session.secure) (void)wd_eventfd_signal(state.session.secure_wake_fd);
     (void)wd_client_session_begin_shutdown(&state.session.transport);
 
     {
         std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.video_tcp_mutex, state.session.audio_tcp_mutex);
-        wd_client_session_shutdown_open_fds(&state.session.transport);
+        if (!state.session.secure) wd_client_session_shutdown_open_fds(&state.session.transport);
         state.session.selection_tcp_connected.store(false, std::memory_order_release);
         state.session.video_tcp_connected.store(false, std::memory_order_release);
         state.session.audio_tcp_connected.store(false, std::memory_order_release);
@@ -2837,6 +3183,14 @@ void client_disconnect(ClientState& state) {
     client_audio_playback_destroy(state.session.audio_playback);
     state.session.audio_playback = nullptr;
 
+#if WD_SECURITY_BACKEND_BUILT
+    delete state.session.secure;
+    state.session.secure = nullptr;
+    if (state.session.secure_wake_fd >= 0) {
+        close(state.session.secure_wake_fd);
+        state.session.secure_wake_fd = -1;
+    }
+#endif
     wd_client_session_close_open_fds(&state.session.transport);
 }
 
@@ -2886,6 +3240,11 @@ void client_reap_async_udp_receives(ClientState& state) {
 }
 
 bool client_reconfigure_udp_transport_locked(ClientState& state, const wd_server_config_payload& config) {
+    if (state.session.secure) {
+        // The authenticated path owns the same UDP endpoint through resize.
+        return state.session.udp_receiver && config.server_udp_port == state.config.server_udp_port &&
+            config.udp_payload_target <= state.config.udp_payload_target;
+    }
     destroy_client_udp_receiver(state);
 
     if (state.session.transport.udp_fd >= 0)
@@ -2918,8 +3277,197 @@ bool client_reconfigure_udp_transport_locked(ClientState& state, const wd_server
     return true;
 }
 
+#if WD_SECURITY_BACKEND_BUILT
+namespace {
+
+struct ClientAuxSink {
+    ClientSecureSession& session;
+    wd_security_handle handle;
+};
+
+int client_aux_sink(void* context, uint64_t generation, wd_buffer* frame, uint64_t now) {
+    auto& sink = *static_cast<ClientAuxSink*>(context);
+    if (generation != sink.handle || !wd_security_session_dispatchable(sink.session.registry, generation)) return -ESTALE;
+    return wd_security_auxiliary_queue(wd_security_session_auxiliary(sink.session.registry, generation), frame, now);
+}
+
+int client_control_sink(void* context, uint64_t generation, wd_buffer* frame, uint64_t now) {
+    auto& s = *static_cast<ClientSecureSession*>(context);
+    const int rc = wd_secure_control_dispatch_sink(&s.negotiation.dispatch, generation, frame, now);
+    // A resize can supersede an already queued repair before TLS submits it.
+    if (rc == -ESTALE && generation == wd_security_session_current(s.registry)) {
+        wd_tcp_header header{};
+        if (wd_buffer_size(frame) >= WD_TCP_HEADER_WIRE_SIZE &&
+            wd_tcp_header_decode(wd_buffer_const_data(frame), &header) &&
+            header.message_type == WD_MSG_TILE_REPAIR_REQUEST) return 0;
+    }
+    return rc;
+}
+
+int receive_secure_established(void* context, wd_security_handle generation, const wd_tcp_message* message) {
+    auto& state = *static_cast<ClientState*>(context);
+    return generation == state.session.secure->control && client_dispatch_established_control(state, *message) ? 0 : -EPROTO;
+}
+
+void drop_secure_selection(ClientState& state) {
+    std::scoped_lock lock(state.session.selection_tcp_mutex, state.session.async_tcp_stats_mutex);
+    state.session.selection_tcp_connected.store(false, std::memory_order_release);
+    destroy_client_tcp_sender(state.session.selection_tcp_sender);
+    state.session.selection_tcp_seen = {};
+}
+
+int start_secure_selection_connect(const sockaddr_in& peer) {
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer)) == 0 || errno == EINPROGRESS)
+        return fd;
+    close(fd);
+    return -1;
+}
+
+void client_secure_network_reader(ClientState* state) {
+    auto& app = *state;
+    auto& s = *app.session.secure;
+    auto* udp = client_receive_state_create(app);
+    uint64_t selection_retry = 0;
+    uint64_t selection_connect_deadline = 0;
+    int selection_connect_fd = -1;
+    bool progress = true;
+    while (udp && app.session.running.load(std::memory_order_acquire)) {
+        const uint64_t now = wd_now_ns();
+        pollfd pfds[8] = {wd_secure_control_dispatch_pollfd(&s.negotiation.dispatch),
+            {.fd = app.session.secure_wake_fd, .events = POLLIN, .revents = 0},
+            {.fd = client_receive_udp_paused(app) ? -1 : client_async_udp_receiver_poll_fd(app.session.udp_receiver),
+             .events = POLLIN, .revents = 0}};
+        const nfds_t selection_poll = 3;
+        pfds[selection_poll] = {.fd = selection_connect_fd, .events = POLLOUT, .revents = 0};
+        nfds_t n = selection_poll + 1;
+        uint64_t deadline = client_receive_udp_deadline_ns(app, *udp, now);
+        if (!s.auxiliary[1]) {
+            const uint64_t next = selection_connect_fd >= 0 ? selection_connect_deadline : selection_retry;
+            if (next < deadline) deadline = next;
+        }
+        for (auto h : s.auxiliary) {
+            auto* a = wd_security_session_auxiliary(s.registry, h);
+            if (!a) continue;
+            pfds[n++] = {.fd = wd_security_auxiliary_fd(a), .events = wd_security_auxiliary_events(a), .revents = 0};
+            const auto aux_deadline = wd_security_auxiliary_deadline_ns(a);
+            if (aux_deadline && aux_deadline < deadline) deadline = aux_deadline;
+        }
+        const int timeout = wd_secure_control_timeout(&s.negotiation.dispatch, now, poll_timeout_ms(now, deadline), progress);
+        if (poll(pfds, n, timeout) < 0 && errno != EINTR) break;
+        if (pfds[1].revents & POLLIN) { uint64_t count; (void)read(app.session.secure_wake_fd, &count, sizeof(count)); }
+        if (!app.session.running.load(std::memory_order_acquire)) break;
+        const auto service_now = wd_now_ns();
+        int rc = wd_secure_control_dispatch_step(&s.negotiation.dispatch, service_now, receive_secure_established, &app);
+        if (rc < 0) break;
+        progress = rc == 2;
+        {
+            uint64_t epoch;
+            std::lock_guard<std::mutex> lock(app.remote_content_mutex);
+            epoch = app.remote_content_epoch;
+            if (epoch > wd_security_control_tile_content_epoch(secure_control(s)))
+                (void)wd_security_control_advance_tile_content(secure_control(s), epoch);
+        }
+        rc = client_async_tcp_sender_drain_secure(app.session.control_tcp_sender, s.control,
+            client_control_sink, &s, service_now);
+        if (rc < 0) break;
+        progress |= rc > 0;
+        bool input_live = true;
+        for (size_t i = 0; i < 4; ++i) {
+            const auto h = s.auxiliary[i];
+            if (!h) continue;
+            wd_tcp_message message{};
+            rc = i == 3 && !app.session.audio_tcp_connected.load(std::memory_order_acquire) ? -EPIPE :
+                wd_security_session_step(s.registry, h, service_now, &message);
+            auto* a = wd_security_session_auxiliary(s.registry, h);
+            if (rc == 1) {
+                const bool ok = i == 1 ? handle_selection_tcp_message(app, message) :
+                                 i == 2 ? handle_video_tcp_message(app, message) :
+                                 i == 3 && handle_audio_tcp_message(app, message);
+                if (!ok) rc = -EPROTO;
+            }
+            wd_tcp_message_release(&message);
+            if (rc >= 0 && a && wd_security_auxiliary_state(a) == WD_SECURITY_AUX_CANDIDATE)
+                rc = wd_security_session_commit(s.registry, h, service_now) ? -EPROTO : 2;
+            if (rc >= 0 && a && wd_security_session_dispatchable(s.registry, h)) {
+                ClientAuxSink sink{s, h};
+                if (i == 0) {
+                    const int drain = client_async_tcp_sender_drain_secure(app.session.input_tcp_sender, h,
+                        client_aux_sink, &sink, service_now);
+                    if (drain < 0) rc = drain;
+                    else progress |= drain > 0;
+                } else if (i == 1) {
+                    bool restored = false;
+                    {
+                        std::lock_guard<std::mutex> lock(app.session.selection_tcp_mutex);
+                        if (!app.session.selection_tcp_sender) {
+                            app.session.selection_tcp_sender = client_async_tcp_sender_create_secure(h, WD_CLIENT_TCP_TX_PENDING_BYTES);
+                            restored = app.session.selection_tcp_sender != nullptr;
+                            app.session.selection_tcp_connected.store(restored, std::memory_order_release);
+                        }
+                        const int drain = app.session.selection_tcp_sender && app.session.selection_tcp_connected.load() ?
+                            client_async_tcp_sender_drain_secure(app.session.selection_tcp_sender, h, client_aux_sink, &sink, service_now) :
+                            -EPIPE;
+                        if (drain < 0) rc = drain;
+                        else progress |= drain > 0;
+                    }
+                    if (restored && !resynchronize_selection_transport(app)) rc = -EPIPE;
+                }
+            }
+            if (rc < 0 || !a) {
+                (void)wd_security_session_retire(s.registry, h);
+                s.auxiliary[i] = 0;
+                if (i == 0) { input_live = false; break; }
+                if (i == 1) {
+                    drop_secure_selection(app);
+                    selection_retry = service_now + CLIENT_SELECTION_RECONNECT_INTERVAL_NS;
+                } else if (i == 2) {
+                    app.session.video_tcp_connected.store(false, std::memory_order_release);
+                    app.session.video_unavailable.store(true, std::memory_order_release);
+                    clear_video_decode_queue(app);
+                    reset_video_decoder(app, "authenticated video channel closed");
+                } else {
+                    app.session.audio_tcp_connected.store(false, std::memory_order_release);
+                    clear_audio_decode_queue(app);
+                    client_audio_playback_reset(app.session.audio_playback);
+                }
+            } else progress |= rc > 0;
+        }
+        if (!input_live || !wd_security_session_current(s.registry)) break;
+        if (selection_connect_fd >= 0 &&
+            (pfds[selection_poll].revents || service_now >= selection_connect_deadline)) {
+            int error = 0;
+            socklen_t length = sizeof(error);
+            const int fd = selection_connect_fd;
+            selection_connect_fd = -1;
+            if ((pfds[selection_poll].revents & POLLOUT) &&
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0) {
+                progress |= secure_aux_start(app, 1, fd);
+            } else {
+                close(fd);
+            }
+            selection_retry = service_now + CLIENT_SELECTION_RECONNECT_INTERVAL_NS;
+        }
+        if (!s.auxiliary[1] && selection_connect_fd < 0 && service_now >= selection_retry) {
+            selection_connect_fd = start_secure_selection_connect(s.peer);
+            selection_connect_deadline = service_now + wd_tcp_aux_connect_timeout_ns(app.config.link_rtt_ms);
+            selection_retry = service_now + CLIENT_SELECTION_RECONNECT_INTERVAL_NS;
+        }
+        wd_security_session_reap(s.registry);
+        if (!wd_security_session_current(s.registry) || !client_receive_udp_service(app, *udp)) break;
+    }
+    if (selection_connect_fd >= 0) close(selection_connect_fd);
+    client_receive_state_destroy(udp);
+    request_client_media_workers_stop(app);
+    app.session.running.store(false, std::memory_order_release);
+    app.render_wake.signal();
+}
+} // namespace
+#endif
+
 bool client_start_network_worker(ClientState& state) {
-    if (state.session.transport.phase != WD_CLIENT_SESSION_CONNECTED || state.session.transport.control_fd < 0 ||
+    if (state.session.transport.phase != WD_CLIENT_SESSION_CONNECTED || !client_tcp_channel_available(state, ClientTcpChannel::Control) ||
         !state.session.udp_receiver || state.session.network_thread.joinable())
     {
         return false;
@@ -2933,7 +3481,11 @@ bool client_start_network_worker(ClientState& state) {
 
     try
     {
-        state.session.network_thread = std::thread(client_network_reader_main, &state);
+#if WD_SECURITY_BACKEND_BUILT
+        if (state.session.secure) state.session.network_thread = std::thread(client_secure_network_reader, &state);
+        else
+#endif
+            state.session.network_thread = std::thread(client_network_reader_main, &state);
     }
     catch (...)
     {
@@ -2944,8 +3496,7 @@ bool client_start_network_worker(ClientState& state) {
 }
 
 bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool pressed) {
-    const int fd = state.session.transport.input_fd;
-    if (fd < 0 || evdev_key_code == 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Input) || evdev_key_code == 0)
     {
         return false;
     }
@@ -2958,8 +3509,12 @@ bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool 
     event.evdev_key_code      = evdev_key_code;
     event.pressed             = pressed ? 1 : 0;
 
-    const bool ok = client_send_tcp_message_queued(state, fd, WD_MSG_KEYBOARD_KEY, &event, sizeof(event));
+    const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Input, WD_MSG_KEYBOARD_KEY, &event, sizeof(event));
 
+    if (state.stream_config.performance_trace)
+        wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d",
+            static_cast<unsigned long long>(event.input_sequence),
+            static_cast<unsigned long long>(event.client_timestamp_ns), ok ? 1 : 0);
     if (ok)
     {
         state.stats.tcp_keyboard_tx.fetch_add(1, std::memory_order_relaxed);
@@ -2984,14 +3539,17 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
     }
     outbound.input_sequence = next_input_sequence(state);
 
-    const int fd = state.session.transport.input_fd;
-    if (fd < 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Input))
     {
         return false;
     }
 
-    const bool ok = client_send_tcp_message_queued(state, fd, WD_MSG_POINTER_EVENT, &outbound, sizeof(outbound));
+    const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Input, WD_MSG_POINTER_EVENT, &outbound, sizeof(outbound));
 
+    if (state.stream_config.performance_trace)
+        wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d",
+            static_cast<unsigned long long>(outbound.input_sequence),
+            static_cast<unsigned long long>(outbound.client_timestamp_ns), ok ? 1 : 0);
     if (ok)
     {
         state.stats.tcp_pointer_tx.fetch_add(1, std::memory_order_relaxed);
@@ -3056,8 +3614,7 @@ static bool client_send_selection_request(ClientState& state, uint16_t message_t
 
 static bool client_send_selection_action(ClientState& state, uint16_t message_type, const void* payload, uint32_t payload_size) {
     std::scoped_lock lock(state.selection_tx_mutex, state.session.selection_tcp_mutex);
-    const int fd = state.session.transport.selection_fd;
-    if (fd < 0 || !state.session.selection_tcp_sender)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Selection))
     {
         return false;
     }
@@ -3072,7 +3629,7 @@ static bool client_send_selection_action(ClientState& state, uint16_t message_ty
         }
     }
 
-    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, fd, message_type, payload, payload_size);
+    const ClientAsyncTcpSendResult result = client_try_send_tcp_message_queued(state, ClientTcpChannel::Selection, message_type, payload, payload_size);
     if (result == ClientAsyncTcpSendResult::Queued)
     {
         state.stats.tcp_selection_channel_tx.fetch_add(1, std::memory_order_relaxed);
@@ -3114,7 +3671,7 @@ bool client_request_server_selections(ClientState& state) {
 }
 
 bool client_send_launch_command(ClientState& state, const char* command) {
-    if (!command || state.session.transport.control_fd < 0)
+    if (!command || !client_tcp_channel_available(state, ClientTcpChannel::Control))
     {
         return false;
     }
@@ -3130,11 +3687,11 @@ bool client_send_launch_command(ClientState& state, const char* command) {
     {
         return false;
     }
-    return client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_LAUNCH_COMMAND, &launch, sizeof(launch));
+    return client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_LAUNCH_COMMAND, &launch, sizeof(launch));
 }
 
 bool client_send_display_resize(ClientState& state, uint16_t width, uint16_t height) {
-    if (state.session.transport.control_fd < 0 || width == 0 || height == 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Control) || width == 0 || height == 0)
     {
         return false;
     }
@@ -3145,11 +3702,11 @@ bool client_send_display_resize(ClientState& state, uint16_t width, uint16_t hei
     resize.width            = width;
     resize.height           = height;
 
-    return client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_DISPLAY_RESIZE, &resize, sizeof(resize));
+    return client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_DISPLAY_RESIZE, &resize, sizeof(resize));
 }
 
 bool client_send_config_applied(ClientState& state, uint8_t session_id, uint64_t config_epoch) {
-    if (state.session.transport.control_fd < 0 || session_id == 0 || config_epoch == 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Control) || session_id == 0 || config_epoch == 0)
     {
         return false;
     }
@@ -3161,7 +3718,7 @@ bool client_send_config_applied(ClientState& state, uint8_t session_id, uint64_t
         applied.connection_token = state.config.connection_token;
     }
     applied.config_epoch = config_epoch;
-    return client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_CONFIG_APPLIED, &applied, sizeof(applied));
+    return client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_CONFIG_APPLIED, &applied, sizeof(applied));
 }
 
 bool client_send_video_feedback(ClientState& state, uint32_t flags, uint16_t decode_queue_depth, uint16_t decode_queue_capacity) {
@@ -3196,20 +3753,20 @@ bool client_send_video_feedback(ClientState& state, uint32_t flags, uint16_t dec
         feedback.present_queue_capacity = static_cast<uint16_t>(state.video_present_queue.capacity());
     }
     feedback.audio_sync_hold_ms = state.stats.audio_video_sync_hold_current_ms.load(std::memory_order_relaxed);
-    return client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_VIDEO_FEEDBACK, &feedback, sizeof(feedback));
+    return client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_VIDEO_FEEDBACK, &feedback, sizeof(feedback));
 }
 
 bool client_send_stats(ClientState& state, const wd_client_stats_payload& stats) {
-    if (state.session.transport.control_fd < 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Control))
     {
         return false;
     }
 
-    return client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_CLIENT_STATS, &stats, sizeof(stats));
+    return client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_CLIENT_STATS, &stats, sizeof(stats));
 }
 
 bool client_flush_retransmit_requests(ClientState& state) {
-    if (state.session.transport.control_fd < 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Control))
     {
         return false;
     }
@@ -3305,7 +3862,7 @@ bool client_flush_retransmit_requests(ClientState& state) {
     std::memcpy(payload.data(), &header, sizeof(header));
     std::memcpy(payload.data() + sizeof(header), entries.data(), entries.size() * sizeof(wd_tile_repair_entry));
 
-    const bool ok = client_send_tcp_message_queued(state, state.session.transport.control_fd, WD_MSG_TILE_REPAIR_REQUEST, payload.data(),
+    const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_TILE_REPAIR_REQUEST, payload.data(),
                                                    static_cast<uint32_t>(payload.size()));
 
     if (!ok)
@@ -3316,5 +3873,17 @@ bool client_flush_retransmit_requests(ClientState& state) {
     state.stats.tcp_retx_requests_tx.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
+
+#if WD_SECURITY_BACKEND_BUILT
+bool client_open_secure_tile(ClientState& state, int fd, const sockaddr_in& source, uint8_t* wire, size_t bytes,
+    const uint8_t*& plaintext, size_t& plaintext_size) {
+    auto& s = *state.session.secure;
+    wd_security_tile_packet packet{};
+    if (wd_security_tile_open(secure_path(s, 0), fd, &source, wire, bytes, &packet, wd_now_ns() / WD_NSEC_PER_MSEC)) return false;
+    plaintext = packet.plaintext;
+    plaintext_size = packet.size;
+    return true;
+}
+#endif
 
 } // namespace waydisplay

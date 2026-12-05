@@ -194,6 +194,32 @@ static void test_help(void) {
     CHECK(parse({"client", "127.0.0.1", "5000", "6000", "-h"}, options, error) == ClientCliParseResult::Help);
 }
 
+static void test_security_policy(void) {
+    ClientCliOptions options;
+    std::string error;
+    CHECK(parse({"client", "127.0.0.1", "--security", "off"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
+#if WD_SECURITY_BACKEND_BUILT
+    CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
+    CHECK(options.security_password_fd == -1);
+    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3", "--security", "required"}, options, error) ==
+          ClientCliParseResult::Ok);
+    CHECK(options.security_password_fd == 3);
+    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3", "--password-fd", "4", "--security", "required"},
+          options, error) == ClientCliParseResult::Error);
+#else
+    CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Error);
+    CHECK(error.find("built without") != std::string::npos);
+#endif
+    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "--password-fd", "-1", "--security", "required"}, options, error) ==
+          ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "--security", "required", "--security", "off"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "--security", "auto"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "--security"}, options, error) == ClientCliParseResult::Error);
+}
+
 int main() {
     test_defaults();
     test_av1_option();
@@ -204,5 +230,6 @@ int main() {
     test_invalid_values();
     test_success_clears_prior_error();
     test_help();
+    test_security_policy();
     return 0;
 }

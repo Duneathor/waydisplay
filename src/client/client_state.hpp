@@ -13,6 +13,7 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_buffer.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_security_policy.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -26,6 +27,7 @@
 namespace waydisplay {
 
 struct ClientAsyncTcpSender;
+struct ClientSecureSession;
 struct ClientAsyncUdpReceiver;
 
 struct ClientMediaPacket {
@@ -60,6 +62,8 @@ struct ClientAsyncUdpStatsSeen {
 struct ClientSessionRuntime {
     struct wd_client_session transport = WD_CLIENT_SESSION_INITIALIZER;
     std::atomic<bool>        running{false};
+    ClientSecureSession*     secure = nullptr;
+    int                      secure_wake_fd = -1;
 
     ClientAsyncTcpSender*   control_tcp_sender   = nullptr;
     ClientAsyncTcpSender*   input_tcp_sender     = nullptr;
@@ -100,6 +104,9 @@ struct ClientSessionRuntime {
 };
 
 struct ClientStreamConfig {
+    wd_security_policy security_policy = WD_SECURITY_POLICY_OFF;
+    int security_password_fd = -1;
+    bool performance_trace = false;
     uint16_t requested_session_fps                   = WD_CLIENT_DEFAULT_SESSION_FPS;
     uint32_t link_cap_kib_per_second   = 0;
     uint8_t  video_mode                   = WD_VIDEO_MODE_AUTO;

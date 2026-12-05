@@ -2,7 +2,7 @@
 
 ## Current status
 
-WayDisplay does not currently authenticate peers and does not encrypt traffic. The connection token correlates channels within a session; it is not a password, identity proof, or cryptographic secret.
+Production WayDisplay sessions do not currently authenticate peers or encrypt traffic. The connection token correlates channels within a session; it is not a password, identity proof, or cryptographic secret.
 
 The server accepts remote input, clipboard data, media transport, and an
 application-launch command. Ctrl+Alt+right-click on the client can launch the
@@ -39,9 +39,14 @@ These protect availability, latency, and memory safety in addition to security.
 
 Only little-endian Linux peers are supported. Big-endian systems are rejected at compile time. Protocol version `2` has no backward-compatibility commitment while the project remains undeployed.
 
-## Future authentication
+## Optional security backend
 
-A later design may add a token or password. That work should define credential storage, handshake behavior, channel binding, failure reporting, and migration together rather than treating the current connection token as authentication.
+The Arch package builds the OpenSSL security components and the
+`waydisplay-security` management utility. With the backend built, select
+`--security required` on both endpoints to use authenticated TLS channels and
+encrypted UDP. A required-mode authentication or binding failure cannot select
+plaintext. See the [security specification](docs/security/specification.md) and
+[local provisioning](docs/security/runtime-configuration.md).
 
 ## Reporting issues
 

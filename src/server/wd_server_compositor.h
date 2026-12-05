@@ -12,6 +12,7 @@ extern "C" {
 struct wd_server;
 struct wd_view;
 struct wl_resource;
+struct wlr_renderer;
 struct wlr_scene_node;
 struct wlr_surface;
 
@@ -21,6 +22,7 @@ struct wlr_surface;
 
 /* Select renderer before network/encoder initialization; publish globals later. */
 bool wd_wlroots_init_renderer(struct wd_server* server);
+const char* wd_wlroots_renderer_name(struct wlr_renderer* renderer);
 bool wd_wlroots_init(struct wd_server* server);
 bool wd_wlroots_start(struct wd_server* server);
 bool wd_wlroots_create_headless_output(struct wd_server* server);

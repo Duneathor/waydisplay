@@ -14,10 +14,15 @@ if(TARGET waydisplay_server_wlroots)
     )
 endif()
 
+if(TARGET waydisplay_security_tool)
+    install(TARGETS waydisplay_security_tool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Runtime)
+endif()
+
 install(FILES
     LICENSE
     README.md
     BUILDING.md
+    SECURITY.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
     COMPONENT Documentation
 )

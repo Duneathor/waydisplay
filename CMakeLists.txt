@@ -24,8 +24,36 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 include(WayDisplayOptions)
 include(WayDisplayWarnings)
+include(WayDisplaySecurity)
 include(WayDisplayDependencies)
 include(WayDisplayTargets)
+if(WAYDISPLAY_BUILD_PERFORMANCE)
+    if(TARGET PkgConfig::SDL3)
+        add_executable(waydisplay_perf_live_workload tools/performance/live_workload.c)
+        target_link_libraries(waydisplay_perf_live_workload PRIVATE PkgConfig::SDL3)
+        waydisplay_apply_common_warnings(waydisplay_perf_live_workload)
+    endif()
+    add_executable(waydisplay_perf tools/performance/benchmark.cpp src/common/wd_time.c)
+    target_include_directories(waydisplay_perf PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    waydisplay_apply_common_warnings(waydisplay_perf)
+    add_executable(waydisplay_perf_transport tools/performance/transport.cpp
+        src/server/wd_async_udp.c src/server/wd_async_udp_accounting.c src/server/wd_async_tcp.c
+        src/client/client_async_udp.cpp src/client/client_async_tcp.cpp)
+    target_include_directories(waydisplay_perf_transport PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/server
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/client)
+    target_link_libraries(waydisplay_perf_transport PRIVATE waydisplay_common PkgConfig::LIBURING Threads::Threads)
+    waydisplay_apply_common_warnings(waydisplay_perf_transport)
+    if(WAYDISPLAY_ENABLE_SECURITY)
+        add_executable(waydisplay_perf_secure_udp tests/security/test_control.c tools/performance/secure_udp.cpp
+            src/server/wd_async_udp.c src/server/wd_async_udp_accounting.c src/client/client_async_udp.cpp)
+        target_include_directories(waydisplay_perf_secure_udp PRIVATE
+            src/security src/server src/client tools/performance)
+        target_compile_definitions(waydisplay_perf_secure_udp PRIVATE WD_PERF_SECURE_UDP=1)
+        target_link_libraries(waydisplay_perf_secure_udp PRIVATE waydisplay_security waydisplay_common Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_perf_secure_udp)
+    endif()
+endif()
 include(WayDisplayTests)
 include(WayDisplayInstall)
 include(WayDisplaySummary)

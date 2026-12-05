@@ -516,8 +516,20 @@ bool drain_udp(ClientState& state, TileReassembler& reassembler) {
 
     ClientReceiveStatsBatch stats_batch{};
     AsyncUdpDrainContext    ctx{&state, &reassembler, &stats_batch};
-    const bool ok = client_async_udp_receiver_drain(state.session.udp_receiver, &ctx, handle_async_udp_packet,
-                                                    WD_CLIENT_UDP_DRAIN_BATCH);
+    bool ok;
+#if WD_SECURITY_BACKEND_BUILT
+    if (state.session.secure) {
+        auto receive = [](void* context, int fd, const sockaddr_in& source, uint8_t* wire, size_t size) {
+            auto& session = *static_cast<AsyncUdpDrainContext*>(context)->state;
+            const uint8_t* plain = nullptr;
+            size_t bytes = 0;
+            return !client_open_secure_tile(session, fd, source, wire, size, plain, bytes) ||
+                handle_async_udp_packet(context, plain, bytes);
+        };
+        ok = client_async_udp_receiver_drain_from(state.session.udp_receiver, &ctx, receive, WD_CLIENT_UDP_DRAIN_BATCH);
+    } else
+#endif
+        ok = client_async_udp_receiver_drain(state.session.udp_receiver, &ctx, handle_async_udp_packet, WD_CLIENT_UDP_DRAIN_BATCH);
     publish_receive_stats_batch(state, stats_batch);
     client_reap_async_udp_receives(state);
     return ok;

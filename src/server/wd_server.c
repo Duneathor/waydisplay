@@ -11,6 +11,7 @@
 #include "wd_stream_pipeline_internal.h"
 #include "wd_renderer_policy.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -23,7 +24,6 @@
 #include <wlr/render/pixman.h>
 #include <wlr/types/wlr_damage_ring.h>
 
-static struct wd_server*     g_server_for_signal   = NULL;
 static volatile sig_atomic_t g_terminate_requested = 0;
 
 static uint64_t wd_server_clamp_u64(uint64_t value, uint64_t min_value, uint64_t max_value) {
@@ -74,14 +74,12 @@ static uint64_t wd_server_delta_summary_interval_locked(struct wd_server* server
 }
 
 static void handle_signal(int signo) {
-    (void)signo;
-
     /*
      * Do not call wl_display_terminate() from a POSIX signal handler. It is not
      * async-signal-safe. The frame timer runs on the Wayland event loop and
      * will perform the actual termination.
      */
-    g_terminate_requested = 1;
+    g_terminate_requested = signo;
 }
 
 static void server_log_startup_process_status(const char* prefix, int status) {
@@ -1751,7 +1749,7 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
                 config->video_encoder_backend && config->video_encoder_backend[0] ? config->video_encoder_backend : "auto",
                 server->video_encoder_backend);
 
-    if (!wd_net_init(server, config->tcp_port, config->listen_address))
+    if (!wd_net_init(server, config->tcp_port, config->listen_address, config->security_policy))
     {
         return false;
     }
@@ -1978,6 +1976,7 @@ static void server_request_network_stop(struct wd_server* server) {
     wd_net_run_state_set(&server->net.run_state, false);
     pthread_cond_broadcast(&server->net.display_resize_cond);
     pthread_cond_broadcast(&server->net.startup_cond);
+    if (server->net.security) (void)wd_eventfd_signal(server->net.secure_wake_fd);
 
     /* The network thread publishes and retires these descriptors under the
      * same lock. shutdown() is non-blocking here and keeps the descriptor
@@ -2028,7 +2027,6 @@ void wd_server_free(struct wd_server* server) {
 }
 
 int wd_server_run(struct wd_server* server) {
-    g_server_for_signal   = server;
     g_terminate_requested = 0;
 
     signal(SIGINT, handle_signal);
@@ -2037,8 +2035,10 @@ int wd_server_run(struct wd_server* server) {
 
     pthread_t net_thread;
 
-    if (pthread_create(&net_thread, NULL, wd_net_thread_main, server) != 0)
+    const int thread_error = pthread_create(&net_thread, NULL, wd_net_thread_main, server);
+    if (thread_error != 0)
     {
+        WD_LOG_ERROR("failed to start network thread: %s", strerror(thread_error));
         return 1;
     }
 
@@ -2055,8 +2055,36 @@ int wd_server_run(struct wd_server* server) {
         return 1;
     }
 
-    wl_display_run(server->display);
+    if (!g_terminate_requested)
+    {
+        /* Listener startup has succeeded and the initial application was
+         * spawned. Snapshot the published ports without holding the lock
+         * while logging. Renderer and output state belong to this thread. */
+        char address[INET_ADDRSTRLEN];
+        pthread_mutex_lock(&server->net.lock);
+        const struct in_addr listen_address = server->net.listen_address;
+        const unsigned tcp_port = server->net.tcp_port;
+        const unsigned udp_port = server->net.udp_port;
+        pthread_mutex_unlock(&server->net.lock);
+        const char* ip = inet_ntop(AF_INET, &listen_address, address, sizeof(address));
+        wd_log_status("server ready: tcp=%s:%u udp_sender=%s:%u WAYLAND_DISPLAY=%s output=%ux%u "
+                      "renderer=%s video_encoder_policy=%s security=%s",
+                      ip ? ip : "unknown", tcp_port, ip ? ip : "unknown", udp_port, server->socket_name,
+                      server->display_width, server->display_height, wd_wlroots_renderer_name(server->renderer),
+                      server->video_encoder_backend,
+                      server->net.security ? "required" : "unauthenticated,unencrypted");
+        wl_display_run(server->display);
+    }
 
+    const sig_atomic_t stop_signal = g_terminate_requested;
+    if (stop_signal == SIGINT || stop_signal == SIGTERM)
+    {
+        wd_log_status("server stopping: signal=%s", stop_signal == SIGINT ? "SIGINT" : "SIGTERM");
+    }
+    else
+    {
+        wd_log_status("server stopping: event loop ended");
+    }
     server_request_network_stop(server);
     pthread_join(net_thread, NULL);
     server_terminate_startup_process(server);

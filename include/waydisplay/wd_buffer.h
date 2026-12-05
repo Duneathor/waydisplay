@@ -29,6 +29,9 @@ struct wd_buffer* wd_buffer_alloc(size_t size);
  * included in wd_buffer_size(), but remains addressable storage for consumers
  * that require bounded over-read space (for example FFmpeg bitstream parsers). */
 struct wd_buffer* wd_buffer_alloc_padded(size_t size, size_t padding);
+/* Inline storage, explicitly erased (including padding) on final release.
+ * Ordinary buffers and externally owned storage are unchanged. */
+struct wd_buffer* wd_buffer_alloc_sensitive(size_t size, size_t padding);
 struct wd_buffer* wd_buffer_wrap(uint8_t* data, size_t size, wd_buffer_release_fn release, void* user_data);
 
 struct wd_buffer* wd_buffer_retain(struct wd_buffer* buffer);

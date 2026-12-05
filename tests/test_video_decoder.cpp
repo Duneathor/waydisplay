@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -90,8 +91,13 @@ const char* aggregate_backend_name(uint32_t codecs) {
     return "none";
 }
 
+std::string fixture_path(const char* name) {
+    const char* directory = std::getenv("WAYDISPLAY_TEST_FIXTURE_DIR");
+    return std::string(directory && *directory ? directory : WAYDISPLAY_TEST_FIXTURE_DIR) + "/" + name;
+}
+
 std::vector<uint8_t> read_fixture(const char* name) {
-    const std::string path = std::string(WAYDISPLAY_TEST_FIXTURE_DIR) + "/" + name;
+    const std::string path = fixture_path(name);
     std::ifstream     input(path, std::ios::binary);
     if (!input)
     {
@@ -155,7 +161,7 @@ struct FixtureAccessUnit {
 };
 
 std::vector<FixtureAccessUnit> read_manifest(const char* name) {
-    const std::string path = std::string(WAYDISPLAY_TEST_FIXTURE_DIR) + "/" + name;
+    const std::string path = fixture_path(name);
     std::ifstream     input(path);
     if (!input)
     {

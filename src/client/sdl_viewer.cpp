@@ -2212,11 +2212,14 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         return log_sdl_error("SDL_RenderPresent");
     }
 
-    const uint64_t present_elapsed_ns = wd_now_ns() - present_started_ns;
+    const uint64_t present_ns = wd_now_ns();
+    const uint64_t present_elapsed_ns = present_ns - present_started_ns;
     state.stats.sdl_render_frames.fetch_add(1, std::memory_order_relaxed);
     if (remote_texture_updated)
     {
         state.stats.sdl_remote_frames.fetch_add(1, std::memory_order_relaxed);
+        if (state.stream_config.performance_trace)
+            wd_log_status("perf-frame: presented_ns=%llu", static_cast<unsigned long long>(present_ns));
         if (!video_present.valid)
         {
             state.stats.tile_frames_presented.fetch_add(1, std::memory_order_relaxed);
@@ -2230,8 +2233,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     state.stats.sdl_present_sum_ns.fetch_add(present_elapsed_ns, std::memory_order_relaxed);
     record_atomic_max(state.stats.sdl_present_max_ns, present_elapsed_ns);
 
-    const uint64_t present_ns = wd_now_ns();
-    last_present_ns           = present_ns;
+    last_present_ns = present_ns;
 
     if (video_present.valid)
     {
@@ -2270,6 +2272,9 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         uint64_t       input_timestamp_ns = 0;
         if (take_input_timestamp(state, sequence, input_timestamp_ns) && present_ns >= input_timestamp_ns)
         {
+            if (state.stream_config.performance_trace)
+                wd_log_status("perf-present: sequence=%llu presented_ns=%llu",
+                    static_cast<unsigned long long>(sequence), static_cast<unsigned long long>(present_ns));
             state.stats.input_sequence_present_latency_samples.fetch_add(1, std::memory_order_relaxed);
             state.stats.input_sequence_present_latency_sum_ns.fetch_add(present_ns - input_timestamp_ns, std::memory_order_relaxed);
         }
@@ -2355,6 +2360,16 @@ int run_sdl_viewer(ClientState& state) {
     if (!texture || !video_texture)
     {
         WD_LOG_ERROR("SDL_CreateTexture failed: %s", SDL_GetError());
+        SDL_DestroyTexture(texture);
+        SDL_DestroyTexture(video_texture);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        return 1;
+    }
+
+    if (state.session.secure && !client_send_config_applied(state, state.config.session_id, state.config.config_epoch))
+    {
+        WD_LOG_ERROR("failed to acknowledge initial authenticated display configuration");
         SDL_DestroyTexture(texture);
         SDL_DestroyTexture(video_texture);
         SDL_DestroyRenderer(renderer);

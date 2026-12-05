@@ -1,6 +1,7 @@
 #pragma once
 
 #include <netinet/in.h>
+#include "waydisplay/wd_security_policy.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -11,6 +12,7 @@ extern "C" {
 struct wd_server;
 
 struct wd_server_config {
+    enum wd_security_policy security_policy;
     uint16_t       tcp_port;
     struct in_addr listen_address;
     const char*    app_command;

@@ -1,3 +1,5 @@
+option(WAYDISPLAY_INSTRUMENT_IO_URING "Instrument production io_uring owners" OFF)
+option(WAYDISPLAY_BUILD_PERFORMANCE "Build opt-in performance harness" OFF)
 option(WAYDISPLAY_BUILD_CLIENT_SDL "Build the SDL WayDisplay client" ON)
 option(WAYDISPLAY_BUILD_WLROOTS_SERVER "Build the wlroots headless compositor server" ON)
 option(WAYDISPLAY_BUILD_TESTS "Build WayDisplay unit tests" ON)
@@ -37,10 +39,13 @@ option(WAYDISPLAY_ENABLE_H264_CLIENT_DECODER "Enable H.264 client decoder backen
 option(WAYDISPLAY_ENABLE_AV1_SERVER_ENCODER "Enable AV1 server encoder backends when available" ON)
 option(WAYDISPLAY_ENABLE_AV1_CLIENT_DECODER "Enable AV1 client decoder backends when available" ON)
 option(WAYDISPLAY_ENABLE_VAAPI_CLIENT_DECODER "Enable optional VAAPI client hardware decode when available" ON)
+option(WAYDISPLAY_ENABLE_SECURITY "Build authenticated transport with the optional OpenSSL backend" OFF)
 option(WAYDISPLAY_ENABLE_AUDIO "Enable audio capture and playback when dependencies are available" ON)
 option(WAYDISPLAY_REQUIRE_CODEC_TESTS "Fail configuration unless requested codec tests can be built" OFF)
 option(WAYDISPLAY_REQUIRE_WLROOTS_TESTS "Fail configuration unless wlroots tests can be built" OFF)
 
 add_compile_definitions(
+    WD_URING_PERF_ENABLED=$<BOOL:${WAYDISPLAY_INSTRUMENT_IO_URING}>
     WAYDISPLAY_LOG_LEVEL=${WAYDISPLAY_LOG_LEVEL_VALUE}
+    WD_SECURITY_BACKEND_BUILT=$<BOOL:${WAYDISPLAY_ENABLE_SECURITY}>
 )

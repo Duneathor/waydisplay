@@ -90,7 +90,7 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
         *error_code = 0;
     }
 
-    listener->listen_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    listener->listen_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (listener->listen_fd < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_SOCKET, errno, failed_stage, error_code);

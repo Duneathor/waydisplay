@@ -66,26 +66,38 @@ static bool wd_log_format_timestamp(char* buffer, size_t buffer_size) {
     return written > 0 && (size_t)written < buffer_size - date_length;
 }
 
-void wd_log_message_va(enum wd_log_level level, const char* fmt, va_list args) {
-    if (!wd_log_would_log(level))
-    {
-        return;
-    }
+static void wd_log_write_va(const char* label, const char* fmt, va_list args) {
     char       timestamp[32];
     const bool have_timestamp = wd_log_format_timestamp(timestamp, sizeof(timestamp));
 
     flockfile(stderr);
     if (have_timestamp)
     {
-        fprintf(stderr, "[%s] WayDisplay [%s]: ", timestamp, wd_log_level_name(level));
+        fprintf(stderr, "[%s] WayDisplay [%s]: ", timestamp, label);
     }
     else
     {
-        fprintf(stderr, "WayDisplay [%s]: ", wd_log_level_name(level));
+        fprintf(stderr, "WayDisplay [%s]: ", label);
     }
     vfprintf(stderr, fmt, args);
     fputc('\n', stderr);
     funlockfile(stderr);
+}
+
+void wd_log_message_va(enum wd_log_level level, const char* fmt, va_list args) {
+    if (wd_log_would_log(level))
+    {
+        wd_log_write_va(wd_log_level_name(level), fmt, args);
+    }
+}
+
+void wd_log_status(const char* fmt, ...) {
+    va_list args;
+
+    va_start(args, fmt);
+    wd_log_write_va("status", fmt, args);
+    va_end(args);
+    fflush(stderr);
 }
 
 void wd_log_message(enum wd_log_level level, const char* fmt, ...) {

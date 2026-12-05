@@ -29,6 +29,150 @@ extern "C" {
 #define WD_UDP_TILE_ID_MTU_PROBE        0xffffu
 #define WD_UDP_TILE_ID_THROUGHPUT_PROBE 0xfffeu
 
+/* Security profile v1 wraps, but does not change, application protocol v2.
+ * These constants are fixed wire/profile values, not policy knobs. All
+ * multi-byte security fields are encoded explicitly in little-endian order.
+ * The byte-array layouts document offsets without alignment assumptions or
+ * native integer serialization. No unverified plaintext may be dispatched. */
+#define WD_SECURITY_PROTOCOL_VERSION       1u
+#define WD_SECURITY_TCP_MAGIC              0x43534457u /* WDSC */
+#define WD_SECURITY_TCP_HEADER_WIRE_SIZE   12u
+#define WD_SECURITY_AUTH_PASSWORD_WIRE_MAX 1024u
+#define WD_SECURITY_TCP_PAYLOAD_WIRE_MAX   1026u
+#define WD_SECURITY_SID_BYTES              16u
+#define WD_SECURITY_SHA384_BYTES           48u
+#define WD_SECURITY_PATH_TOKEN_BYTES       16u
+#define WD_SECURITY_ARGON2_SALT_BYTES       16u
+#define WD_SECURITY_ARGON2_HASH_BYTES       32u
+#define WD_SECURITY_UDP_MAGIC              0x4457u /* WD */
+#define WD_SECURITY_UDP_HEADER_WIRE_SIZE   16u
+#define WD_SECURITY_UDP_KEY_BYTES           32u
+#define WD_SECURITY_UDP_NONCE_BYTES         12u
+#define WD_SECURITY_UDP_TAG_BYTES           16u
+#define WD_SECURITY_UDP_OVERHEAD_BYTES     (WD_SECURITY_UDP_HEADER_WIRE_SIZE + WD_SECURITY_UDP_TAG_BYTES)
+#define WD_SECURITY_UDP_DATAGRAM_WIRE_MAX  65507u
+#define WD_SECURITY_UDP_PLAINTEXT_WIRE_MAX (WD_SECURITY_UDP_DATAGRAM_WIRE_MAX - WD_SECURITY_UDP_OVERHEAD_BYTES)
+#define WD_SECURITY_UDP_DATAGRAM_WIRE_MIN  (WD_SECURITY_UDP_OVERHEAD_BYTES + 1u)
+#define WD_SECURITY_UDP_PACKET_NUMBER_LIMIT (1ull << 22)
+
+#define WD_SECURITY_ALPN_CONTROL   "waydisplay-sec/1/control"
+#define WD_SECURITY_ALPN_INPUT     "waydisplay-sec/1/input"
+#define WD_SECURITY_ALPN_SELECTION "waydisplay-sec/1/selection"
+#define WD_SECURITY_ALPN_VIDEO     "waydisplay-sec/1/video"
+#define WD_SECURITY_ALPN_AUDIO     "waydisplay-sec/1/audio"
+#define WD_SECURITY_EXPORTER_ROOT  "EXPORTER-WayDisplay-v1-root"
+#define WD_SECURITY_EXPORTER_AUX   "EXPORTER-WayDisplay-v1-aux"
+#define WD_SECURITY_KDF_BINDING    "WDSEC1 binding"
+#define WD_SECURITY_BIND_PROOF     "WDSEC1 client bind"
+#define WD_SECURITY_KDF_UDP_KEY    "WDSEC1 udp key"
+#define WD_SECURITY_KDF_UDP_IV     "WDSEC1 udp iv"
+
+enum wd_security_channel_class {
+    WD_SECURITY_CHANNEL_CONTROL   = 1,
+    WD_SECURITY_CHANNEL_INPUT     = 2,
+    WD_SECURITY_CHANNEL_SELECTION = 3,
+    WD_SECURITY_CHANNEL_VIDEO     = 4,
+    WD_SECURITY_CHANNEL_AUDIO     = 5,
+};
+
+enum wd_security_message_type {
+    WD_SECURITY_MSG_AUTH_REQUEST   = 1,
+    WD_SECURITY_MSG_AUTH_OK        = 2,
+    WD_SECURITY_MSG_AUTH_FAIL      = 3,
+    WD_SECURITY_MSG_BIND_REQUEST   = 4,
+    WD_SECURITY_MSG_BIND_OK        = 5,
+    WD_SECURITY_MSG_PATH_OFFER     = 6,
+    WD_SECURITY_MSG_PATH_OK        = 7,
+    WD_SECURITY_MSG_REKEY_PREPARE  = 8,
+    WD_SECURITY_MSG_REKEY_READY    = 9,
+    WD_SECURITY_MSG_REKEY_ACTIVATE = 10,
+    WD_SECURITY_MSG_REKEY_REQUEST  = 11,
+};
+
+enum wd_security_udp_domain {
+    WD_SECURITY_UDP_DOMAIN_MAIN = 1,
+    WD_SECURITY_UDP_DOMAIN_MTU  = 2,
+};
+
+enum wd_security_direction {
+    WD_SECURITY_DIRECTION_SERVER_TO_CLIENT = 1,
+    WD_SECURITY_DIRECTION_CLIENT_TO_SERVER = 2,
+};
+
+enum wd_security_udp_class {
+    WD_SECURITY_UDP_TILE           = 1,
+    WD_SECURITY_UDP_THROUGHPUT     = 2,
+    WD_SECURITY_UDP_MTU            = 3,
+    WD_SECURITY_UDP_MAIN_CHALLENGE = 4,
+    WD_SECURITY_UDP_MAIN_RESPONSE  = 5,
+    WD_SECURITY_UDP_MTU_CHALLENGE  = 6,
+    WD_SECURITY_UDP_MTU_RESPONSE   = 7,
+};
+
+struct wd_security_tcp_header_wire {
+    uint8_t magic[4];
+    uint8_t version_le[2];
+    uint8_t type_le[2];
+    uint8_t payload_size_le[4];
+};
+
+/* AUTH_REQUEST is followed by exactly password_size bytes. AUTH_FAIL is empty. */
+struct wd_security_auth_request_wire {
+    uint8_t password_size_le[2];
+};
+
+struct wd_security_auth_ok_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+};
+
+struct wd_security_bind_ok_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+    uint8_t channel_class;
+    uint8_t instance_le[8];
+};
+
+struct wd_security_bind_request_wire {
+    struct wd_security_bind_ok_wire binding;
+    uint8_t proof[WD_SECURITY_SHA384_BYTES];
+};
+
+struct wd_security_path_offer_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+    uint8_t domain;
+    uint8_t server_port_le[2];
+    uint8_t client_port_le[2];
+};
+
+struct wd_security_path_ok_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+    uint8_t domain;
+};
+
+/* PREPARE, READY and ACTIVATE share the same payload layout. */
+struct wd_security_rekey_transition_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+    uint8_t domain;
+    uint8_t direction;
+    uint8_t old_epoch_le[4];
+    uint8_t next_epoch_le[4];
+};
+
+struct wd_security_rekey_request_wire {
+    uint8_t sid[WD_SECURITY_SID_BYTES];
+    uint8_t domain;
+    uint8_t direction;
+    uint8_t current_epoch_le[4];
+};
+
+/* Entire header is GCM AAD. Ciphertext and the full tag follow it. */
+struct wd_security_udp_header_wire {
+    uint8_t magic[2];
+    uint8_t version;
+    uint8_t packet_class;
+    uint8_t epoch_le[4];
+    uint8_t packet_number_le[8];
+};
+
 enum wd_message_type {
     WD_MSG_CLIENT_HELLO            = 1,
     WD_MSG_SERVER_CONFIG           = 2,
@@ -866,6 +1010,7 @@ static inline bool wd_udp_tile_fragment_layout_valid(const struct wd_udp_tile_pa
 #define WD_UDP_HEADER_BYTES              8u
 #define WD_IPV4_UDP_PAYLOAD_MAX          65507u
 #define WD_UDP_TILE_PAYLOAD_MAX          ((uint16_t)(WD_IPV4_UDP_PAYLOAD_MAX - WD_UDP_TILE_HEADER_MAX_SIZE))
+#define WD_SECURITY_UDP_TILE_PAYLOAD_MAX ((uint16_t)(WD_SECURITY_UDP_PLAINTEXT_WIRE_MAX - WD_UDP_TILE_HEADER_MAX_SIZE))
 #define WD_IPV4_MTU_TO_TILE_PAYLOAD(mtu) ((uint16_t)((mtu) - WD_IPV4_HEADER_BYTES - WD_UDP_HEADER_BYTES - WD_UDP_TILE_HEADER_MAX_SIZE))
 
 struct wd_mtu_probe_start_payload {
@@ -966,6 +1111,20 @@ WD_PACKED_END
 #undef WD_PACKED_END
 
 #if defined(__cplusplus)
+static_assert(sizeof(struct wd_security_tcp_header_wire) == WD_SECURITY_TCP_HEADER_WIRE_SIZE, "unexpected security tcp_header size");
+static_assert(sizeof(struct wd_security_auth_request_wire) == 2, "unexpected security auth_request size");
+static_assert(sizeof(struct wd_security_auth_ok_wire) == 16, "unexpected security auth_ok size");
+static_assert(sizeof(struct wd_security_bind_ok_wire) == 25, "unexpected security bind_ok size");
+static_assert(sizeof(struct wd_security_bind_request_wire) == 73, "unexpected security bind_request size");
+static_assert(sizeof(struct wd_security_path_offer_wire) == 21, "unexpected security path_offer size");
+static_assert(sizeof(struct wd_security_path_ok_wire) == 17, "unexpected security path_ok size");
+static_assert(sizeof(struct wd_security_rekey_transition_wire) == 26, "unexpected security rekey_transition size");
+static_assert(sizeof(struct wd_security_rekey_request_wire) == 22, "unexpected security rekey_request size");
+static_assert(sizeof(struct wd_security_udp_header_wire) == WD_SECURITY_UDP_HEADER_WIRE_SIZE, "unexpected security udp_header size");
+static_assert(offsetof(struct wd_security_udp_header_wire, packet_number_le) == 8, "unexpected UDP sequence offset");
+static_assert(offsetof(struct wd_security_bind_request_wire, proof) == 25, "unexpected binding proof offset");
+static_assert(WD_SECURITY_PASSWORD_MAX_BYTES <= WD_SECURITY_AUTH_PASSWORD_WIRE_MAX, "password policy exceeds wire limit");
+static_assert(WD_SECURITY_UDP_REKEY_HARD_PACKETS <= WD_SECURITY_UDP_PACKET_NUMBER_LIMIT, "packet policy exceeds wire limit");
 static_assert(sizeof(struct wd_tcp_header) == WD_TCP_HEADER_WIRE_SIZE, "unexpected wd_tcp_header size");
 static_assert(sizeof(struct wd_udp_tile_packet_header) == 36, "unexpected wd_udp_tile_packet_header size");
 static_assert(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "unexpected maximum wd_udp_tile_packet_header size");
@@ -998,6 +1157,20 @@ static_assert(sizeof(struct wd_display_resize_payload) == 13, "unexpected wd_dis
 static_assert(sizeof(struct wd_video_feedback_payload) == 73, "unexpected wd_video_feedback_payload size");
 static_assert(sizeof(struct wd_config_applied_payload) == 17, "unexpected wd_config_applied_payload size");
 #else
+_Static_assert(sizeof(struct wd_security_tcp_header_wire) == WD_SECURITY_TCP_HEADER_WIRE_SIZE, "unexpected security tcp_header size");
+_Static_assert(sizeof(struct wd_security_auth_request_wire) == 2, "unexpected security auth_request size");
+_Static_assert(sizeof(struct wd_security_auth_ok_wire) == 16, "unexpected security auth_ok size");
+_Static_assert(sizeof(struct wd_security_bind_ok_wire) == 25, "unexpected security bind_ok size");
+_Static_assert(sizeof(struct wd_security_bind_request_wire) == 73, "unexpected security bind_request size");
+_Static_assert(sizeof(struct wd_security_path_offer_wire) == 21, "unexpected security path_offer size");
+_Static_assert(sizeof(struct wd_security_path_ok_wire) == 17, "unexpected security path_ok size");
+_Static_assert(sizeof(struct wd_security_rekey_transition_wire) == 26, "unexpected security rekey_transition size");
+_Static_assert(sizeof(struct wd_security_rekey_request_wire) == 22, "unexpected security rekey_request size");
+_Static_assert(sizeof(struct wd_security_udp_header_wire) == WD_SECURITY_UDP_HEADER_WIRE_SIZE, "unexpected security udp_header size");
+_Static_assert(offsetof(struct wd_security_udp_header_wire, packet_number_le) == 8, "unexpected UDP sequence offset");
+_Static_assert(offsetof(struct wd_security_bind_request_wire, proof) == 25, "unexpected binding proof offset");
+_Static_assert(WD_SECURITY_PASSWORD_MAX_BYTES <= WD_SECURITY_AUTH_PASSWORD_WIRE_MAX, "password policy exceeds wire limit");
+_Static_assert(WD_SECURITY_UDP_REKEY_HARD_PACKETS <= WD_SECURITY_UDP_PACKET_NUMBER_LIMIT, "packet policy exceeds wire limit");
 _Static_assert(sizeof(struct wd_tcp_header) == WD_TCP_HEADER_WIRE_SIZE, "unexpected wd_tcp_header size");
 _Static_assert(sizeof(struct wd_udp_tile_packet_header) == 36, "unexpected wd_udp_tile_packet_header size");
 _Static_assert(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "unexpected maximum wd_udp_tile_packet_header size");

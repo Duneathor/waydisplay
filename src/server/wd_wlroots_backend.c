@@ -7,7 +7,7 @@
 #include <wlr/render/pixman.h>
 #include <wlr/render/vulkan.h>
 
-static const char* wd_wlroots_renderer_name(struct wlr_renderer* renderer) {
+const char* wd_wlroots_renderer_name(struct wlr_renderer* renderer) {
     if (!renderer)
     {
         return "none";

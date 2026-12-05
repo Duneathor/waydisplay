@@ -1,4 +1,5 @@
 #include "client_cli.hpp"
+#include <charconv>
 
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
@@ -245,6 +246,7 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     /* One required address, followed by optional positional TCP and UDP ports.
      * Options can follow the address or an explicitly provided port. */
     unsigned positionals = 0;
+    bool security_explicit = false;
     for (int i = 1; i < argc; ++i)
     {
         const char* argument = argv[i];
@@ -260,6 +262,30 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         if (std::strcmp(argument, "--verbose") == 0 || std::strcmp(argument, "-v") == 0)
         {
             options.verbose = true;
+        }
+        else if (std::strcmp(argument, "--security") == 0)
+        {
+            if (security_explicit || ++i >= argc || !wd_security_policy_parse(argv[i], &options.security_policy))
+            {
+                set_error(error_message, "invalid or repeated --security; expected off or required");
+                return ClientCliParseResult::Error;
+            }
+            security_explicit = true;
+        }
+        else if (std::strcmp(argument, "--password-fd") == 0)
+        {
+            if (options.security_password_fd >= 0 || ++i >= argc || !argv[i])
+            {
+                set_error(error_message, "invalid or repeated --password-fd");
+                return ClientCliParseResult::Error;
+            }
+            const char* end = argv[i] + std::strlen(argv[i]);
+            auto result = std::from_chars(argv[i], end, options.security_password_fd);
+            if (result.ec != std::errc{} || result.ptr != end || options.security_password_fd < 0)
+            {
+                set_error(error_message, "invalid --password-fd descriptor");
+                return ClientCliParseResult::Error;
+            }
         }
         else if (std::strcmp(argument, "--session-fps") == 0)
         {
@@ -342,6 +368,16 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         }
     }
 
+    if (const char* security_error = wd_security_policy_startup_error(options.security_policy))
+    {
+        set_error(error_message, security_error);
+        return ClientCliParseResult::Error;
+    }
+    if (options.security_password_fd >= 0 && options.security_policy != WD_SECURITY_POLICY_REQUIRED)
+    {
+        set_error(error_message, "--password-fd requires --security required");
+        return ClientCliParseResult::Error;
+    }
     if (options.server_host.empty())
     {
         set_error(error_message, "missing server address");

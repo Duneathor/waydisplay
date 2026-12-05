@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_security_policy.h"
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -17,6 +18,7 @@ enum wd_server_cli_parse_result {
 
 struct wd_server_cli_options {
     bool           verbose;
+    enum wd_security_policy security_policy;
     const char*    app_command;
     struct in_addr listen_address;
     uint16_t       tcp_port;

@@ -237,6 +237,29 @@ static void test_renderer_video_encoder_policy(void) {
     }
 }
 
+static void test_security_policy(void) {
+    struct wd_server_cli_options options;
+    char error[256];
+    char* off[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
+    char* required[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required")};
+    char* duplicate[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required"),
+                         MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
+    char* invalid[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("auto")};
+    CHECK(wd_server_cli_parse_args(3, off, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
+#if WD_SECURITY_BACKEND_BUILT
+    CHECK(wd_server_cli_parse_args(3, required, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
+#else
+    CHECK(wd_server_cli_parse_args(3, required, &options, error, sizeof(error)) == WD_SERVER_CLI_ERROR);
+    CHECK(strstr(error, "built without") != NULL);
+#endif
+    CHECK(parse_args(5, duplicate, &options) == WD_SERVER_CLI_ERROR);
+    CHECK(parse_args(3, invalid, &options) == WD_SERVER_CLI_ERROR);
+    CHECK(parse_args(2, off, &options) == WD_SERVER_CLI_ERROR);
+    CHECK(wd_security_policy_startup_error((enum wd_security_policy)2) != NULL);
+}
+
 int main(void) {
     test_u16_parsing();
     test_size_parsing();
@@ -251,5 +274,6 @@ int main(void) {
     test_renderer_video_encoder_policy();
     test_removed_arguments();
     test_help_and_errors();
+    test_security_policy();
     return 0;
 }

@@ -14,6 +14,7 @@ static const struct wd_io_uring_operation wd_io_uring_operations[] = {
     {WD_IO_URING_OPERATION_SEND, IORING_OP_SEND, "send"},
     {WD_IO_URING_OPERATION_SENDMSG, IORING_OP_SENDMSG, "sendmsg"},
     {WD_IO_URING_OPERATION_RECV, IORING_OP_RECV, "recv"},
+    {WD_IO_URING_OPERATION_RECVMSG, IORING_OP_RECVMSG, "recvmsg"},
     {WD_IO_URING_OPERATION_ASYNC_CANCEL, IORING_OP_ASYNC_CANCEL, "async_cancel"},
 };
 

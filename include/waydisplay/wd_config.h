@@ -142,10 +142,19 @@ extern "C" {
 #define WD_CLIENT_UDP_RX_RING_ENTRIES             512u
 #define WD_CLIENT_UDP_RECV_SLACK_BYTES            512u
 #define WD_CLIENT_INPUT_TIMESTAMP_HISTORY_ENTRIES 256u
-#define WD_NET_LISTEN_BACKLOG                     4
+#define WD_NET_LISTEN_BACKLOG                     16
+#define WD_NET_PENDING_CONNECTIONS               16u
+#define WD_NET_PENDING_PER_SOURCE                4u
+#define WD_NET_ADMISSION_ACCEPT_BUDGET           16u
+#define WD_NET_ADMISSION_ACCEPT_RETRY_NS         (100ull * WD_NSEC_PER_MSEC)
 
 /* Session establishment, probe, gap, and repair deadlines. */
-#define WD_NET_AUX_CHANNEL_ACCEPT_TIMEOUT_NS  (500ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_BASE_NS           (1000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_MIN_NS            (3000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_MAX_NS            (8000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_RTT_MULTIPLIER    8u
+#define WD_NET_AUX_ACCEPT_MARGIN_NS          (500ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_ACCEPT_RTT_MULTIPLIER     2u
 #define WD_NET_MTU_PROBE_CLIENT_DEADLINE_NS   (500ull * WD_NSEC_PER_MSEC)
 #define WD_NET_THROUGHPUT_DEADLINE_PADDING_MS 500u
 #define WD_NET_PROBE_STARTUP_DELAY_MS         10u
@@ -154,6 +163,100 @@ extern "C" {
 #define WD_NET_CLIENT_GAP_GRACE_NS            (50ull * WD_NSEC_PER_MSEC)
 #define WD_NET_CLIENT_REPAIR_RETRY_MIN_NS     (10ull * WD_NSEC_PER_MSEC)
 #define WD_SERVER_CONNECTION_RANDOM_ATTEMPTS   8u
+
+/* Optional security policy (security protocol v1; see docs/security/specification.md).
+ * These are local build-time defaults and ceilings, not wire identifiers.
+ * Security mode and identity/trust selection are connection-specific; do not
+ * expose these tuning knobs through CLI or environment aliases. The security
+ * module is not enabled by defining these values. */
+#define WD_SECURITY_IDENTITY_VALIDITY_DAYS          365u
+#define WD_SECURITY_IDENTITY_MAX_FILE_BYTES         (64u * 1024u)
+#define WD_SECURITY_DEFAULT_REQUIRED                 0u
+#define WD_SECURITY_PASSWORD_MAX_BYTES               1024u
+#define WD_SECURITY_ARGON2_MEMORY_KIB                65536u
+#define WD_SECURITY_ARGON2_ITERATIONS                3u
+#define WD_SECURITY_ARGON2_PARALLELISM               4u
+#define WD_SECURITY_ARGON2_MAX_MEMORY_KIB            262144u
+#define WD_SECURITY_ARGON2_MAX_ITERATIONS            10u
+#define WD_SECURITY_ARGON2_MAX_LANES                 16u
+#define WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES       256u
+#define WD_SECURITY_AUTH_WORKERS                    2u
+#define WD_SECURITY_AUTH_PENDING_ENTRIES            4u
+#define WD_SECURITY_PENDING_CONNECTIONS             WD_NET_PENDING_CONNECTIONS
+#define WD_SECURITY_PENDING_PER_SOURCE              WD_NET_PENDING_PER_SOURCE
+#define WD_SECURITY_AUTH_SOURCE_BURST               4u
+#define WD_SECURITY_AUTH_GLOBAL_BURST               16u
+#define WD_SECURITY_AUTH_SOURCE_REFILL_MS           5000u
+#define WD_SECURITY_AUTH_GLOBAL_REFILL_MS           1000u
+#define WD_SECURITY_AUTH_RATE_TABLE_ENTRIES         1024u
+#define WD_SECURITY_RUNTIME_PROBE_BATCH             32u
+#define WD_SECURITY_RUNTIME_POLL_MS                 5u
+#define WD_SECURITY_CONNECT_TIMEOUT_MS              10000u
+#define WD_SECURITY_HANDSHAKE_TIMEOUT_MS            10000u
+#define WD_SECURITY_AUTH_TIMEOUT_MS                 15000u
+#define WD_SECURITY_BIND_TIMEOUT_MS                 10000u
+#define WD_SECURITY_NEGOTIATION_TIMEOUT_MS          30000u
+#define WD_SECURITY_TCP_IO_CHUNK_BYTES             (32u * 1024u)
+#define WD_SECURITY_TLS_PENDING_BYTES               (256u * 1024u)
+#define WD_SECURITY_PATH_TIMEOUT_MS                 5000u
+#define WD_SECURITY_PATH_RETRY_MS                   1000u
+#define WD_SECURITY_PATH_MAX_ATTEMPTS               3u
+#define WD_SECURITY_REPLAY_MIN_PACKETS              1024u
+#define WD_SECURITY_REPLAY_DEFAULT_PACKETS          65536u
+#define WD_SECURITY_REPLAY_MAX_PACKETS              1048576u
+#define WD_SECURITY_REPLAY_REORDER_MS               250u
+#define WD_SECURITY_REPLAY_MARGIN                   2u
+#define WD_SECURITY_UDP_REKEY_SOFT_PACKETS          (1ull << 21)
+#define WD_SECURITY_UDP_REKEY_HARD_PACKETS          (1ull << 22)
+#define WD_SECURITY_UDP_REKEY_SOFT_BYTES            (1ull << 33)
+#define WD_SECURITY_UDP_REKEY_HARD_BYTES            (1ull << 34)
+#define WD_SECURITY_UDP_REKEY_SOFT_BLOCKS            (1ull << 29)
+#define WD_SECURITY_UDP_REKEY_HARD_BLOCKS            (1ull << 30)
+#define WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS      (1ull << 18)
+#define WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS       3300u
+#define WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS       3600u
+#define WD_SECURITY_UDP_REKEY_TIMEOUT_MS            10000u
+#define WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS      1000u
+#define WD_SECURITY_TLS_REKEY_SOFT_RECORDS          (1ull << 22)
+#define WD_SECURITY_TLS_REKEY_HARD_RECORDS          (1ull << 23)
+#define WD_SECURITY_TLS_REKEY_TIMEOUT_MS            10000u
+/* Reserve a conservative upper bound on record headers one SSL call can
+ * process from the fixed BIO pair plus OpenSSL record staging (read-ahead off).
+ * Count even impossible five-byte records for the bound, not just valid TLS. */
+#define WD_SECURITY_TLS_REKEY_RECORD_RESERVE         (WD_SECURITY_TLS_PENDING_BYTES / 5u + 16384u)
+
+/* Offline production performance harness defaults; not runtime deadlines. */
+#define WD_PERF_WARMUP_SECONDS       5u
+#define WD_PERF_MEASURE_SECONDS      30u
+#define WD_PERF_REPEATS              5u
+#define WD_PERF_MEDIA_SECONDS        300u
+#define WD_PERF_MEDIA_DRAIN_SECONDS  5u
+#define WD_PERF_VIDEO_FRAME_BYTES    (128u * 1024u)
+#define WD_PERF_AUDIO_PACKET_BYTES   256u
+#define WD_PERF_SOAK_SECONDS         1800u
+#define WD_PERF_MAX_SECONDS          3600u
+#define WD_PERF_MAX_REPEATS          100u
+#define WD_PERF_SAMPLE_INTERVAL      128u
+#define WD_PERF_LATENCY_BUCKETS       4096u
+#define WD_PERF_LATENCY_BUCKET_NS     1000u
+#define WD_PERF_UDP_PAYLOAD_BYTES     1168u
+#define WD_PERF_TRANSPORT_RING       256u
+#define WD_PERF_TRANSPORT_BATCH      64u
+#define WD_PERF_TRANSPORT_SOCKET_BYTES (1024u * 1024u)
+#define WD_PERF_TRANSPORT_BATCH_TIMEOUT_MS 1000u
+#define WD_PERF_TRANSPORT_RX_GRACE_MS 10u
+#define WD_PERF_WORKLOAD_SEED        0x57445045u
+
+/* Offline security benchmark defaults only; never used for runtime policy. */
+#define WD_SECURITY_BENCH_DEFAULT_WORKERS             1u
+#define WD_SECURITY_BENCH_MAX_WORKERS                 8u
+#define WD_SECURITY_BENCH_DEFAULT_PACKETS            32768u
+#define WD_SECURITY_BENCH_MAX_PACKETS                250000u
+#define WD_SECURITY_BENCH_WARMUP_PACKETS              1024u
+#define WD_SECURITY_BENCH_DEFAULT_REPEATS             3u
+#define WD_SECURITY_BENCH_MAX_REPEATS                 10u
+#define WD_SECURITY_BENCH_SAMPLE_INTERVAL             128u
+#define WD_SECURITY_BENCH_WORKING_SET_BYTES           (4u * 1024u * 1024u)
 
 /* IPv4 path-MTU discovery policy.
  * *_BYTES values are link MTU candidates; *_PAYLOAD_* values are conservative
@@ -621,6 +724,94 @@ extern "C" {
 #define WD_CONFIG_STATIC_ASSERT(condition, message) _Static_assert((condition), message)
 #endif
 
+WD_CONFIG_STATIC_ASSERT(WD_NET_PENDING_CONNECTIONS > 0u && WD_NET_PENDING_CONNECTIONS <= 1024u &&
+                            WD_NET_PENDING_PER_SOURCE > 0u && WD_NET_PENDING_PER_SOURCE <= WD_NET_PENDING_CONNECTIONS &&
+                            WD_NET_ADMISSION_ACCEPT_BUDGET > 0u && WD_NET_ADMISSION_ACCEPT_RETRY_NS > 0u,
+                        "connection admission limits must be bounded and nonzero");
+WD_CONFIG_STATIC_ASSERT(WD_NET_AUX_CONNECT_BASE_NS > 0u && WD_NET_AUX_CONNECT_MIN_NS >= WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS &&
+                            WD_NET_AUX_CONNECT_MIN_NS <= WD_NET_AUX_CONNECT_MAX_NS &&
+                            WD_NET_AUX_CONNECT_RTT_MULTIPLIER > 0u && WD_NET_AUX_ACCEPT_RTT_MULTIPLIER > 0u &&
+                            WD_NET_AUX_CONNECT_MAX_NS + WD_NET_AUX_ACCEPT_MARGIN_NS +
+                                WD_NET_AUX_ACCEPT_RTT_MULTIPLIER * WD_LINK_RTT_MAX_NS <= (uint64_t)WD_TCP_NEGOTIATION_TIMEOUT_MS * WD_NSEC_PER_MSEC,
+                        "invalid auxiliary connection deadline policy");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_IDENTITY_VALIDITY_DAYS > 0u && WD_SECURITY_IDENTITY_VALIDITY_DAYS <= 3650u &&
+                            WD_SECURITY_IDENTITY_MAX_FILE_BYTES >= 16384u && WD_SECURITY_IDENTITY_MAX_FILE_BYTES <= 1048576u,
+                        "invalid identity provisioning limits");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_DEFAULT_REQUIRED <= 1u, "security default must be off or required");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_PASSWORD_MAX_BYTES > 0u && WD_SECURITY_PASSWORD_MAX_BYTES <= 1024u,
+                        "security password policy must fit the v1 wire limit");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_ARGON2_MEMORY_KIB >= 8u * WD_SECURITY_ARGON2_PARALLELISM &&
+                            WD_SECURITY_ARGON2_ITERATIONS > 0u && WD_SECURITY_ARGON2_PARALLELISM > 0u &&
+                            WD_SECURITY_ARGON2_MEMORY_KIB <= WD_SECURITY_ARGON2_MAX_MEMORY_KIB &&
+                            WD_SECURITY_ARGON2_ITERATIONS <= WD_SECURITY_ARGON2_MAX_ITERATIONS &&
+                            WD_SECURITY_ARGON2_PARALLELISM <= WD_SECURITY_ARGON2_MAX_LANES &&
+                            WD_SECURITY_ARGON2_MAX_MEMORY_KIB <= 262144u && WD_SECURITY_ARGON2_MAX_ITERATIONS <= 10u &&
+                            WD_SECURITY_ARGON2_MAX_LANES <= 16u,
+                        "Argon2 policy must fit the bounded verifier profile");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES >= 128u &&
+                            WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES <= 4096u,
+                        "credential file capacity must fit the PHC profile");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_AUTH_WORKERS > 0u && WD_SECURITY_AUTH_PENDING_ENTRIES > 0u &&
+                            WD_SECURITY_AUTH_WORKERS + WD_SECURITY_AUTH_PENDING_ENTRIES <= WD_SECURITY_PENDING_CONNECTIONS &&
+                            WD_SECURITY_PENDING_PER_SOURCE > 0u &&
+                            WD_SECURITY_PENDING_PER_SOURCE <= WD_SECURITY_PENDING_CONNECTIONS &&
+                            WD_SECURITY_AUTH_SOURCE_BURST > 0u && WD_SECURITY_AUTH_GLOBAL_BURST > 0u &&
+                            WD_SECURITY_AUTH_SOURCE_REFILL_MS > 0u && WD_SECURITY_AUTH_GLOBAL_REFILL_MS > 0u &&
+                            WD_SECURITY_AUTH_RATE_TABLE_ENTRIES > 0u,
+                        "security admission limits must be bounded and nonzero");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_CONNECT_TIMEOUT_MS > 0u && WD_SECURITY_HANDSHAKE_TIMEOUT_MS > 0u && WD_SECURITY_AUTH_TIMEOUT_MS > 0u &&
+                            WD_SECURITY_BIND_TIMEOUT_MS > 0u && WD_SECURITY_NEGOTIATION_TIMEOUT_MS > 0u &&
+                            WD_SECURITY_TLS_PENDING_BYTES >= 65536u && WD_SECURITY_PATH_TIMEOUT_MS > 0u &&
+                            WD_SECURITY_PATH_RETRY_MS > 0u && WD_SECURITY_PATH_MAX_ATTEMPTS > 0u &&
+                            WD_SECURITY_UDP_REKEY_TIMEOUT_MS > 0u && WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS > 0u,
+                        "security deadlines and buffer limits must allow progress");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_REPLAY_MIN_PACKETS >= 1024u &&
+                            (WD_SECURITY_REPLAY_MIN_PACKETS & (WD_SECURITY_REPLAY_MIN_PACKETS - 1u)) == 0u &&
+                            WD_SECURITY_REPLAY_DEFAULT_PACKETS >= WD_SECURITY_REPLAY_MIN_PACKETS &&
+                            WD_SECURITY_REPLAY_DEFAULT_PACKETS <= WD_SECURITY_REPLAY_MAX_PACKETS &&
+                            WD_SECURITY_REPLAY_MAX_PACKETS <= 1048576u &&
+                            (WD_SECURITY_REPLAY_DEFAULT_PACKETS & (WD_SECURITY_REPLAY_DEFAULT_PACKETS - 1u)) == 0u &&
+                            (WD_SECURITY_REPLAY_MAX_PACKETS & (WD_SECURITY_REPLAY_MAX_PACKETS - 1u)) == 0u &&
+                            WD_SECURITY_REPLAY_REORDER_MS > 0u && WD_SECURITY_REPLAY_MARGIN > 0u,
+                        "security replay windows must be bounded powers of two");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_UDP_REKEY_SOFT_PACKETS > 0u &&
+                            WD_SECURITY_UDP_REKEY_SOFT_PACKETS < WD_SECURITY_UDP_REKEY_HARD_PACKETS &&
+                            WD_SECURITY_UDP_REKEY_HARD_PACKETS <= (1ull << 22) &&
+                            WD_SECURITY_UDP_REKEY_SOFT_BYTES > 0u &&
+                            WD_SECURITY_UDP_REKEY_SOFT_BYTES < WD_SECURITY_UDP_REKEY_HARD_BYTES &&
+                            WD_SECURITY_UDP_REKEY_HARD_BYTES <= (1ull << 34) &&
+                            WD_SECURITY_UDP_REKEY_SOFT_BLOCKS > 0u &&
+                            WD_SECURITY_UDP_REKEY_SOFT_BLOCKS < WD_SECURITY_UDP_REKEY_HARD_BLOCKS &&
+                            WD_SECURITY_UDP_REKEY_HARD_BLOCKS <= (1ull << 30) &&
+                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS > 0u &&
+                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS <= (1ull << 18) &&
+                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS < WD_SECURITY_UDP_REKEY_HARD_PACKETS &&
+                            WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS > 0u &&
+                            WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS < WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS &&
+                            WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS <= 3600u,
+                        "UDP key usage must stay within the v1 profile ceilings");
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_TLS_REKEY_SOFT_RECORDS > 0u &&
+                            WD_SECURITY_TLS_REKEY_SOFT_RECORDS < WD_SECURITY_TLS_REKEY_HARD_RECORDS &&
+                            WD_SECURITY_TLS_REKEY_HARD_RECORDS <= (1ull << 23) &&
+                            WD_SECURITY_TLS_REKEY_RECORD_RESERVE < WD_SECURITY_TLS_REKEY_HARD_RECORDS - WD_SECURITY_TLS_REKEY_SOFT_RECORDS &&
+                            WD_SECURITY_TLS_REKEY_TIMEOUT_MS > 0u,
+                        "TLS record rotation must stay within the v1 profile ceiling");
+
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_BENCH_DEFAULT_WORKERS > 0u &&
+                            WD_SECURITY_BENCH_DEFAULT_WORKERS <= WD_SECURITY_BENCH_MAX_WORKERS &&
+                            WD_SECURITY_BENCH_MAX_WORKERS <= 8u &&
+                            (WD_SECURITY_BENCH_DEFAULT_WORKERS & (WD_SECURITY_BENCH_DEFAULT_WORKERS - 1u)) == 0u &&
+                            (WD_SECURITY_BENCH_MAX_WORKERS & (WD_SECURITY_BENCH_MAX_WORKERS - 1u)) == 0u &&
+                            WD_SECURITY_BENCH_DEFAULT_PACKETS > 0u &&
+                            WD_SECURITY_BENCH_DEFAULT_PACKETS <= WD_SECURITY_BENCH_MAX_PACKETS &&
+                            WD_SECURITY_BENCH_WARMUP_PACKETS > 0u &&
+                            (uint64_t)WD_SECURITY_BENCH_MAX_PACKETS + WD_SECURITY_BENCH_WARMUP_PACKETS <=
+                                (1ull << 18) &&
+                            WD_SECURITY_BENCH_DEFAULT_REPEATS > 0u &&
+                            WD_SECURITY_BENCH_DEFAULT_REPEATS <= WD_SECURITY_BENCH_MAX_REPEATS &&
+                            WD_SECURITY_BENCH_SAMPLE_INTERVAL > 0u && WD_SECURITY_BENCH_WORKING_SET_BYTES > 0u,
+                        "offline benchmark defaults must remain bounded");
+
 WD_CONFIG_STATIC_ASSERT(WD_DEFAULT_TCP_PORT > 0u && WD_DEFAULT_TCP_PORT <= UINT16_MAX, "default TCP port must fit uint16_t");
 WD_CONFIG_STATIC_ASSERT(WD_CLIENT_DEFAULT_UDP_PORT > 0u && WD_CLIENT_DEFAULT_UDP_PORT <= UINT16_MAX,
                         "default client UDP port must fit uint16_t");
@@ -753,6 +944,9 @@ WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_FPS_INCREASE_STEP > 0u &&
                         "video cadence recovery must make bounded forward progress");
 WD_CONFIG_STATIC_ASSERT(WD_CLIENT_VIDEO_DECODER_THREADS > 0u,
                         "client video decoder thread count must be nonzero");
+
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_TCP_IO_CHUNK_BYTES > 0u && WD_SECURITY_TCP_IO_CHUNK_BYTES <= WD_SECURITY_TLS_PENDING_BYTES / 2u,
+                        "security socket staging must fit a BIO direction");
 
 #undef WD_CONFIG_STATIC_ASSERT
 

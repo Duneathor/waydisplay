@@ -809,7 +809,7 @@ static bool send_local_selection_locked(struct wd_server* server, bool primary) 
     const uint16_t                message_type = primary ? WD_MSG_PRIMARY_SET : WD_MSG_CLIPBOARD_SET;
 
     if (!wd_selection_delivery_pending(delivery, &text, &text_size) || !net->client_connected ||
-        net->selection_tcp_fd < 0 || !net->selection_tx || net->session_id == 0 || net->connection_token == 0)
+        !wd_net_selection_ready(net) || !net->selection_tx || net->session_id == 0 || net->connection_token == 0)
     {
         return false;
     }

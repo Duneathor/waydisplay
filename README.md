@@ -31,20 +31,25 @@ waydisplay-client
 See [BUILDING.md](BUILDING.md) for dependencies, profiles, feature switches, tests, and installation.
 See [video quality and cadence](docs/video-quality.md) for controlled A/B comparisons and measured frame rates.
 
-On Arch Linux, use the root-level local `PKGBUILD` to install dependencies,
+On Arch Linux, use the local `packaging/arch/PKGBUILD` to install dependencies,
 build both runtime binaries, run tests, and install the package directly from
 your current checkout (including uncommitted changes):
 
 ```sh
+cd packaging/arch
 makepkg -si
 ```
 
-Without an external `BUILDDIR`, package build outputs go into ignored
-`src/build-*` and `pkg/` directories.
-Do not pass `-C` or `-c` without setting an out-of-tree `BUILDDIR` first: makepkg's
-default `src/` directory is the project's tracked source tree. See [BUILDING.md](BUILDING.md).
-This local-checkout recipe is not suitable for publishing to the AUR without
-replacing its empty source list with reproducible, pinned sources.
+The package also installs `waydisplay-security` and builds the OpenSSL security
+components. Use `--security required` on both endpoints for authenticated
+transport. Provision the server identity and password and verify the server pin
+on the client before connecting. See
+[security model](SECURITY.md) and
+[local provisioning](docs/security/runtime-configuration.md).
+
+The local-checkout recipe is not suitable for publishing to the AUR without
+replacing its empty source list with reproducible, pinned sources. See
+[BUILDING.md](BUILDING.md) for build-directory configuration.
 
 ## Run
 
@@ -66,8 +71,9 @@ Then connect using the server address; TCP port 5000 and local UDP port 6000 are
 For a remote host, use that server's reachable IPv4 address instead of
 `127.0.0.1`; the default server listens on `0.0.0.0`, so use it only on a
 trusted network. Override the listener using `--listen-ipv4` when needed.
-Both commands are quiet by default (errors only). Add `-v` or `--verbose` on
-each endpoint to see routine diagnostics; `--help` shows all options.
+Routine diagnostics are quiet by default. The server always prints its
+ready/stopped status and both commands report errors. Add `-v` or `--verbose`
+on each endpoint to see routine diagnostics; `--help` shows all options.
 The client prefers
 H.265; `--video-codec h264` selects H.264 and `--video-codec av1`
 selects AV1 explicitly where both peers support it. Both `--video-encoder`
@@ -101,6 +107,7 @@ Memory safety, bounded queues, parser limits, and nonblocking network progress r
 - [Protocol](docs/protocol.md)
 - [Threading contract](docs/threading.md)
 - [Security model](SECURITY.md)
+- [Ubuntu server / RHEL client deployment](docs/deployment.md)
 - [Command line](docs/command-line.md)
 - [HEVC troubleshooting and DEBUG trace](docs/video-hevc-troubleshooting.md)
 - [Build, tests, and safe Arch packaging](BUILDING.md)

@@ -176,6 +176,8 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
     }
 
     memset(options, 0, sizeof(*options));
+    options->security_policy       = wd_security_policy_default();
+    bool security_explicit         = false;
     options->app_command           = WD_SERVER_DEFAULT_APP_COMMAND;
     options->tcp_port              = WD_DEFAULT_TCP_PORT;
     options->output_scale          = WD_SERVER_DEFAULT_OUTPUT_SCALE;
@@ -205,6 +207,15 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
         if (strcmp(argument, "--verbose") == 0 || strcmp(argument, "-v") == 0)
         {
             options->verbose = true;
+        }
+        else if (strcmp(argument, "--security") == 0)
+        {
+            if (security_explicit || ++i >= argc || !wd_security_policy_parse(argv[i], &options->security_policy))
+            {
+                wd_server_cli_set_error(error_message, error_message_size, "invalid or repeated --security; expected off or required");
+                return WD_SERVER_CLI_ERROR;
+            }
+            security_explicit = true;
         }
         else if (strcmp(argument, "--launch-command") == 0)
         {
@@ -284,5 +295,11 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
         }
     }
 
+    const char* security_error = wd_security_policy_startup_error(options->security_policy);
+    if (security_error)
+    {
+        wd_server_cli_set_error(error_message, error_message_size, "%s", security_error);
+        return WD_SERVER_CLI_ERROR;
+    }
     return WD_SERVER_CLI_OK;
 }

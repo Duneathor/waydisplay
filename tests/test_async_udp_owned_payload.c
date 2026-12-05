@@ -157,6 +157,49 @@ static bool test_invalid_slice_keeps_caller_owner(void) {
     return true;
 }
 
+static enum wd_async_udp_send_status fill_payload(void* user_data, uint8_t* output, size_t capacity, size_t* bytes) {
+    if (capacity < 4) return WD_ASYNC_UDP_SEND_FAILED;
+    memset(output, *(const uint8_t*)user_data, 4);
+    *bytes = 4;
+    return WD_ASYNC_UDP_SEND_QUEUED;
+}
+
+static bool test_generated_payload_and_abort(void) {
+    struct wd_async_udp_sender* sender = NULL;
+    CHECK(wd_async_udp_sender_create(&sender, 8));
+    const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    CHECK(tx >= 0);
+    int rx = -1;
+    struct sockaddr_in destination;
+    CHECK(configure_receiver(&rx, &destination));
+
+    uint8_t value = 13;
+    struct completion_probe sent = {0};
+    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value,
+                                             complete, &sent) == WD_ASYNC_UDP_SEND_QUEUED);
+    value = 42;
+    CHECK(wd_async_udp_sender_flush(sender));
+    uint8_t received[16];
+    CHECK(recv(rx, received, sizeof(received), 0) == 4);
+    CHECK(received[0] == 13 && received[3] == 13);
+    for (unsigned i = 0; i < 1000 && sent.calls == 0; ++i)
+    {
+        wd_async_udp_sender_reap(sender);
+        usleep(1000);
+    }
+    CHECK(sent.calls == 1 && sent.success);
+
+    struct completion_probe cancelled = {0};
+    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value,
+                                             complete, &cancelled) == WD_ASYNC_UDP_SEND_QUEUED);
+    wd_async_udp_sender_abort(sender);
+    CHECK(cancelled.calls == 1 && !cancelled.success);
+    CHECK(recv(rx, received, sizeof(received), MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    close(tx);
+    close(rx);
+    return true;
+}
+
 int main(void) {
     struct wd_async_udp_sender* probe = NULL;
     if (!wd_async_udp_sender_create(&probe, 8))
@@ -165,7 +208,7 @@ int main(void) {
     }
     wd_async_udp_sender_destroy(probe);
 
-    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner())
+    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner() || !test_generated_payload_and_abort())
     {
         return 1;
     }

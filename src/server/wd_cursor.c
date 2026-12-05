@@ -78,7 +78,7 @@ static bool wd_cursor_send_shape_locked(struct wd_server* server, uint16_t shape
 
     struct wd_net_state* net = &server->net;
 
-    if (!net->client_connected || net->tcp_fd < 0 || net->session_id == 0)
+    if (!net->client_connected || !wd_net_control_ready(net) || net->session_id == 0)
     {
         return true;
     }
@@ -104,7 +104,7 @@ static bool wd_cursor_send_shape_locked(struct wd_server* server, uint16_t shape
     }
     else
     {
-        ok = wd_send_tcp_message(net->tcp_fd, WD_MSG_CURSOR_SHAPE, &payload, sizeof(payload));
+        ok = !net->security && wd_send_tcp_message(net->tcp_fd, WD_MSG_CURSOR_SHAPE, &payload, sizeof(payload));
     }
 
     if (ok)

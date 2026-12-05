@@ -29,13 +29,15 @@ enum wd_log_level {
     WD_LOG_LEVEL_DEBUG = WD_LOG_LEVEL_VALUE_DEBUG,
 };
 
-/* Quiet by default: only errors. Main configures this before starting workers. */
+/* Diagnostic logging is quiet by default: only errors. Main configures this before starting workers. */
 void wd_log_set_verbose(bool verbose);
 bool wd_log_is_verbose(void);
 bool wd_log_would_log(enum wd_log_level level);
 
 void wd_log_message(enum wd_log_level level, const char* fmt, ...) WD_PRINTF_FORMAT(2, 3);
 void wd_log_message_va(enum wd_log_level level, const char* fmt, va_list args) WD_PRINTF_FORMAT(2, 0);
+/* Unconditional process lifecycle status, independent of diagnostic verbosity. */
+void wd_log_status(const char* fmt, ...) WD_PRINTF_FORMAT(1, 2);
 /* last_log_ns is mutable caller state and must be thread-confined or protected
  * by caller-provided synchronization. */
 bool wd_log_rate_limit_should_log(uint64_t* last_log_ns, uint64_t now_ns, uint64_t interval_ns);

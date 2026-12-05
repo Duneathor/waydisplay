@@ -725,7 +725,20 @@ enum wd_net_startup_state {
     WD_NET_STARTUP_FAILED,
 };
 
+struct wd_security_runtime;
+struct wd_security_session_registry;
+struct wd_security_control;
+struct wd_security_path;
+
 struct wd_net_state {
+    struct wd_security_runtime* security;
+    struct wd_security_session_registry* secure_registry;
+    struct wd_security_control* secure_control;
+    struct wd_security_path* secure_main_path;
+    int secure_wake_fd;
+    uint64_t secure_input, secure_selection, secure_video;
+    bool secure_transport_failed;
+
     /* Set only after every pthread primitive and required allocation is live. */
     bool initialized;
 
@@ -911,6 +924,19 @@ struct wd_net_state {
     bool     clipboard_request_pending;
     bool     primary_request_pending;
 };
+
+static inline bool wd_net_control_ready(const struct wd_net_state* net) {
+    return net->security ? net->client_connected && net->secure_control != NULL : net->tcp_fd >= 0;
+}
+static inline bool wd_net_input_ready(const struct wd_net_state* net) {
+    return net->security ? net->secure_input != 0 : net->input_tcp_fd >= 0;
+}
+static inline bool wd_net_selection_ready(const struct wd_net_state* net) {
+    return net->security ? net->secure_selection != 0 : net->selection_tcp_fd >= 0;
+}
+static inline bool wd_net_video_ready(const struct wd_net_state* net) {
+    return net->security ? net->secure_video != 0 : net->video_tcp_fd >= 0;
+}
 
 struct wd_server {
     struct wl_display*    display;

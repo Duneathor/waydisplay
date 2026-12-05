@@ -39,6 +39,7 @@ int main(void) {
     CHECK(first.tcp_port != 0);
     CHECK(first.udp_port != 0);
     CHECK((fcntl(first.listen_fd, F_GETFD) & FD_CLOEXEC) != 0);
+    CHECK((fcntl(first.listen_fd, F_GETFL) & O_NONBLOCK) != 0);
     CHECK((fcntl(first.udp_fd, F_GETFD) & FD_CLOEXEC) != 0);
     CHECK((fcntl(first.udp_fd, F_GETFL) & O_NONBLOCK) != 0);
     CHECK(socket_address(first.listen_fd).s_addr == loopback.s_addr);

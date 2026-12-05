@@ -4,6 +4,7 @@
 #include "waydisplay/wd_io_uring_policy.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_io_uring.h"
+#include "waydisplay/wd_uring_perf.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -27,7 +28,12 @@ char        g_cancel_cqe_tag;
 void* const CANCEL_CQE = &g_cancel_cqe_tag;
 
 struct Buffer {
+    WD_UP_REQUEST
     std::vector<uint8_t> bytes;
+    sockaddr_in          source{};
+    iovec                iov{};
+    msghdr               message{};
+    bool                 delivering      = false;
     bool                 prepared         = false;
     bool                 submitted        = false;
     bool                 cancel_requested = false;
@@ -55,8 +61,10 @@ bool is_transient_receive_error(int err) {
 struct ClientAsyncUdpReceiver {
     std::mutex mutex;
     io_uring   ring{};
+    WD_UP_OWNER
     bool       ring_ready = false;
     int        fd         = -1;
+    bool       with_source = false;
 
     std::vector<Buffer>  buffers;
     std::vector<Buffer*> prepared;
@@ -93,19 +101,35 @@ void clear_prepared_locked(ClientAsyncUdpReceiver* receiver) {
 }
 
 bool prepare_receive_locked(ClientAsyncUdpReceiver* receiver, Buffer& buffer) {
-    if (!receiver || !receiver->ring_ready || receiver->fd < 0 || buffer.prepared || buffer.submitted || buffer.bytes.empty())
+    if (!receiver || !receiver->ring_ready || receiver->fd < 0 || buffer.prepared ||
+        buffer.submitted || buffer.delivering || buffer.bytes.empty())
     {
         return false;
     }
 
-    io_uring_sqe* sqe = io_uring_get_sqe(&receiver->ring);
+    io_uring_sqe* sqe = WD_UP_GET(receiver);
     if (!sqe)
     {
         return false;
     }
 
-    io_uring_prep_recv(sqe, receiver->fd, buffer.bytes.data(), buffer.bytes.size(), 0);
+    if (receiver->with_source)
+    {
+        buffer.source = {};
+        buffer.iov = {buffer.bytes.data(), buffer.bytes.size()};
+        buffer.message = {};
+        buffer.message.msg_name = &buffer.source;
+        buffer.message.msg_namelen = sizeof(buffer.source);
+        buffer.message.msg_iov = &buffer.iov;
+        buffer.message.msg_iovlen = 1;
+        io_uring_prep_recvmsg(sqe, receiver->fd, &buffer.message, 0);
+    }
+    else
+    {
+        io_uring_prep_recv(sqe, receiver->fd, buffer.bytes.data(), buffer.bytes.size(), 0);
+    }
     io_uring_sqe_set_data(sqe, &buffer);
+    WD_UP_PREPARED(receiver, &buffer);
 
     buffer.prepared = true;
     receiver->prepared.push_back(&buffer);
@@ -119,7 +143,7 @@ bool flush_prepared_locked(ClientAsyncUdpReceiver* receiver) {
     }
 
     const size_t prepared_count = receiver->prepared.size();
-    const int    rc             = io_uring_submit(&receiver->ring);
+    const int    rc             = WD_UP_SUBMIT(receiver);
     const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(rc);
     if (progress == WD_IO_URING_SUBMIT_RETRY)
     {
@@ -179,7 +203,7 @@ bool post_receives_locked(ClientAsyncUdpReceiver* receiver) {
 
     for (Buffer& buffer : receiver->buffers)
     {
-        if (buffer.prepared || buffer.submitted)
+        if (buffer.prepared || buffer.submitted || buffer.delivering)
         {
             continue;
         }
@@ -199,7 +223,7 @@ bool submit_prepared_for_shutdown_locked(ClientAsyncUdpReceiver* receiver) {
     }
 
     const size_t prepared_count = receiver->prepared.size();
-    const int    rc             = io_uring_submit(&receiver->ring);
+    const int    rc             = WD_UP_SUBMIT(receiver);
     const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(rc);
     if (progress != WD_IO_URING_SUBMIT_ACCEPTED)
     {
@@ -286,13 +310,14 @@ void request_cancels_locked(ClientAsyncUdpReceiver* receiver) {
         {
             continue;
         }
-        io_uring_sqe* sqe = io_uring_get_sqe(&receiver->ring);
+        io_uring_sqe* sqe = WD_UP_GET(receiver);
         if (!sqe)
         {
             break;
         }
         io_uring_prep_cancel(sqe, &buffer, 0);
         io_uring_sqe_set_data(sqe, CANCEL_CQE);
+        WD_UP_CANCEL(receiver);
         buffer.cancel_requested = true;
         receiver->cancel_submit_pending++;
         requested.push_back(&buffer);
@@ -303,7 +328,7 @@ void request_cancels_locked(ClientAsyncUdpReceiver* receiver) {
         return;
     }
 
-    const int submitted = io_uring_submit(&receiver->ring);
+    const int submitted = WD_UP_SUBMIT(receiver);
     const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(submitted);
     if (progress == WD_IO_URING_SUBMIT_ACCEPTED)
     {
@@ -348,19 +373,21 @@ bool drain_destroy_locked(ClientAsyncUdpReceiver* receiver) {
         }
 
         io_uring_cqe* cqe = nullptr;
-        while (io_uring_peek_cqe(&receiver->ring, &cqe) == 0 && cqe)
+        while (WD_UP_PEEK(receiver, &cqe) == 0 && cqe)
         {
             void* data = io_uring_cqe_get_data(cqe);
             if (data == CANCEL_CQE)
             {
+                WD_UP_CANCEL_COMPLETE(receiver, cqe);
                 receiver->cancels++;
             }
             else
             {
                 auto* buffer = static_cast<Buffer*>(data);
+                WD_UP_COMPLETE(receiver, buffer, cqe);
                 mark_buffer_complete_locked(receiver, buffer);
             }
-            io_uring_cqe_seen(&receiver->ring, cqe);
+            WD_UP_SEEN(receiver, cqe);
             cqe = nullptr;
         }
 
@@ -374,9 +401,7 @@ bool drain_destroy_locked(ClientAsyncUdpReceiver* receiver) {
     return receiver->prepared.empty() && !has_submitted_locked(receiver);
 }
 
-} // namespace
-
-ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entries, size_t packet_size) {
+ClientAsyncUdpReceiver* create_receiver(int fd, uint32_t entries, size_t packet_size, bool with_source) {
     if (fd < 0)
     {
         return nullptr;
@@ -401,6 +426,7 @@ ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entrie
     }
 
     receiver->fd = fd;
+    receiver->with_source = with_source;
     receiver->buffers.resize(entries);
     receiver->prepared.reserve(entries);
     for (Buffer& buffer : receiver->buffers)
@@ -414,10 +440,11 @@ ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entrie
         delete receiver;
         return nullptr;
     }
-    if (!wd_io_uring_require_operations(&receiver->ring, WD_IO_URING_OPERATION_RECV | WD_IO_URING_OPERATION_ASYNC_CANCEL,
+    const uint32_t receive_op = with_source ? WD_IO_URING_OPERATION_RECVMSG : WD_IO_URING_OPERATION_RECV;
+    if (!wd_io_uring_require_operations(&receiver->ring, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL,
                                         "client UDP receiver"))
     {
-        io_uring_queue_exit(&receiver->ring);
+        WD_UP_EXIT(receiver, "client_async_udp");
         delete receiver;
         return nullptr;
     }
@@ -426,27 +453,32 @@ ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entrie
 
     if (!set_blocking(fd))
     {
-        io_uring_queue_exit(&receiver->ring);
+        WD_UP_EXIT(receiver, "client_async_udp");
         delete receiver;
         return nullptr;
     }
 
+    if (!post_receives_locked(receiver))
     {
-        std::lock_guard<std::mutex> lock(receiver->mutex);
-        if (!post_receives_locked(receiver))
+        if (!drain_destroy_locked(receiver))
         {
-            if (!drain_destroy_locked(receiver))
-            {
-                WD_LOG_ERROR("client UDP io_uring setup timed out; forcing ring teardown");
-            }
-            io_uring_queue_exit(&receiver->ring);
-            receiver->ring_ready = false;
-            delete receiver;
-            return nullptr;
+            WD_LOG_ERROR("client UDP io_uring setup timed out; forcing ring teardown");
         }
+        WD_UP_EXIT(receiver, "client_async_udp");
+        delete receiver;
+        return nullptr;
     }
-
     return receiver;
+}
+
+} // namespace
+
+ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entries, size_t packet_size) {
+    return create_receiver(fd, entries, packet_size, false);
+}
+
+ClientAsyncUdpReceiver* client_async_udp_receiver_create_from(int fd, uint32_t entries, size_t packet_size) {
+    return create_receiver(fd, entries, packet_size, true);
 }
 
 void client_async_udp_receiver_destroy(ClientAsyncUdpReceiver* receiver, ClientAsyncUdpReceiverStats* final_stats) {
@@ -482,7 +514,7 @@ void client_async_udp_receiver_destroy(ClientAsyncUdpReceiver* receiver, ClientA
         }
         if (receiver->ring_ready)
         {
-            io_uring_queue_exit(&receiver->ring);
+            WD_UP_EXIT(receiver, "client_async_udp");
             receiver->ring_ready = false;
         }
     }
@@ -508,9 +540,11 @@ int client_async_udp_receiver_poll_fd(ClientAsyncUdpReceiver* receiver) {
     return receiver->ring_ready && !receiver->fatal ? receiver->ring.ring_fd : -1;
 }
 
-bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpPacketHandler handler,
-                                     uint32_t max_packets) {
-    if (!receiver || !handler)
+namespace {
+
+template <typename Handler>
+bool drain_receiver(ClientAsyncUdpReceiver* receiver, Handler handler, uint32_t max_packets) {
+    if (!receiver)
     {
         return false;
     }
@@ -530,10 +564,10 @@ bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* use
             return false;
         }
 
-        while (completed.size() < max_packets)
+        for (uint32_t processed = 0; processed < max_packets; ++processed)
         {
             io_uring_cqe* cqe = nullptr;
-            if (io_uring_peek_cqe(&receiver->ring, &cqe) != 0 || !cqe)
+            if (WD_UP_PEEK(receiver, &cqe) != 0 || !cqe)
             {
                 break;
             }
@@ -541,18 +575,27 @@ bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* use
             void* data = io_uring_cqe_get_data(cqe);
             if (data == CANCEL_CQE)
             {
+                WD_UP_CANCEL_COMPLETE(receiver, cqe);
                 receiver->cancels++;
-                io_uring_cqe_seen(&receiver->ring, cqe);
+                WD_UP_SEEN(receiver, cqe);
                 continue;
             }
 
             auto* buffer = static_cast<Buffer*>(data);
+            WD_UP_COMPLETE(receiver, buffer, cqe);
             mark_buffer_complete_locked(receiver, buffer);
 
             if (cqe->res > 0)
             {
                 receiver->completed++;
-                completed.emplace_back(buffer, cqe->res);
+                if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
+                    (!receiver->with_source ||
+                     (buffer->message.msg_namelen == sizeof(buffer->source) && buffer->source.sin_family == AF_INET &&
+                      !(buffer->message.msg_flags & MSG_TRUNC))))
+                {
+                    buffer->delivering = true;
+                    completed.emplace_back(buffer, cqe->res);
+                }
             }
             else if (cqe->res < 0)
             {
@@ -568,7 +611,7 @@ bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* use
                 }
             }
 
-            io_uring_cqe_seen(&receiver->ring, cqe);
+            WD_UP_SEEN(receiver, cqe);
         }
     }
 
@@ -576,7 +619,7 @@ bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* use
     {
         Buffer*   buffer = packet.first;
         const int size   = packet.second;
-        if (buffer && size > 0 && !handler(userdata, buffer->bytes.data(), static_cast<size_t>(size)))
+        if (!handler(*buffer, static_cast<size_t>(size)))
         {
             std::lock_guard<std::mutex> lock(receiver->mutex);
             receiver->failed++;
@@ -585,16 +628,31 @@ bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* use
         }
     }
 
+    std::lock_guard<std::mutex> lock(receiver->mutex);
+    for (const auto& packet : completed)
     {
-        std::lock_guard<std::mutex> lock(receiver->mutex);
-        if (!post_receives_locked(receiver))
-        {
-            return false;
-        }
-        return !receiver->fatal;
+        packet.first->delivering = false;
     }
+    return post_receives_locked(receiver) && !receiver->fatal;
 }
 
+} // namespace
+
+bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpPacketHandler handler,
+                                     uint32_t max_packets) {
+    return receiver && !receiver->with_source && handler &&
+           drain_receiver(receiver, [=](Buffer& buffer, size_t size) {
+               return handler(userdata, buffer.bytes.data(), size);
+           }, max_packets);
+}
+
+bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void* userdata,
+                                          ClientAsyncUdpDatagramHandler handler, uint32_t max_packets) {
+    return receiver && receiver->with_source && handler &&
+           drain_receiver(receiver, [=](Buffer& buffer, size_t size) {
+               return handler(userdata, receiver->fd, buffer.source, buffer.bytes.data(), size);
+           }, max_packets);
+}
 
 uint64_t client_async_udp_receiver_take_inflight_max(ClientAsyncUdpReceiver* receiver) {
     if (!receiver)
@@ -627,6 +685,19 @@ ClientAsyncUdpReceiverStats client_async_udp_receiver_stats(ClientAsyncUdpReceiv
     stats.accounting_errors = receiver->accounting_errors;
     stats.fatal             = receiver->fatal;
     return stats;
+}
+
+void client_async_udp_receiver_perf_snapshot(ClientAsyncUdpReceiver* owner, bool begin) {
+#if WD_URING_PERF_ENABLED
+    if (owner) {
+        std::lock_guard<std::mutex> lock(owner->mutex);
+        auto snapshot = owner->perf;
+        wd_uring_perf_report(&snapshot, begin ? "client_udp_begin" : "client_udp_end");
+    }
+#else
+    (void)owner;
+    (void)begin;
+#endif
 }
 
 } // namespace waydisplay

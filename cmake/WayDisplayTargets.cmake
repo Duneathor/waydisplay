@@ -12,10 +12,12 @@ add_library(waydisplay_common STATIC
     src/common/wd_eventfd.c
     src/common/wd_io_uring.c
     src/common/wd_net.c
+    src/common/wd_tcp_connect.c
     src/common/wd_protocol_codec.c
     src/common/wd_protocol_dispatch.c
     src/common/wd_selection.c
     src/common/wd_tile.c
+    src/common/wd_tile_packet.c
     src/common/wd_zstd.c
 )
 
@@ -33,6 +35,7 @@ target_link_libraries(waydisplay_common PUBLIC
 
 add_library(waydisplay_server_support STATIC
     src/server/wd_net_listener.c
+    src/server/wd_connection_admission.c
     src/server/wd_process.c
     src/server/wd_server_cli.c
     src/server/wd_selection_capture.c
@@ -263,6 +266,11 @@ if(WAYDISPLAY_BUILD_CLIENT_SDL)
             waydisplay_video_decoder
         )
     endif()
+    if(WAYDISPLAY_ENABLE_SECURITY)
+        target_sources(waydisplay_client_sdl PRIVATE tools/security/wd_password_input.c)
+        target_include_directories(waydisplay_client_sdl PRIVATE tools/security src/security)
+        target_link_libraries(waydisplay_client_sdl PRIVATE waydisplay_security)
+    endif()
     if(WAYDISPLAY_HAVE_OPUS_AUDIO)
         target_link_libraries(waydisplay_client_sdl PRIVATE PkgConfig::OPUS_AUDIO)
     endif()
@@ -472,6 +480,9 @@ if(WAYDISPLAY_BUILD_WLROOTS_SERVER)
             target_link_libraries(waydisplay_server_wlroots PRIVATE
                 waydisplay_video_encoder
             )
+        endif()
+        if(WAYDISPLAY_ENABLE_SECURITY)
+            target_link_libraries(waydisplay_server_wlroots PRIVATE waydisplay_security)
         endif()
         if(WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE)
             target_link_libraries(waydisplay_server_wlroots PRIVATE PkgConfig::PIPEWIRE_AUDIO)

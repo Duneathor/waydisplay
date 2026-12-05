@@ -5,6 +5,144 @@
 if(WAYDISPLAY_BUILD_TESTS)
     include(CTest)
     enable_testing()
+    if(WAYDISPLAY_INSTRUMENT_IO_URING)
+        add_executable(waydisplay_test_uring_perf tests/test_uring_perf.c)
+        target_link_libraries(waydisplay_test_uring_perf PRIVATE waydisplay_common)
+        waydisplay_apply_common_warnings(waydisplay_test_uring_perf)
+        add_test(NAME waydisplay.performance_uring_counters COMMAND waydisplay_test_uring_perf)
+        set_tests_properties(waydisplay.performance_uring_counters PROPERTIES LABELS "unit;performance" TIMEOUT 10)
+    endif()
+
+    if(TARGET waydisplay_perf_secure_udp)
+        add_test(NAME waydisplay.performance_secure_udp COMMAND waydisplay_perf_secure_udp --benchmark-uring-smoke)
+        set_tests_properties(waydisplay.performance_secure_udp PROPERTIES
+            LABELS "integration;security;network;io_uring;performance" SKIP_RETURN_CODE 77 TIMEOUT 30)
+    endif()
+
+    if(TARGET waydisplay_perf_transport)
+        foreach(mode udp tcp-server tcp-client)
+            add_test(NAME waydisplay.performance_transport_${mode}
+                COMMAND waydisplay_perf_transport --mode ${mode} --warmup 0 --duration 1 --repeats 1 --batch 8)
+            set_tests_properties(waydisplay.performance_transport_${mode} PROPERTIES
+                LABELS "network;io_uring;performance" SKIP_RETURN_CODE 77 TIMEOUT 20)
+        endforeach()
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME waydisplay.performance_transport_results
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/performance/test_transport_runner.py)
+            set_tests_properties(waydisplay.performance_transport_results PROPERTIES LABELS "unit;performance" TIMEOUT 10)
+        endif()
+    endif()
+
+    if(TARGET waydisplay_perf)
+        add_test(NAME waydisplay.performance_framework COMMAND waydisplay_perf --self-test)
+        set_tests_properties(waydisplay.performance_framework PROPERTIES
+            LABELS "unit;performance" TIMEOUT 10)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME waydisplay.performance_runner
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/performance/test_runner.py
+                    $<TARGET_FILE:waydisplay_perf>)
+            set_tests_properties(waydisplay.performance_runner PROPERTIES
+                LABELS "unit;performance" TIMEOUT 20)
+            add_test(NAME waydisplay.performance_live_runner
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/performance/test_live_runner.py)
+            set_tests_properties(waydisplay.performance_live_runner PROPERTIES LABELS "unit;performance" TIMEOUT 20)
+        endif()
+    endif()
+
+    # Wire ABI is available in all builds, without OpenSSL headers or linkage.
+    add_executable(waydisplay_test_security_wire tests/security/test_wire.cpp)
+    target_include_directories(waydisplay_test_security_wire PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    waydisplay_apply_common_warnings(waydisplay_test_security_wire)
+    add_test(NAME waydisplay.security_wire COMMAND waydisplay_test_security_wire)
+    set_tests_properties(waydisplay.security_wire PROPERTIES LABELS "unit;security;protocol" TIMEOUT 10)
+
+    if(TARGET waydisplay_security)
+        add_test(NAME waydisplay.security_provisioning
+            COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/security/test_provisioning.sh $<TARGET_FILE:waydisplay_security_tool>)
+        set_tests_properties(waydisplay.security_provisioning PROPERTIES LABELS "unit;security;provisioning" TIMEOUT 60)
+        add_executable(waydisplay_test_security_backend tests/security/test_backend.c)
+        target_link_libraries(waydisplay_test_security_backend PRIVATE waydisplay_security OpenSSL::Crypto)
+        waydisplay_apply_common_warnings(waydisplay_test_security_backend)
+        add_test(NAME waydisplay.security_backend COMMAND waydisplay_test_security_backend)
+        set_tests_properties(waydisplay.security_backend PROPERTIES LABELS "unit;security;crypto" TIMEOUT 15)
+        add_executable(waydisplay_test_security_runtime tests/security/test_runtime.c src/server/wd_net_listener.c)
+        target_include_directories(waydisplay_test_security_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_runtime PRIVATE waydisplay_security waydisplay_common OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_test_security_runtime)
+        add_test(NAME waydisplay.security_runtime COMMAND waydisplay_test_security_runtime)
+
+        add_executable(waydisplay_test_security_identity tests/security/test_identity.c)
+        target_include_directories(waydisplay_test_security_identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_identity PRIVATE waydisplay_security OpenSSL::SSL OpenSSL::Crypto)
+        waydisplay_apply_common_warnings(waydisplay_test_security_identity)
+        add_test(NAME waydisplay.security_identity COMMAND waydisplay_test_security_identity)
+        set_tests_properties(waydisplay.security_identity PROPERTIES LABELS "unit;security;crypto;tls" TIMEOUT 30)
+        add_executable(waydisplay_test_security_tls tests/security/test_tls.c)
+        target_include_directories(waydisplay_test_security_tls PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_tls PRIVATE waydisplay_security OpenSSL::SSL OpenSSL::Crypto)
+        waydisplay_apply_common_warnings(waydisplay_test_security_tls)
+        add_test(NAME waydisplay.security_tls COMMAND waydisplay_test_security_tls)
+        set_tests_properties(waydisplay.security_tls PROPERTIES LABELS "unit;security;crypto;tls" TIMEOUT 30)
+        add_test(NAME waydisplay.security_tls_record_ceiling COMMAND waydisplay_test_security_tls --record-ceiling)
+        set_tests_properties(waydisplay.security_tls_record_ceiling PROPERTIES LABELS "security;crypto;tls;slow" TIMEOUT 120)
+        add_executable(waydisplay_test_security_auth tests/security/test_auth.c)
+        target_include_directories(waydisplay_test_security_auth PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_auth PRIVATE waydisplay_security OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_test_security_auth)
+        add_test(NAME waydisplay.security_auth COMMAND waydisplay_test_security_auth)
+        set_tests_properties(waydisplay.security_auth PROPERTIES LABELS "unit;security;crypto;tls" TIMEOUT 60)
+        add_executable(waydisplay_test_security_binding tests/security/test_binding.c)
+        target_include_directories(waydisplay_test_security_binding PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_binding PRIVATE waydisplay_security OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_test_security_binding)
+        add_test(NAME waydisplay.security_binding COMMAND waydisplay_test_security_binding)
+        set_tests_properties(waydisplay.security_binding PROPERTIES LABELS "unit;security;crypto;tls" TIMEOUT 60)
+        add_executable(waydisplay_test_security_control tests/security/test_control.c)
+        target_include_directories(waydisplay_test_security_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_control PRIVATE waydisplay_security waydisplay_common OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_test_security_control)
+        add_test(NAME waydisplay.security_control COMMAND waydisplay_test_security_control)
+        set_tests_properties(waydisplay.security_control PROPERTIES LABELS "unit;security;crypto;tls;network" TIMEOUT 60)
+        # Genuine TLS, UDP loopback, replay and session-registry impairment test.
+        # A separate invocation keeps its authentication rate budget isolated.
+        add_test(NAME waydisplay.security_loss COMMAND waydisplay_test_security_control --loss)
+        set_tests_properties(waydisplay.security_loss PROPERTIES
+            LABELS "integration;security;crypto;tls;udp;network;rekey;reconnect"
+            TIMEOUT 60)
+        add_test(NAME waydisplay.security_transport_benchmark_smoke
+            COMMAND waydisplay_test_security_control --benchmark-smoke)
+        set_tests_properties(waydisplay.security_transport_benchmark_smoke PROPERTIES
+            LABELS "integration;security;crypto;network;benchmark" TIMEOUT 60)
+        add_test(NAME waydisplay.security_media_benchmark_smoke
+            COMMAND waydisplay_test_security_control --benchmark-media-smoke)
+        set_tests_properties(waydisplay.security_media_benchmark_smoke PROPERTIES
+            LABELS "integration;security;network;performance" TIMEOUT 20)
+        add_executable(waydisplay_test_security_replay tests/security/test_replay.c)
+        target_include_directories(waydisplay_test_security_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_replay PRIVATE waydisplay_security)
+        waydisplay_apply_common_warnings(waydisplay_test_security_replay)
+        add_test(NAME waydisplay.security_replay COMMAND waydisplay_test_security_replay)
+        set_tests_properties(waydisplay.security_replay PROPERTIES LABELS "unit;security;udp" TIMEOUT 60)
+        add_executable(waydisplay_test_security_udp tests/security/test_udp.c)
+        target_include_directories(waydisplay_test_security_udp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_udp PRIVATE waydisplay_security OpenSSL::Crypto)
+        waydisplay_apply_common_warnings(waydisplay_test_security_udp)
+        add_test(NAME waydisplay.security_udp COMMAND waydisplay_test_security_udp)
+        set_tests_properties(waydisplay.security_udp PROPERTIES LABELS "unit;security;crypto;udp" TIMEOUT 60)
+        add_executable(waydisplay_test_security_credentials
+            tests/security/test_credentials.c tools/security/wd_password_input.c)
+        target_include_directories(waydisplay_test_security_credentials PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/security ${CMAKE_CURRENT_SOURCE_DIR}/tools/security)
+        target_link_libraries(waydisplay_test_security_credentials PRIVATE waydisplay_security OpenSSL::Crypto)
+        waydisplay_apply_common_warnings(waydisplay_test_security_credentials)
+        add_test(NAME waydisplay.security_credentials COMMAND waydisplay_test_security_credentials)
+        set_tests_properties(waydisplay.security_credentials PROPERTIES LABELS "unit;security;crypto" TIMEOUT 60)
+        add_test(NAME waydisplay.security_aead_benchmark_smoke COMMAND waydisplay_bench_aead --self-test)
+        set_tests_properties(waydisplay.security_aead_benchmark_smoke PROPERTIES LABELS "unit;security;crypto" TIMEOUT 30)
+    endif()
 
     add_test(
         NAME waydisplay.media_regression_coverage_contract
@@ -302,6 +440,33 @@ if(WAYDISPLAY_BUILD_TESTS)
         SOURCES tests/test_tcp_buffer_ownership.cpp
         LIBRARIES waydisplay_common
         LABELS "unit;network;lifecycle;performance"
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.tcp_transport
+        TARGET waydisplay_test_tcp_transport
+        SOURCES tests/test_tcp_transport.c
+        LIBRARIES waydisplay_common
+        LABELS "unit;network;transport;ownership"
+        TIMEOUT 10
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.tcp_connect
+        TARGET waydisplay_test_tcp_connect
+        SOURCES tests/test_tcp_connect.c
+        LIBRARIES waydisplay_common
+        LABELS "unit;network;transport;admission"
+        TIMEOUT 10
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.connection_admission
+        TARGET waydisplay_test_connection_admission
+        SOURCES tests/test_connection_admission.c
+        LIBRARIES waydisplay_server_support waydisplay_server_runtime
+        LABELS "unit;network;admission;lifecycle"
+        TIMEOUT 10
     )
 
     waydisplay_add_test(
@@ -917,6 +1082,16 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.secure_tcp_queues
+        TARGET waydisplay_test_secure_tcp_queues
+        SOURCES tests/test_secure_tcp_queues.cpp src/server/wd_async_tcp.c src/client/client_async_tcp.cpp
+        LIBRARIES waydisplay_common PkgConfig::LIBURING Threads::Threads
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "unit;security;network;ownership"
+        TIMEOUT 10
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.async_tcp_owned_payload
         TARGET waydisplay_test_async_tcp_owned_payload
         SOURCES
@@ -1144,7 +1319,9 @@ if(WAYDISPLAY_BUILD_TESTS)
     add_test(
         NAME waydisplay.wlroots_scene_test_gating
         COMMAND ${CMAKE_COMMAND}
-            -DWAYDISPLAY_TEST_FILE=${CMAKE_BINARY_DIR}/CTestTestfile.cmake
+            "-DWAYDISPLAY_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+            "-DWAYDISPLAY_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DWAYDISPLAY_TEST_CONFIG=$<CONFIG>"
             -DWAYDISPLAY_EXPECT_WLROOTS_TESTS=${_waydisplay_expect_wlroots_tests}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_wlroots_scene_test_gating.cmake
     )
@@ -1486,7 +1663,9 @@ if(WAYDISPLAY_BUILD_TESTS)
     add_test(
         NAME waydisplay.codec_test_gating
         COMMAND ${CMAKE_COMMAND}
-            -DWAYDISPLAY_TEST_FILE=${CMAKE_BINARY_DIR}/CTestTestfile.cmake
+            "-DWAYDISPLAY_CTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+            "-DWAYDISPLAY_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DWAYDISPLAY_TEST_CONFIG=$<CONFIG>"
             -DWAYDISPLAY_EXPECT_VIDEO_ENCODER=${_waydisplay_expect_video_encoder}
             -DWAYDISPLAY_EXPECT_VIDEO_DECODER=${_waydisplay_expect_video_decoder}
             -DWAYDISPLAY_EXPECT_VIDEO_ENCODER_VAAPI=${_waydisplay_expect_video_encoder_vaapi}

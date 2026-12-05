@@ -1,4 +1,6 @@
 %global sdl_version 3.4.2
+# Upstream release asset SHA-256: https://github.com/libsdl-org/SDL/releases/expanded_assets/release-3.4.2
+%global sdl_sha256 ef39a2e3f9a8a78296c40da701967dd1b0d0d6e267e483863ce70f8a03b4050c
 %global opt_prefix /opt/waydisplay
 %global private_libdir %{opt_prefix}/lib64
 %global _build_id_links none
@@ -7,7 +9,7 @@
 
 Name:           waydisplay-client
 Version:        0.1.0
-Release:        7%{?dist}
+Release:        8%{?dist}
 Summary:        Low-latency remote Wayland display client
 License:        AGPL-3.0-only AND Zlib AND @BUNDLE_LICENSES@
 URL:            https://github.com/Duneathor/waydisplay
@@ -31,6 +33,9 @@ BuildRequires:  libXtst-devel
 BuildRequires:  libxkbcommon-devel, libglvnd-devel
 BuildRequires:  vulkan-headers, vulkan-loader-devel
 BuildRequires:  systemd-devel, dbus-devel
+# SDL can load these at runtime; ELF dependency generation cannot detect dlopen.
+Requires:       libX11, libXext, libXcursor, libXi, libXfixes, libXrandr
+Requires:       libXrender, libXScrnSaver, libXtst, alsa-lib, pulseaudio-libs
 Requires:       vulkan-loader
 Requires:       (xorg-x11-server-Xwayland if gnome-shell)
 Requires(post): systemd
@@ -45,7 +50,9 @@ codecs are negotiated at runtime. The compositor, encoders and VAAPI
 client hardware decoding are not built.
 
 %prep
+echo "%{sdl_sha256}  %{SOURCE1}" | sha256sum -c -
 %setup -q -n waydisplay-%{version} -a 1 -a 2
+(cd ffmpeg-runtime && sha256sum -c libraries.sha256)
 
 %build
 export CC=gcc CXX=g++
@@ -140,6 +147,17 @@ LD_LIBRARY_PATH="$private" client-build/waydisplay_test_video_decoder --require-
 LD_LIBRARY_PATH="$private" client-build/waydisplay_test_sdl_direct_tile_upload_runtime
 grep -Fx 'kernel.io_uring_disabled = 0' "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
 "$client" --help
+# Export fixtures before rpmbuild cleans the build tree. They are not shipped
+# in the runtime RPM, and the clean-runtime stage receives no builder DSOs.
+if [ -n "${WAYDISPLAY_RUNTIME_TEST_DIR:-}" ]; then
+    install -d "$WAYDISPLAY_RUNTIME_TEST_DIR"
+    install -m 0755 client-build/waydisplay_test_video_decoder \
+        client-build/waydisplay_test_sdl_direct_tile_upload_runtime "$WAYDISPLAY_RUNTIME_TEST_DIR/"
+    cp -a tests/fixtures "$WAYDISPLAY_RUNTIME_TEST_DIR/"
+    for fixture in "$WAYDISPLAY_RUNTIME_TEST_DIR"/waydisplay_test_*; do
+        patchelf --force-rpath --set-rpath '%{private_libdir}' "$fixture"
+    done
+fi
 
 %post
 # Apply only the packaged setting, honoring the normal sysctl.d precedence.
@@ -151,7 +169,8 @@ fi
 
 %files
 %license LICENSE SDL3-LICENSE.txt ffmpeg-runtime/licenses/
-%doc README.md BUILDING.md packaging/rhel/README.md ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
+%doc README.md BUILDING.md SECURITY.md docs/deployment.md packaging/rhel/README.md ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
+%doc ffmpeg-runtime/package-epochs.tsv ffmpeg-runtime/libraries.sha256
 %{_bindir}/waydisplay-client
 %dir %{opt_prefix}
 %dir %{opt_prefix}/bin

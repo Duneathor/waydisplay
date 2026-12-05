@@ -15,6 +15,40 @@ of workload-specific branch probabilities. The `waydisplay.cpp20_branch_hints`
 test compiles both attributes and the build-profile contract verifies the
 C++20 compiler flag in every checked-in profile.
 
+## Optional security backend (Arch development)
+
+`WAYDISPLAY_ENABLE_SECURITY=OFF` is the generic default. The Arch recipe at
+`packaging/arch/PKGBUILD` enables the backend for Release and Debug/test builds
+and explicitly depends on OpenSSL >=3.5, including native ML-KEM-768,
+ML-DSA-65, Argon2id and the required AEAD algorithms. Other packaging remains
+unchanged.
+
+For a manual build:
+
+```sh
+cmake --preset release -DWAYDISPLAY_ENABLE_SECURITY=ON -DWAYDISPLAY_BUILD_TESTS=ON
+cmake --build --preset release
+ctest --test-dir build-release -L security --output-on-failure
+```
+
+Use the actual preset binary directory if different. The backend and isolated
+transport tests exercise real authentication, TLS, UDP AEAD, replay protection,
+probes and rekeying. The live server and client still use plaintext. Both accept
+`--security off` (the default) and reject `--security required` before runtime
+initialization, even when the backend is compiled. Neither the presence of the
+management executable nor a successful local check enables encrypted sessions.
+A disabled build does not discover or link OpenSSL for this module.
+
+The installed `waydisplay-security` utility supports local identity and
+password provisioning, pinned trust and read-only preflight checks; see
+[provisioning and runtime integration](docs/security/runtime-configuration.md).
+Do not expose plaintext WayDisplay to untrusted networks. Wire definitions live
+in `include/waydisplay/wd_protocol.h`; policy remains in
+`include/waydisplay/wd_config.h`. See the
+[security specification](docs/security/specification.md).
+The standalone AEAD benchmark is documented in
+[security benchmarks](docs/security/benchmarks.md).
+
 ## GCC build profiles
 
 WayDisplay supports GCC and G++ only. The checked-in CMake presets provide four
@@ -106,40 +140,35 @@ cmake -S . -B build-common \
 cmake --build build-common
 ```
 
-On Arch Linux, the repository-root `PKGBUILD` builds the current checkout and
-runs the full-runtime test suite before installing the Release executables:
+On Arch Linux, the local `packaging/arch/PKGBUILD` builds the current checkout,
+runs the full-runtime test suite and installs the Release executables plus the
+security management utility:
 
 ```sh
+cd packaging/arch
 makepkg -si
 ```
 
-**Clean-build safety:** the repository's tracked `src/` directory is also
-makepkg's default `$srcdir` when the PKGBUILD is at the root. Do **not** use
-`makepkg -C` or `makepkg -c` with the default build directory: those options
-remove `$srcdir`, which would remove source files. The PKGBUILD refuses those
-options when it detects the collision, but a separate build directory is the
-safe way to use clean builds. Set `BUILDDIR` to an absolute directory outside
-this checkout in `~/.makepkg.conf`, for example:
+The recipe resolves the checkout from its own directory, not from makepkg's
+`srcdir`. Clean builds and generated package files are therefore scoped to
+`packaging/arch/` (or an external `BUILDDIR` if configured). Do not invoke the
+recipe from the repository root. Set `BUILDDIR` in `~/.makepkg.conf` if desired:
 
 ```sh
 BUILDDIR="$HOME/.cache/makepkg"
 ```
 
-With that configured, `makepkg -sifCc` from the repository root is safe, and
-ordinary `makepkg -si` continues to work. If you do not configure `BUILDDIR`,
-use `makepkg -sif` without `-C`/`-c`. Do not use `git clean` as a substitute
-for makepkg's clean-build operation.
-
 To install Release binaries with detailed media traces while preserving Release
-optimization and Arch hardening, build **both** endpoints with:
+optimization and Arch hardening, build **both** endpoints from `packaging/arch`:
 
 ```sh
 WAYDISPLAY_PACKAGE_LOG_LEVEL=DEBUG makepkg -sif
 ```
 
 Normal `makepkg -sif` switches Release back to `INFO` and removes routine
-per-frame traces. At runtime, both executables are quiet by default
-(errors only); pass `-v` or `--verbose` **on each endpoint** to enable the
+per-frame traces. At runtime, both executables suppress routine diagnostics
+by default (errors and server lifecycle status remain visible); pass `-v` or
+`--verbose` **on each endpoint** to enable the
 levels present in that build. A STATS or DEBUG package therefore still needs
 `-v` to show its stats or sampled trace messages. The separate Debug test
 build always uses `DEBUG`; it does not change installed Release binaries.

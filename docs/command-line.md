@@ -5,6 +5,19 @@ WayDisplay keeps the command line intentionally small. A command-line option is 
 Unrecognized options fail parsing. The command line has no aliases or compatibility
 mode; the client and server must be built from the same protocol revision.
 
+### Optional security policy
+
+The security module's build-time defaults and bounds are also centralized in
+`include/waydisplay/wd_config.h` (`WD_SECURITY_*`). Only session security
+selection and credential/trust selection are intended as runtime choices;
+crypto tuning, replay windows, resource ceilings and rekey policy are not CLI
+or environment switches. See [security protocol v1](security/specification.md).
+The optional OpenSSL backend can be built with `WAYDISPLAY_ENABLE_SECURITY=ON`;
+`--security off` explicitly selects the existing plaintext behavior.
+`--security required` selects authenticated transport and requires the backend
+on both endpoints. Failed authentication ends the attempt. See
+[local provisioning](security/runtime-configuration.md).
+
 ## Client command line
 
 ```text
@@ -19,6 +32,8 @@ waydisplay-client <server_ipv4> [tcp_port [client_udp_port]] [options]
 | `[tcp_port]` | Optional server control port; default `5000`. | Deployment-specific. |
 | `[client_udp_port]` | Optional local UDP receive port; default `6000`. To specify it positionally, supply the TCP port too. | Host/network-specific. |
 | `-v`, `--verbose` | Enable routine WayDisplay diagnostics; default output shows errors only. | Troubleshooting; see logging below. |
+| `--security <off|required>` | Select plaintext (default) or authenticated transport. | Connection security policy. |
+| `--password-fd <N>` | Read exact password bytes through EOF from an open non-terminal descriptor. | Automated login in required mode. |
 | `--session-fps <N>` | Requested session frame cadence | Becomes the compositor refresh, remote capture ceiling, and client presentation cap for the connection. |
 | `--display-size <WxH>` | Requested remote output size | Session-specific. |
 | `--link-cap-kib-per-sec <N>` | Upper bound for the safe connection budget | Caps the link estimate before video, tile, audio, control, and overhead allocations are calculated. |
@@ -37,13 +52,21 @@ uses automatic video encoding and begins at the configured virtual output size.
 `6000`. Explicit positional ports remain supported; other client options may
 appear after the server address or after supplied ports.
 
-Both executables emit WayDisplay errors by default, but suppress routine
+Both executables always identify the current plaintext security policy (the
+client before connecting, the server in the readiness line). They emit
+WayDisplay errors by default, but suppress routine
 warnings, INFO, STATS and DEBUG output unless `-v` / `--verbose` is present on
 that executable. `-v` enables **only the levels compiled into the installed
 binary**: an INFO build cannot emit DEBUG traces. Rebuild with
 `WAYDISPLAY_PACKAGE_LOG_LEVEL=STATS` or `DEBUG` as needed, then pass `-v`
 on both endpoints to see those diagnostics. Command-line errors and `--help`
-remain visible without `-v`. Third-party tools such as Xwayland/xkbcomp can
+remain visible without `-v`. The server also always prints a `server ready`
+line once the listeners and initial application launch have succeeded, and
+`server stopping` / `server stopped` during normal shutdown. The ready line
+reports actual compositor renderer, encoder **policy** (codec selection occurs
+later), bound TCP/UDP endpoints, Wayland socket and initial output size. It
+is not proof of successful application rendering or client connection.
+Third-party tools such as Xwayland/xkbcomp can
 still write directly to stderr; this flag controls WayDisplay and the
 configured wlroots/FFmpeg log thresholds, not arbitrary child-process output.
 
@@ -72,6 +95,7 @@ waydisplay-server [options]
 | `--listen-ipv4 <IPv4>` | Bind address; default `0.0.0.0`. | Deployment and exposure policy: use the default only on a trusted network or restrict the interface. |
 | `--tcp-port <N>` | Control/listener port; default `5000`. | Deployment-specific. |
 | `-v`, `--verbose` | Enable routine WayDisplay diagnostics; default output shows errors only. | Troubleshooting; see logging below. |
+| `--security <off|required>` | Select plaintext (default) or authenticated transport. | Connection security policy. |
 | `--launch-command <command>` | Startup application; also the Ctrl+Alt+right-click menu's **Launch default** target. Default `konsole`. | Launch-specific. |
 | `--display-size <WxH>` | Virtual output dimensions | Session-specific. |
 | `--output-scale <N>` | Virtual output scale | Session/display-specific. |

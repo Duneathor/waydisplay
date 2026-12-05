@@ -20,6 +20,20 @@ The expected deployment is localhost, a trusted network, or a VPN. Protocol vers
 The control connection begins with exactly one `WD_MSG_CLIENT_HELLO`. The frame may be split across any number of TCP reads; implementations therefore use the incremental reader and enforce both an idle timeout and an absolute frame-lifetime timeout.
 
 
+After `SERVER_CONFIG`, the client starts input, selection and any negotiated
+media TCP connects together, using one nonblocking poll set and absolute
+connect-and-hello deadline. Input and selection are mandatory; media failures
+remain independent. The server uses a bounded pending pool and starts streaming
+as soon as mandatory channels are bound, admitting late media as before.
+The timeout is derived from `link_rtt_ms` (zero selects the compiled default):
+client `clamp(1000 ms + 8 * RTT, 3000 ms, 8000 ms)`, server adds `500 ms + 2 * RTT`
+for configuration delivery and admission. RTT is clamped to the existing link
+profile range. All tunable values reside in `wd_config.h`; there is no wire ABI
+change. A partial hello does not extend any absolute deadline. Initial control
+connection admission retains its separate pre-negotiation timeout. These are
+connection-establishment limits, not media buffering or retransmit delays.
+
+
 ## Planned resize ownership
 
 `SERVER_CONFIG` changes geometry but does not make a blank client texture a
@@ -65,3 +79,9 @@ presentation of that exact frame completes recovery.
 ## Application launch requests
 
 `WD_MSG_LAUNCH_COMMAND` is a fixed-size, established-session client-to-server control message. It contains the current session ID, connection token, and a NUL-terminated command of at most 255 bytes. An empty command asks the server to rerun its configured `--launch-command` (default `konsole`). Control messages with the wrong session ID or connection token, missing termination, or control characters are rejected. The command executes on the server under `/bin/sh -c`, in the compositor's app-launch environment. The token separates accidental overlapping sessions; it is not authentication. Do not expose the listener to untrusted clients.
+
+## Optional security envelope (planned)
+
+See [security protocol v1](security/specification.md) and its [vectors](security/vectors.md).
+The security envelope is independent of application protocol v2. Patch 17
+does not change the existing wire ABI or enable encryption.

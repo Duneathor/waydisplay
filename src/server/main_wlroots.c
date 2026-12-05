@@ -16,7 +16,7 @@ static void usage(const char* argv0) {
             "Usage:\n"
             "  %s [options]\n\n"
             "Options:\n"
-            "  -v, --verbose                Enable diagnostic output (default: errors only)\n"
+            "  -v, --verbose                Enable routine diagnostics (default: errors and lifecycle status)\n"
             "  --listen-ipv4 <IPv4>          Bind address, default %s\n"
             "  --tcp-port <N>               TCP control port, default %u\n"
             "  --launch-command <command>   Command launched in the compositor, default %s\n"
@@ -24,6 +24,7 @@ static void usage(const char* argv0) {
             "  --output-scale <N>           Output scale, default %.2f\n"
             "  --compositor-renderer <auto|gles2|vulkan|pixman>\n"
             "  --video-encoder <off|auto|software|vaapi>\n"
+            "  --security <off|required>   Plaintext or authenticated transport\n"
             "  --help, -h                      Show this help\n\n"
             "Tile policy, Xwayland, and xdg-dialog behavior are configured in wd_config.h.\n\n"
             "Examples:\n"
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
     }
 
     const struct wd_server_config config = {
+        .security_policy = options.security_policy,
         .tcp_port                       = options.tcp_port,
         .listen_address                 = options.listen_address,
         .app_command                    = options.app_command,
@@ -78,10 +80,19 @@ int main(int argc, char** argv) {
     struct wd_server* server = wd_server_create(&config);
     if (!server)
     {
+        fprintf(stderr, "WayDisplay: server initialization failed; use -v for diagnostics.\n");
         return 1;
     }
 
     const int rc = wd_server_run(server);
     wd_server_free(server);
+    if (rc == 0)
+    {
+        wd_log_status("server stopped");
+    }
+    else
+    {
+        fprintf(stderr, "WayDisplay: server failed during startup or execution; use -v for diagnostics.\n");
+    }
     return rc;
 }

@@ -3,8 +3,10 @@ if(NOT DEFINED WAYDISPLAY_SOURCE_DIR)
 endif()
 
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/wd_server_net.c" server_source)
+file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/wd_connection_admission.c" admission_source)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/client/client_net.cpp" client_source)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/client/client_transport.cpp" client_transport_source)
+file(READ "${WAYDISPLAY_SOURCE_DIR}/src/common/wd_tcp_connect.c" connect_source)
 
 function(require_present text pattern description)
     string(FIND "${text}" "${pattern}" position)
@@ -35,13 +37,19 @@ function(extract_between text start_marker end_marker out_var)
 endfunction()
 
 extract_between("${server_source}"
-                "static bool wd_receive_client_hello"
-                "static uint64_t wd_clamp_u64"
+                "static bool wd_accept_client_hello"
+                "struct wd_aux_admission"
                 server_hello_block)
-require_present("${server_hello_block}" "wd_wait_server_negotiation_message"
-                "initial client hello must use the bounded incremental reader")
+require_present("${server_hello_block}" "wd_admission_service"
+                "initial client hello must use the pending connection pool")
 require_absent("${server_hello_block}" "wd_recv_all"
                "initial client hello must not use blocking exact-size reads")
+require_present("${admission_source}" "now_ns >= entry->deadline_ns"
+                "pending admission must enforce an absolute deadline")
+require_present("${admission_source}" "wd_tcp_reader_receive(&entry->reader"
+                "admission must use the bounded incremental reader")
+require_absent("${admission_source}" "wd_tcp_reader_wait_for_message"
+               "admission must never wait for an individual connection")
 
 extract_between("${server_source}"
                 "static uint16_t run_udp_mtu_probe"
@@ -55,24 +63,32 @@ require_absent("${server_negotiation_block}" "wd_recv_tcp_message"
                "pre-session server negotiation must not use blocking message reads")
 
 extract_between("${server_source}"
-                "static bool wd_accept_aux_channel_fd"
                 "static bool wd_accept_required_aux_channels"
+                "static int wd_tcp_reader_poll_timeout_ms"
                 aux_block)
-require_present("${aux_block}" "wd_wait_server_negotiation_message"
-                "auxiliary channel hello must use the bounded incremental reader")
-require_present("${aux_block}" "absolute_deadline_ns"
-                "auxiliary channel hello must be bounded by an absolute deadline")
+require_present("${aux_block}" "wd_admission_pollfds"
+                "auxiliary channel hello must share the pending admission poll set")
+require_present("${aux_block}" "wd_server_negotiation_active(server, deadline_ns)"
+                "required auxiliary channels must be bounded by an absolute deadline")
+require_present("${server_source}" "wd_admission_service(&pending_aux, pfds + listen_pfd_idx"
+                "late admission must progress with established sockets")
+require_present("${server_source}" "wd_admission_clear(&pending_aux)"
+                "pending connections must retire at the session boundary")
 
-extract_between("${client_transport_source}"
-                "int connect_tcp_fd"
-                "bool open_tcp_socket"
-                client_connect_block)
-require_present("${client_connect_block}" "SOCK_NONBLOCK"
-                "client TCP connect must not block past the configured handshake deadline")
-require_present("${client_connect_block}" "WD_TCP_HANDSHAKE_TIMEOUT_MS"
-                "client TCP connect must use the configured handshake timeout")
-require_present("${client_connect_block}" "poll"
-                "client TCP connect must wait with a bounded poll")
+require_present("${aux_block}" "wd_tcp_aux_accept_timeout_ns(rtt_ms)"
+                "server auxiliary deadline must follow the measured RTT")
+require_present("${client_transport_source}" "wd_tcp_connect_batch(&peer, requests, count"
+                "client must use the shared connection batch")
+require_present("${client_transport_source}" "wd_tcp_aux_connect_timeout_ns(rtt_ms)"
+                "client auxiliary deadline must follow the measured RTT")
+require_present("${connect_source}" "SOCK_NONBLOCK"
+                "client TCP connect must not block past the configured deadline")
+require_present("${connect_source}" "poll(pfds, n,"
+                "client TCP connect must poll the complete pending batch")
+require_present("${client_source}" "open_auxiliary_tcp_sockets(state)"
+                "client negotiation must establish auxiliary channels together")
+require_absent("${client_source}" "open_input_tcp_socket(state)"
+               "client negotiation must not establish auxiliary channels sequentially")
 
 extract_between("${client_source}"
                 "bool receive_server_config"

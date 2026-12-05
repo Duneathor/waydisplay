@@ -5,6 +5,10 @@
 #include "waydisplay/wd_zstd.h"
 #include "wd_async_tcp.h"
 #include "wd_async_udp.h"
+#if WD_SECURITY_BACKEND_BUILT
+#include "../security/wd_security_path.h"
+#endif
+#include "waydisplay/wd_eventfd.h"
 #include "wd_async_udp_accounting.h"
 #include "wd_audio_stream.h"
 #include "wd_dirty_region_scheduler.h"
@@ -2132,6 +2136,59 @@ static void wd_stream_seal_udp_tile_delivery(struct wd_udp_tile_delivery* delive
     }
 }
 
+#if WD_SECURITY_BACKEND_BUILT
+struct wd_secure_tile_fill {
+    struct wd_net_state* net;
+    const struct wd_udp_tile_packet_decoded* header;
+    const struct wd_security_tile* tile;
+    struct wd_buffer* encoded_payload;
+    uint32_t* packet_size;
+};
+
+static enum wd_async_udp_send_status wd_stream_fill_secure_tile(
+    void* context, uint8_t* output, size_t capacity, size_t* bytes) {
+    struct wd_secure_tile_fill* fill = context;
+    struct wd_net_state* net = fill->net;
+    const int rc = wd_security_tile_seal(net->secure_main_path, fill->tile, fill->encoded_payload, 0,
+        fill->header->tile_payload_size, fill->header->tile_pkt_id, output, capacity, bytes,
+        wd_now_ns() / WD_NSEC_PER_MSEC);
+    if (!rc) {
+        *fill->packet_size = (uint32_t)*bytes;
+        return WD_ASYNC_UDP_SEND_QUEUED;
+    }
+    if (rc == -EAGAIN) {
+        (void)wd_eventfd_signal(net->secure_wake_fd);
+        return WD_ASYNC_UDP_SEND_SATURATED;
+    }
+    if (rc == -ETIMEDOUT || rc == -EKEYEXPIRED) {
+        net->secure_transport_failed = true;
+        (void)wd_eventfd_signal(net->secure_wake_fd);
+    }
+    return WD_ASYNC_UDP_SEND_FAILED;
+}
+
+static enum wd_async_udp_send_status wd_stream_send_secure_tile_locked(struct wd_net_state* net,
+    const struct wd_udp_tile_packet_decoded* header, struct wd_udp_tile_delivery* delivery, uint32_t* packet_size) {
+    if (!net->secure_main_path || !net->secure_control || net->config_update_pending)
+        return WD_ASYNC_UDP_SEND_SATURATED;
+    const struct wd_security_tile tile = {
+        .content_epoch = header->content_epoch, .generation = header->tile_generation,
+        .input_sequence = header->input_sequence, .tile_id = header->tile_id, .tile_size = header->tile_size,
+        .compressed = (header->flags & WD_UDP_TILE_FLAG_COMPRESSED) != 0,
+    };
+    int rc = wd_security_control_advance_tile_content(net->secure_control, tile.content_epoch);
+    if (rc) {
+        net->secure_transport_failed = true;
+        (void)wd_eventfd_signal(net->secure_wake_fd);
+        return WD_ASYNC_UDP_SEND_FAILED;
+    }
+    const uint32_t capacity = *packet_size + WD_SECURITY_UDP_OVERHEAD_BYTES;
+    struct wd_secure_tile_fill fill = {net, header, &tile, delivery->encoded_payload, packet_size};
+    return wd_async_udp_send_packet_generated(net->udp_tx, net->udp_fd, &net->client_udp_addr, capacity,
+        wd_stream_fill_secure_tile, &fill, wd_stream_udp_tile_packet_completion, delivery);
+}
+#endif
+
 static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, uint16_t tile_id, uint16_t tile_width, uint16_t tile_height,
                                                      uint64_t generation, uint64_t input_sequence, uint64_t input_inject_ns,
                                                      struct wd_buffer** tile_payload_io,
@@ -2255,10 +2312,14 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         {
             wd_tile_delivery_status_add(&delivery->status);
         }
-        const enum wd_async_udp_send_status async_status = wd_async_udp_send_packet_owned(
-            net->udp_tx, net->udp_fd, &net->client_udp_addr, header_buf, header_size,
-            delivery->encoded_payload, offset, payload_size,
-            delivery ? wd_stream_udp_tile_packet_completion : NULL, delivery);
+        enum wd_async_udp_send_status async_status;
+#if WD_SECURITY_BACKEND_BUILT
+        if (net->security) async_status = wd_stream_send_secure_tile_locked(net, &header, delivery, &packet_wire_size);
+        else
+#endif
+            async_status = wd_async_udp_send_packet_owned(
+                net->udp_tx, net->udp_fd, &net->client_udp_addr, header_buf, header_size,
+                delivery->encoded_payload, offset, payload_size, wd_stream_udp_tile_packet_completion, delivery);
         const bool async_queued = async_status == WD_ASYNC_UDP_SEND_QUEUED;
         if (!async_queued && delivery)
         {
@@ -4581,7 +4642,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         const bool recovering_from_video = net->stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY;
         const bool bootstrap_refresh = net->stream_policy.video_bootstrap_pending &&
                                        !net->stream_policy.video_bootstrap_refresh_started;
-        if (recovering_from_video && net->video_tcp_fd >= 0 && net->video_tx)
+        if (recovering_from_video && wd_net_video_ready(net) && net->video_tx)
         {
             (void)wd_stream_queue_video_control_frame_locked(server, WD_VIDEO_FRAME_END_OF_STREAM);
         }
@@ -5104,7 +5165,7 @@ static void wd_stream_summary_completion(void* user_data, bool success) {
 static bool wd_stream_send_generation_summary_kind_locked(struct wd_server* server, bool full_summary) {
     struct wd_net_state* net = &server->net;
 
-    if (!net->client_connected || net->tcp_fd < 0)
+    if (!net->client_connected || !wd_net_control_ready(net))
     {
         return true;
     }

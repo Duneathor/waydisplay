@@ -1,0 +1,100 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import unittest.mock
+
+import live_runner
+
+
+SERVER = """#!/usr/bin/env python3
+import time
+print("server ready: tcp=127.0.0.1:5000", flush=True)
+print("perf-workload-ready", flush=True)
+while True:
+    time.sleep(.02)
+"""
+
+CLIENT = """#!/usr/bin/env python3
+import sys
+import time
+while True:
+    time.sleep(.01)
+    if "--security" in sys.argv:
+        print(f"perf-frame: presented_ns={time.monotonic_ns()}", flush=True)
+"""
+
+
+class LiveRunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def binary(self, name, contents):
+        path = self.directory / name
+        path.write_text(contents)
+        path.chmod(0o700)
+        return str(path)
+
+    def test_launch_order_and_result_modes(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        out = self.directory / "results"
+        with unittest.mock.patch("live_runner.open", unittest.mock.mock_open(), create=True), unittest.mock.patch("sys.argv", [
+            "live_runner", "--plaintext", str(self.directory), "--required", str(self.directory),
+            "--workload", workload, "--out", str(out), "--warmup", "0", "--duration", ".12",
+            "--input-timeout", ".01", "--startup-timeout", "3", "--repeats", "2",
+        ]):
+            self.assertEqual(live_runner.main(), 0)
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual([run["profile"] for run in manifest["runs"]],
+                         ["plaintext", "required", "required", "plaintext"])
+        self.assertEqual([run["status"] for run in manifest["runs"]], ["passed"] * 4)
+        for profile, policy in (("plaintext", "off"), ("required", "required")):
+            for endpoint in ("server", "client"):
+                self.assertEqual(manifest["profiles"][profile][endpoint][-2:], ["--security", policy])
+        for run in manifest["runs"]:
+            self.assertGreater(run["remote_presents"], 0)
+
+    def test_latency_deadlines_and_missing_samples(self):
+        log = self.directory / "client.log"
+        log.write_text(
+            "perf-frame: presented_ns=15000000\n"
+            "perf-frame: presented_ns=20000000\n"
+            "perf-input: sequence=1 offered_ns=10000000 queued=1\n"
+            "perf-input: sequence=2 offered_ns=12000000 queued=1\n"
+            "perf-input: sequence=3 offered_ns=15000000 queued=0\n"
+            "perf-input: sequence=4 offered_ns=19000000 queued=1\n"
+            "perf-input: sequence=5 offered_ns=20000000 queued=1\n"
+            "perf-present: sequence=1 presented_ns=11000000\n"
+            "perf-present: sequence=1 presented_ns=13000000\n"
+            "perf-present: sequence=2 presented_ns=17000001\n"
+            "perf-present: sequence=4 presented_ns=24000000\n"
+        )
+        metrics = live_runner.current_metrics(log, 10000000, 20000000, 5000000)
+        self.assertEqual(metrics["remote_presents"], 1)
+        self.assertEqual(metrics["inputs_offered"], 4)
+        self.assertEqual(metrics["inputs_rejected"], 1)
+        self.assertEqual(metrics["inputs_without_correlation"], 1)
+        self.assertEqual(metrics["input_p50_ms"], 1)
+        self.assertEqual(metrics["input_p99_ms"], 5)
+
+    def test_premature_endpoint_exit_retains_failure(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", "#!/bin/sh\necho diagnostic line >&2\nexit 23\n")
+        out = self.directory / "failure"
+        with unittest.mock.patch("sys.argv", [
+            "live_runner", "--plaintext", str(self.directory), "--workload",
+            str(self.directory / "waydisplay-server"), "--out", str(out), "--startup-timeout", "3",
+        ]):
+            self.assertEqual(live_runner.main(), 1)
+        run = json.loads((out / "manifest.json").read_text())["runs"][0]
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("status 23", run["error"])
+        self.assertIn("diagnostic line", run["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

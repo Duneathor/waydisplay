@@ -10,6 +10,7 @@ set(_allowed_helpers
     io_uring_prep_send
     io_uring_prep_sendmsg
     io_uring_prep_recv
+    io_uring_prep_recvmsg
     io_uring_prep_cancel)
 
 foreach(_source IN LISTS _waydisplay_sources)

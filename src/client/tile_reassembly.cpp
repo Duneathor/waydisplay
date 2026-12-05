@@ -4,6 +4,7 @@
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_tile.h"
+#include "waydisplay/wd_tile_packet.h"
 #include "waydisplay/wd_time.h"
 #include "waydisplay/wd_zstd.h"
 
@@ -259,51 +260,14 @@ void clear_entry_retx_inflight(ClientState& state, uint16_t tile_id, uint8_t til
 
 TilePacketValidationResult packet_header_validation_result(const wd_udp_tile_packet_decoded& header, size_t packet_size,
                                                            uint16_t udp_payload_target, const wd_server_config_payload& config) {
-    if (header.session_id != config.session_id || header.connection_token != config.connection_token) [[unlikely]]
+    switch (wd_tile_fragment_validate(&header, packet_size, udp_payload_target, &config))
     {
-        return TilePacketValidationResult::Identity;
+    case WD_TILE_FRAGMENT_VALID: return TilePacketValidationResult::Valid;
+    case WD_TILE_FRAGMENT_IDENTITY: return TilePacketValidationResult::Identity;
+    case WD_TILE_FRAGMENT_GEOMETRY: return TilePacketValidationResult::Geometry;
+    case WD_TILE_FRAGMENT_LAYOUT: return TilePacketValidationResult::Fragment;
     }
-
-    uint16_t tile_width  = 0;
-    uint16_t tile_height = 0;
-    if (!tile_dimensions_from_header(header, tile_width, tile_height)) [[unlikely]]
-    {
-        return TilePacketValidationResult::Geometry;
-    }
-
-    const uint16_t packet_tiles_x     = wd_tiles_for_width_with_tile(config.width, tile_width);
-    const uint16_t packet_tiles_y     = wd_tiles_for_height_with_tile(config.height, tile_height);
-    const uint32_t packet_total_tiles = static_cast<uint32_t>(packet_tiles_x) * static_cast<uint32_t>(packet_tiles_y);
-    if (packet_tiles_x == 0 || packet_tiles_y == 0 || header.tile_id >= packet_total_tiles || packet_total_tiles > UINT16_MAX) [[unlikely]]
-    {
-        return TilePacketValidationResult::Geometry;
-    }
-
-    if (header.tile_pkt_count == 0 || header.tile_pkt_id >= header.tile_pkt_count || header.payload_size == 0 ||
-        header.tile_payload_size == 0) [[unlikely]]
-    {
-        return TilePacketValidationResult::Fragment;
-    }
-
-    const size_t uncompressed_tile_bytes = static_cast<size_t>(tile_width) * static_cast<size_t>(tile_height) * WD_BYTES_PER_PIXEL;
-
-    if (wd_udp_tile_packet_is_compressed(&header))
-    {
-        if (header.tile_payload_size > wd_zstd_compress_bound(uncompressed_tile_bytes))
-        {
-            return TilePacketValidationResult::Fragment;
-        }
-    }
-    else if (header.tile_payload_size != uncompressed_tile_bytes)
-    {
-        return TilePacketValidationResult::Fragment;
-    }
-
-    if (!wd_udp_tile_fragment_layout_valid(&header, packet_size, udp_payload_target, header.tile_payload_size)) [[unlikely]]
-    {
-        return TilePacketValidationResult::Fragment;
-    }
-    return TilePacketValidationResult::Valid;
+    return TilePacketValidationResult::Fragment;
 }
 
 } // namespace

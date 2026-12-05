@@ -18,8 +18,11 @@ if(_control_loop MATCHES "free[ \t\r\n]*\\([ \t\r\n]*payload[ \t\r\n]*\\)")
     message(FATAL_ERROR "control reader payload is a wd_buffer view and must not be freed directly")
 endif()
 
-string(REGEX MATCHALL "wd_tcp_message_release[ \t\r\n]*\\([ \t\r\n]*&control_message[ \t\r\n]*\\)" _releases "${_control_loop}")
-list(LENGTH _releases _release_count)
-if(_release_count LESS 4)
-    message(FATAL_ERROR "control reader ownership exits must release control_message")
+# The handlers borrow the established message. The reader loop owns one
+# release after dispatch, including when the handler asks it to disconnect.
+string(REGEX MATCH
+    "wd_server_dispatch_established_control[(][^;]*&control_message[^;]*[)];[ \t\r\n]*wd_tcp_message_release[(]&control_message[)];"
+    _dispatch_release "${_control_loop}")
+if(NOT _dispatch_release)
+    message(FATAL_ERROR "the established control dispatch must immediately release its borrowed message")
 endif()

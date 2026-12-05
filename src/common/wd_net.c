@@ -20,11 +20,11 @@ bool wd_send_all(int fd, const void* data, size_t size) {
 
     while (size > 0)
     {
-        ssize_t n = send(fd, p, size, MSG_NOSIGNAL);
+        ssize_t n = wd_tcp_socket_write(fd, p, size, 0);
 
         if (n < 0)
         {
-            if (errno == EINTR)
+            if (n == -EINTR)
             {
                 continue;
             }
@@ -107,8 +107,12 @@ void wd_tcp_reader_get_failure(const struct wd_tcp_reader* reader, struct wd_tcp
 
 static void wd_tcp_reader_clear_frame(struct wd_tcp_reader* reader) {
     const uint32_t max_payload_size = reader->max_payload_size;
+    const bool security_path_frames = reader->security_path_frames;
+    const bool sensitive_payloads = reader->sensitive_payloads;
     memset(reader, 0, sizeof(*reader));
     reader->max_payload_size = max_payload_size;
+    reader->security_path_frames = security_path_frames;
+    reader->sensitive_payloads = sensitive_payloads;
 }
 
 void wd_tcp_reader_init(struct wd_tcp_reader* reader, uint32_t max_payload_size) {
@@ -200,12 +204,13 @@ static void wd_tcp_reader_note_progress(struct wd_tcp_reader* reader, uint64_t n
     reader->idle_deadline_ns = wd_tcp_deadline_after(now_ns, idle_timeout_ns);
 }
 
-static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* reader, int fd, uint8_t* destination, size_t* received,
-                                                           size_t expected, uint64_t now_ns, uint64_t idle_timeout_ns,
-                                                           uint64_t max_frame_lifetime_ns, enum wd_tcp_reader_failure_stage stage) {
+static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* reader,
+    const struct wd_tcp_transport* transport, uint8_t* destination, size_t* received,
+    size_t expected, uint64_t now_ns, uint64_t idle_timeout_ns,
+    uint64_t max_frame_lifetime_ns, enum wd_tcp_reader_failure_stage stage) {
     while (*received < expected)
     {
-        ssize_t count = recv(fd, destination + *received, expected - *received, MSG_DONTWAIT);
+        ssize_t count = wd_tcp_transport_read_some(transport, destination + *received, expected - *received);
         if (count > 0)
         {
             *received += (size_t)count;
@@ -219,17 +224,17 @@ static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* 
             return WD_TCP_READER_PEER_CLOSED;
         }
 
-        if (errno == EINTR)
+        if (count == -EINTR)
         {
             continue;
         }
 
-        if (errno == EAGAIN)
+        if (count == -EAGAIN)
         {
             break;
         }
 
-        wd_tcp_reader_mark_failure(reader, stage, errno);
+        wd_tcp_reader_mark_failure(reader, stage, (int)-count);
         return WD_TCP_READER_IO_ERROR;
     }
 
@@ -246,9 +251,10 @@ static enum wd_tcp_reader_status wd_tcp_reader_recv_bytes(struct wd_tcp_reader* 
     return WD_TCP_READER_NEED_MORE;
 }
 
-enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, int fd, uint64_t now_ns, uint64_t idle_timeout_ns,
-                                                uint64_t max_frame_lifetime_ns, struct wd_tcp_message* out_message) {
-    if (!reader || fd < 0 || !out_message || reader->max_payload_size == 0)
+enum wd_tcp_reader_status wd_tcp_reader_receive_transport(struct wd_tcp_reader* reader,
+    const struct wd_tcp_transport* transport, uint64_t now_ns, uint64_t idle_timeout_ns,
+    uint64_t max_frame_lifetime_ns, struct wd_tcp_message* out_message) {
+    if (!reader || !wd_tcp_transport_can_read(transport) || !out_message || reader->max_payload_size == 0)
     {
         wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_ARGUMENT, EINVAL);
         return WD_TCP_READER_IO_ERROR;
@@ -261,7 +267,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
         return WD_TCP_READER_TIMED_OUT;
     }
 
-    enum wd_tcp_reader_status status = wd_tcp_reader_recv_bytes(reader, fd, reader->header_bytes, &reader->header_size,
+    enum wd_tcp_reader_status status = wd_tcp_reader_recv_bytes(reader, transport, reader->header_bytes, &reader->header_size,
                                                                 WD_TCP_HEADER_WIRE_SIZE, now_ns, idle_timeout_ns,
                                                                 max_frame_lifetime_ns, WD_TCP_READER_STAGE_HEADER);
     if (status != WD_TCP_READER_MESSAGE)
@@ -278,20 +284,30 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
             return WD_TCP_READER_INVALID_FRAME;
         }
 
-        if (header.magic != WD_TCP_MAGIC || header.protocol_version != WD_PROTOCOL_VERSION ||
+        const bool path_frame = reader->security_path_frames && header.magic == WD_SECURITY_TCP_MAGIC &&
+            header.protocol_version == WD_SECURITY_PROTOCOL_VERSION &&
+            ((header.message_type == WD_SECURITY_MSG_PATH_OFFER && header.payload_size == sizeof(struct wd_security_path_offer_wire)) ||
+             (header.message_type == WD_SECURITY_MSG_PATH_OK && header.payload_size == sizeof(struct wd_security_path_ok_wire)) ||
+             (header.message_type >= WD_SECURITY_MSG_REKEY_PREPARE && header.message_type <= WD_SECURITY_MSG_REKEY_ACTIVATE &&
+                header.payload_size == sizeof(struct wd_security_rekey_transition_wire)) ||
+             (header.message_type == WD_SECURITY_MSG_REKEY_REQUEST && header.payload_size == sizeof(struct wd_security_rekey_request_wire)));
+        if (!path_frame && (header.magic != WD_TCP_MAGIC || header.protocol_version != WD_PROTOCOL_VERSION ||
             header.payload_size > reader->max_payload_size ||
-            !wd_protocol_payload_size_is_valid(header.message_type, header.payload_size))
+            !wd_protocol_payload_size_is_valid(header.message_type, header.payload_size)))
         {
             wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_VALIDATION, 0);
             return WD_TCP_READER_INVALID_FRAME;
         }
 
+        reader->wire_magic = header.magic;
         reader->message_type  = header.message_type;
         reader->payload_size  = header.payload_size;
         reader->header_decoded = true;
         if (reader->payload_size != 0)
         {
-            reader->payload_buffer = wd_buffer_alloc_padded(reader->payload_size, WD_TCP_PAYLOAD_PADDING_BYTES);
+            reader->payload_buffer = reader->sensitive_payloads ?
+                wd_buffer_alloc_sensitive(reader->payload_size, WD_TCP_PAYLOAD_PADDING_BYTES) :
+                wd_buffer_alloc_padded(reader->payload_size, WD_TCP_PAYLOAD_PADDING_BYTES);
             if (!reader->payload_buffer)
             {
                 wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_ALLOCATION, ENOMEM);
@@ -304,7 +320,7 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
     if (reader->payload_size != 0)
     {
         size_t payload_received = reader->payload_received;
-        status = wd_tcp_reader_recv_bytes(reader, fd, reader->payload, &payload_received, reader->payload_size, now_ns, idle_timeout_ns,
+        status = wd_tcp_reader_recv_bytes(reader, transport, reader->payload, &payload_received, reader->payload_size, now_ns, idle_timeout_ns,
                                           max_frame_lifetime_ns, WD_TCP_READER_STAGE_PAYLOAD);
         reader->payload_received = (uint32_t)payload_received;
         if (status != WD_TCP_READER_MESSAGE)
@@ -313,12 +329,13 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
         }
     }
 
-    if (!wd_protocol_payload_validate(reader->message_type, reader->payload, reader->payload_size))
+    if (reader->wire_magic == WD_TCP_MAGIC && !wd_protocol_payload_validate(reader->message_type, reader->payload, reader->payload_size))
     {
         wd_tcp_reader_mark_failure(reader, WD_TCP_READER_STAGE_VALIDATION, 0);
         return WD_TCP_READER_INVALID_FRAME;
     }
 
+    out_message->wire_magic = reader->wire_magic;
     out_message->message_type = reader->message_type;
     out_message->buffer       = reader->payload_buffer;
     out_message->payload      = reader->payload;
@@ -327,6 +344,14 @@ enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, in
     reader->payload           = NULL;
     wd_tcp_reader_clear_frame(reader);
     return WD_TCP_READER_MESSAGE;
+}
+
+enum wd_tcp_reader_status wd_tcp_reader_receive(struct wd_tcp_reader* reader, int fd, uint64_t now_ns,
+                                                uint64_t idle_timeout_ns, uint64_t max_frame_lifetime_ns,
+                                                struct wd_tcp_message* out_message) {
+    const struct wd_tcp_transport transport = wd_tcp_transport_socket(fd);
+    return wd_tcp_reader_receive_transport(reader, &transport, now_ns, idle_timeout_ns,
+                                           max_frame_lifetime_ns, out_message);
 }
 
 enum wd_tcp_reader_status wd_tcp_reader_wait_for_message(struct wd_tcp_reader* reader, int fd, uint64_t idle_timeout_ns,
@@ -412,11 +437,11 @@ bool wd_recv_all(int fd, void* data, size_t size) {
 
     while (size > 0)
     {
-        ssize_t n = recv(fd, p, size, 0);
+        ssize_t n = wd_tcp_socket_read(fd, p, size, 0);
 
         if (n < 0)
         {
-            if (errno == EINTR)
+            if (n == -EINTR)
             {
                 continue;
             }
@@ -439,16 +464,11 @@ bool wd_recv_all(int fd, void* data, size_t size) {
 static bool wd_writev_all(int fd, struct iovec* iov, int iovcnt) {
     while (iovcnt > 0)
     {
-        struct msghdr msg;
-        memset(&msg, 0, sizeof(msg));
-        msg.msg_iov    = iov;
-        msg.msg_iovlen = iovcnt;
-
-        ssize_t n = sendmsg(fd, &msg, MSG_NOSIGNAL);
+        ssize_t n = wd_tcp_socket_writev(fd, iov, (size_t)iovcnt, 0);
 
         if (n < 0)
         {
-            if (errno == EINTR)
+            if (n == -EINTR)
             {
                 continue;
             }
@@ -486,15 +506,8 @@ bool wd_send_tcp_message(int fd, uint16_t message_type, const void* payload, uin
         return false;
     }
 
-    struct wd_tcp_header header;
-    memset(&header, 0, sizeof(header));
-    header.magic            = WD_TCP_MAGIC;
-    header.protocol_version = WD_PROTOCOL_VERSION;
-    header.message_type     = message_type;
-    header.payload_size     = wire_payload_size;
-
     uint8_t wire_header[WD_TCP_HEADER_WIRE_SIZE];
-    if (!wd_tcp_header_encode(wire_header, &header))
+    if (!wd_tcp_frame_header_encode(wire_header, message_type, wire_payload_size))
     {
         return false;
     }

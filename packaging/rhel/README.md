@@ -22,8 +22,7 @@ third-party source RPMs are exported separately (`RPMS/`, `SRPMS/` and
 with the binary package as required by the included licenses.
 
 ```sh
-sudo subscription-manager repos --enable=codeready-builder-for-rhel-9-x86_64-rpms
-sudo dnf install ./out/rhel9/RPMS/x86_64/waydisplay-client-0.1.0-7.el9.x86_64.rpm
+sudo dnf install ./out/rhel9/RPMS/x86_64/waydisplay-client-0.1.0-8.el9.x86_64.rpm
 waydisplay-client SERVER_IP -v
 ```
 
@@ -91,8 +90,53 @@ If the kernel or install environment prevents the setting from being applied,
 the RPM reports a warning. Removing the RPM removes its configuration file,
 but does not reset the live kernel value or force a different host policy.
 
-The source RPM includes the SDL3 archive and the exact FFmpeg runtime
-snapshot. Rebuild the container and RPM when SDL3, FFmpeg or any bundled
-codec library receives a security update. Host package updates do not patch
-the bundled copies. Full container build and desktop/runtime
-validation must be performed on the target environment.
+## Clean-runtime acceptance
+
+The `artifacts` target depends on a separate `runtime-check` stage using a
+fresh copy of `RHEL_BASE`. It installs only the finished client RPM with weak
+dependencies disabled and only the full RHEL BaseOS and AppStream repositories
+(default `RHEL_RUNTIME_REPOS`). No EPEL, RPM Fusion, CRB or builder libraries
+are installed there. For another approved EL9 runtime, override the
+comma-separated `RHEL_RUNTIME_REPOS` list. A custom base must not contain
+preinstalled EPEL/RPM Fusion packages. The stage checks RPM file integrity,
+private ELF resolution, the client help command, native H.264/HEVC decoder
+fixtures, the SDL pixel fixture and package removal. Its output is exported
+as `runtime-validation.txt`. A failed check prevents artifact export.
+
+This is a headless smoke test, not a real desktop/Vulkan presentation test,
+network connection, audio playback or host kernel-policy validation. Before
+release, install on a clean RHEL workstation; verify Vulkan rendering, an
+actual H.264 and H.265 connection, audio, `sysctl kernel.io_uring_disabled`,
+and upgrading from the previous RPM. Containers cannot validate the target
+host's sysctl permissions. Do not run the builder privileged to make them pass.
+
+## Dependency maintenance and provenance
+
+The SDL archive is checked against the upstream SHA-256 in the spec, including
+cached downloads and source RPM rebuilds. `BUILD-INPUTS.tsv` records installed
+builder RPM names, epochs, versions, releases and architectures. The private
+library input checksums and bundled package epochs are included in the RPM
+and source snapshot. `SHA256SUMS` covers the exported binary and source RPMs
+(including vendor source RPMs). Verify with `sha256sum -c SHA256SUMS` from the
+artifact directory. Keep all of these with the exact build image digest and
+repository snapshot used for a release. They identify build inputs; they do not
+make mutable EL9 repositories or RPM builds bit-for-bit reproducible.
+
+Use `--build-arg RHEL_BASE=registry.access.redhat.com/ubi9/ubi@sha256:<approved-digest>`
+for a pinned release base. To pick up current dependency updates, explicitly
+pull the image and bypass cached build-dependency layers, for example:
+
+```sh
+podman build --pull=always --no-cache -f packaging/rhel/Dockerfile.9.9 \
+  --target artifacts --output type=local,dest=./out/rhel9 .
+```
+
+Use a clean output directory for each release. Review `BUILD-INPUTS.tsv` and
+the bundled package list against vendor security advisories. Update the SDL
+version and upstream checksum together when upgrading SDL. Rebuild and
+increment the RPM Release whenever bundled SDL/FFmpeg/codec libraries change,
+then distribute the updated RPM and corresponding sources. Host package
+updates do not update bundled copies. Keep the prior approved artifacts for
+rollback. Source RPMs include the SDL3 archive and exact FFmpeg runtime
+snapshot; archive approved repository snapshots separately if exact rebuilds
+are required.

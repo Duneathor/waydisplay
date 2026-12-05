@@ -28,6 +28,7 @@ int main(void) {
     wd_log_message(WD_LOG_LEVEL_INFO, "suppressed-direct");
     WD_TEST_CHECK(side_effects == 0);
     WD_LOG_ERROR("visible-error");
+    wd_log_status("ready in quiet mode: %u", 5000u);
 
     wd_log_set_verbose(true);
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_INFO
@@ -36,11 +37,13 @@ int main(void) {
     WD_LOG_WARN("visible-warn");
     WD_TEST_CHECK(side_effects == 1);
 #endif
+    wd_log_status("status in verbose mode");
     wd_log_set_verbose(false);
     WD_TEST_CHECK(!wd_log_is_verbose());
     WD_TEST_CHECK(!wd_log_would_log(WD_LOG_LEVEL_INFO));
     WD_LOG_INFO("suppressed-again %d", ++side_effects);
     WD_TEST_CHECK(side_effects == 1);
+    wd_log_status("stopped in quiet mode");
 
     fflush(stderr);
     WD_TEST_CHECK(dup2(saved_stderr, STDERR_FILENO) >= 0);
@@ -50,6 +53,9 @@ int main(void) {
     const size_t bytes = fread(output, 1, sizeof(output) - 1, capture);
     WD_TEST_CHECK(bytes > 0 && bytes < sizeof(output));
     WD_TEST_CHECK(strstr(output, "visible-error"));
+    WD_TEST_CHECK(strstr(output, "WayDisplay [status]: ready in quiet mode: 5000"));
+    WD_TEST_CHECK(strstr(output, "WayDisplay [status]: status in verbose mode"));
+    WD_TEST_CHECK(strstr(output, "WayDisplay [status]: stopped in quiet mode"));
     WD_TEST_CHECK(!strstr(output, "suppressed-"));
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_INFO
     WD_TEST_CHECK(strstr(output, "visible-info 1"));
