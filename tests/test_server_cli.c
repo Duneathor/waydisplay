@@ -1,6 +1,6 @@
 #include "waydisplay/wd_config.h"
-#include "wd_server_cli.h"
 #include "wd_renderer_policy.h"
+#include "wd_server_cli.h"
 
 #include <arpa/inet.h>
 #include <math.h>
@@ -9,7 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MUTABLE_ARG(value) (char[]){value}
+#define MUTABLE_ARG(value)                                                                                                                 \
+    (char[]) {                                                                                                                             \
+        value                                                                                                                              \
+    }
 
 #define CHECK(condition)                                                                                                                   \
     do                                                                                                                                     \
@@ -108,9 +111,21 @@ static void test_parse_defaults(void) {
 }
 
 static void test_retained_arguments(void) {
-    char* argv[] = {MUTABLE_ARG("server"),  MUTABLE_ARG("--listen-ipv4"), MUTABLE_ARG("0.0.0.0"),      MUTABLE_ARG("--tcp-port"), MUTABLE_ARG("5500"),       MUTABLE_ARG("--launch-command"),  MUTABLE_ARG("weston-terminal"), MUTABLE_ARG("--display-size"),  MUTABLE_ARG("1920x1080"),
-                    MUTABLE_ARG("--output-scale"), MUTABLE_ARG("1.25"),
-                    MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("vulkan"), MUTABLE_ARG("--video-encoder"), MUTABLE_ARG("software")};
+    char*                        argv[] = {MUTABLE_ARG("server"),
+                                           MUTABLE_ARG("--listen-ipv4"),
+                                           MUTABLE_ARG("0.0.0.0"),
+                                           MUTABLE_ARG("--tcp-port"),
+                                           MUTABLE_ARG("5500"),
+                                           MUTABLE_ARG("--launch-command"),
+                                           MUTABLE_ARG("weston-terminal"),
+                                           MUTABLE_ARG("--display-size"),
+                                           MUTABLE_ARG("1920x1080"),
+                                           MUTABLE_ARG("--output-scale"),
+                                           MUTABLE_ARG("1.25"),
+                                           MUTABLE_ARG("--compositor-renderer"),
+                                           MUTABLE_ARG("vulkan"),
+                                           MUTABLE_ARG("--video-encoder"),
+                                           MUTABLE_ARG("software")};
     struct wd_server_cli_options options;
     CHECK(parse_args(sizeof(argv) / sizeof(argv[0]), argv, &options) == WD_SERVER_CLI_OK);
     CHECK(options.listen_address.s_addr == htonl(INADDR_ANY));
@@ -124,10 +139,10 @@ static void test_retained_arguments(void) {
 }
 
 static void test_renderer_environment(void) {
-    char* defaults[] = {MUTABLE_ARG("server")};
-    char* automatic[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("auto")};
-    char* pixman[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("pixman")};
-    char* gles2[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("gles2")};
+    char*                        defaults[]  = {MUTABLE_ARG("server")};
+    char*                        automatic[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("auto")};
+    char*                        pixman[]    = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("pixman")};
+    char*                        gles2[]     = {MUTABLE_ARG("server"), MUTABLE_ARG("--compositor-renderer"), MUTABLE_ARG("gles2")};
     struct wd_server_cli_options options;
 
     CHECK(setenv("WLR_RENDERER", "pixman", 1) == 0);
@@ -161,8 +176,8 @@ static void test_renderer_environment(void) {
 }
 
 static void test_verbose(void) {
-    char* short_args[] = {MUTABLE_ARG("server"), MUTABLE_ARG("-v")};
-    char* long_args[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--verbose")};
+    char*                        short_args[] = {MUTABLE_ARG("server"), MUTABLE_ARG("-v")};
+    char*                        long_args[]  = {MUTABLE_ARG("server"), MUTABLE_ARG("--verbose")};
     struct wd_server_cli_options options;
     CHECK(parse_args(2, short_args, &options) == WD_SERVER_CLI_OK && options.verbose);
     CHECK(parse_args(2, long_args, &options) == WD_SERVER_CLI_OK && options.verbose);
@@ -172,13 +187,13 @@ static void test_encoder_modes(void) {
     const char* modes[] = {"off", "auto", "software", "vaapi"};
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
     {
-        char* argv[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder"), (char*)modes[i]};
+        char*                        argv[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder"), (char*)modes[i]};
         struct wd_server_cli_options options;
         CHECK(parse_args(3, argv, &options) == WD_SERVER_CLI_OK);
         CHECK(strcmp(options.video_encoder_backend, modes[i]) == 0);
     }
-    char* invalid[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder"), MUTABLE_ARG("hardware")};
-    char* missing[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder")};
+    char*                        invalid[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder"), MUTABLE_ARG("hardware")};
+    char*                        missing[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder")};
     struct wd_server_cli_options options;
     CHECK(parse_args(3, invalid, &options) == WD_SERVER_CLI_ERROR);
     CHECK(parse_args(2, missing, &options) == WD_SERVER_CLI_ERROR);
@@ -199,8 +214,8 @@ static void test_removed_arguments(void) {
     char*        old_size[]      = {MUTABLE_ARG("server"), MUTABLE_ARG("--size"), MUTABLE_ARG("800x600")};
     char*        old_scale[]     = {MUTABLE_ARG("server"), MUTABLE_ARG("--scale"), MUTABLE_ARG("1.0")};
     char*        old_renderer[]  = {MUTABLE_ARG("server"), MUTABLE_ARG("--renderer"), MUTABLE_ARG("auto")};
-    char**       removed[]       = {tile_size, wan_tiles, compression, xwayland, no_xwayland, xdg_dialog, no_xdg_dialog, refresh_hz,
-                                    old_listen, old_port, old_app, old_size, old_scale, old_renderer};
+    char**       removed[]       = {tile_size,  wan_tiles,  compression, xwayland, no_xwayland, xdg_dialog, no_xdg_dialog,
+                                    refresh_hz, old_listen, old_port,    old_app,  old_size,    old_scale,  old_renderer};
     const size_t counts[]        = {3, 2, 3, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3};
 
     for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); ++i)
@@ -239,12 +254,12 @@ static void test_renderer_video_encoder_policy(void) {
 
 static void test_security_policy(void) {
     struct wd_server_cli_options options;
-    char error[256];
-    char* off[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
-    char* required[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required")};
-    char* duplicate[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required"),
-                         MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
-    char* invalid[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("auto")};
+    char                         error[256];
+    char*                        off[]      = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
+    char*                        required[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required")};
+    char* duplicate[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required"), MUTABLE_ARG("--security"),
+                         MUTABLE_ARG("off")};
+    char* invalid[]   = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("auto")};
     CHECK(wd_server_cli_parse_args(3, off, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
     CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
 #if WD_SECURITY_BACKEND_BUILT

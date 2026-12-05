@@ -1,9 +1,7 @@
 #include "client_receive_stats_batch.hpp"
-
 #include "test_check.h"
 
-int main()
-{
+int main() {
     waydisplay::ClientReceiveStatsBatch batch{};
 
     batch.note_udp_packet(1200);

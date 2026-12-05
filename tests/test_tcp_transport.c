@@ -1,5 +1,5 @@
-#include "waydisplay/wd_net.h"
 #include "test_check.h"
+#include "waydisplay/wd_net.h"
 
 #include <errno.h>
 #include <string.h>
@@ -8,13 +8,13 @@
 
 struct test_stream {
     uint8_t bytes[256];
-    size_t available;
-    size_t offset;
-    size_t written;
-    size_t write_limit;
-    int read_error;
-    bool eof;
-    bool overreport;
+    size_t  available;
+    size_t  offset;
+    size_t  written;
+    size_t  write_limit;
+    int     read_error;
+    bool    eof;
+    bool    overreport;
 };
 
 static ssize_t test_read(void* context, void* data, size_t size) {
@@ -25,7 +25,7 @@ static ssize_t test_read(void* context, void* data, size_t size) {
     }
     if (stream->read_error)
     {
-        int result = stream->read_error;
+        int result         = stream->read_error;
         stream->read_error = 0;
         return result;
     }
@@ -72,10 +72,10 @@ static ssize_t test_writev(void* context, const struct iovec* iov, size_t count)
 static const struct wd_tcp_transport_ops test_ops = {test_read, test_writev};
 
 static void test_adapter_reader(void) {
-    struct test_stream stream = {0};
-    const struct wd_tcp_transport transport = wd_tcp_transport_adapter(&test_ops, &stream);
-    const size_t payload_size = sizeof(struct wd_link_probe_payload);
-    const size_t frame_size = WD_TCP_HEADER_WIRE_SIZE + payload_size;
+    struct test_stream            stream       = {0};
+    const struct wd_tcp_transport transport    = wd_tcp_transport_adapter(&test_ops, &stream);
+    const size_t                  payload_size = sizeof(struct wd_link_probe_payload);
+    const size_t                  frame_size   = WD_TCP_HEADER_WIRE_SIZE + payload_size;
     WD_TEST_CHECK(wd_tcp_frame_header_encode(stream.bytes, WD_MSG_LINK_PROBE_PING, (uint32_t)payload_size));
     /* A second coalesced frame must stay unread until the next call. */
     for (size_t i = 0; i < payload_size; ++i)
@@ -83,10 +83,10 @@ static void test_adapter_reader(void) {
         stream.bytes[WD_TCP_HEADER_WIRE_SIZE + i] = (uint8_t)(i + 1);
     }
     memcpy(stream.bytes + frame_size, stream.bytes, frame_size);
-    struct wd_tcp_reader reader;
+    struct wd_tcp_reader  reader;
     struct wd_tcp_message message;
     wd_tcp_reader_init(&reader, (uint32_t)payload_size);
-    stream.available = 4;
+    stream.available  = 4;
     stream.read_error = -EINTR;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 100, 1000, 5000, &message) == WD_TCP_READER_NEED_MORE);
     WD_TEST_CHECK(reader.header_size == 4 && !message.buffer);
@@ -110,7 +110,7 @@ static void test_adapter_reader(void) {
     stream.eof = true;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 302, 1000, 5000, &message) == WD_TCP_READER_PEER_CLOSED);
     wd_tcp_reader_reset(&reader);
-    stream.eof = false;
+    stream.eof        = false;
     stream.overreport = true;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 303, 1000, 5000, &message) == WD_TCP_READER_IO_ERROR);
     struct wd_tcp_reader_failure failure;
@@ -118,12 +118,12 @@ static void test_adapter_reader(void) {
     WD_TEST_CHECK(failure.sys_errno == EIO && failure.header_received == 0);
     wd_tcp_reader_reset(&reader);
     stream.overreport = false;
-    stream.offset = 0;
-    stream.available = 1;
+    stream.offset     = 0;
+    stream.available  = 1;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 400, 100, 500, &message) == WD_TCP_READER_NEED_MORE);
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 500, 100, 500, &message) == WD_TCP_READER_TIMED_OUT);
     wd_tcp_reader_reset(&reader);
-    stream.offset = 0;
+    stream.offset    = 0;
     stream.available = WD_TCP_HEADER_WIRE_SIZE;
     memset(stream.bytes, 0, WD_TCP_HEADER_WIRE_SIZE);
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 600, 100, 500, &message) == WD_TCP_READER_INVALID_FRAME);
@@ -131,57 +131,69 @@ static void test_adapter_reader(void) {
 }
 
 static void test_security_path_reader(void) {
-    struct test_stream stream = {0};
+    struct test_stream            stream    = {0};
     const struct wd_tcp_transport transport = wd_tcp_transport_adapter(&test_ops, &stream);
-    struct wd_tcp_header header = {.magic = WD_SECURITY_TCP_MAGIC, .protocol_version = WD_SECURITY_PROTOCOL_VERSION,
-        .message_type = WD_SECURITY_MSG_PATH_OFFER, .payload_size = sizeof(struct wd_security_path_offer_wire)};
-    const size_t total = WD_SECURITY_TCP_HEADER_WIRE_SIZE+header.payload_size;
+    struct wd_tcp_header          header    = {.magic            = WD_SECURITY_TCP_MAGIC,
+                                               .protocol_version = WD_SECURITY_PROTOCOL_VERSION,
+                                               .message_type     = WD_SECURITY_MSG_PATH_OFFER,
+                                               .payload_size     = sizeof(struct wd_security_path_offer_wire)};
+    const size_t                  total     = WD_SECURITY_TCP_HEADER_WIRE_SIZE + header.payload_size;
     WD_TEST_CHECK(wd_tcp_header_encode(stream.bytes, &header));
     stream.available = total;
-    struct wd_tcp_reader reader; struct wd_tcp_message message;
+    struct wd_tcp_reader  reader;
+    struct wd_tcp_message message;
     wd_tcp_reader_init(&reader, 256);
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 1, 1000, 5000, &message) == WD_TCP_READER_INVALID_FRAME);
-    wd_tcp_reader_reset(&reader); stream.offset = 0; stream.available = 3;
+    wd_tcp_reader_reset(&reader);
+    stream.offset               = 0;
+    stream.available            = 3;
     reader.security_path_frames = true;
-    reader.sensitive_payloads = true;
+    reader.sensitive_payloads   = true;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 2, 1000, 5000, &message) == WD_TCP_READER_NEED_MORE);
     stream.available = total;
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 3, 1000, 5000, &message) == WD_TCP_READER_MESSAGE);
     WD_TEST_CHECK(message.wire_magic == WD_SECURITY_TCP_MAGIC && message.message_type == WD_SECURITY_MSG_PATH_OFFER);
     struct wd_buffer* retained = wd_buffer_retain(message.buffer);
-    WD_TEST_CHECK(retained && wd_buffer_size(retained)==header.payload_size);
-    memset(wd_buffer_data(retained),0xa5,header.payload_size);
+    WD_TEST_CHECK(retained && wd_buffer_size(retained) == header.payload_size);
+    memset(wd_buffer_data(retained), 0xa5, header.payload_size);
     wd_tcp_message_release(&message);
-    for (size_t i=0;i<header.payload_size;++i) WD_TEST_CHECK(wd_buffer_const_data(retained)[i]==0xa5);
+    for (size_t i = 0; i < header.payload_size; ++i)
+        WD_TEST_CHECK(wd_buffer_const_data(retained)[i] == 0xa5);
     wd_buffer_release(retained);
     WD_TEST_CHECK(reader.security_path_frames && reader.sensitive_payloads);
-    stream.offset = 0; header.payload_size++;
+    stream.offset = 0;
+    header.payload_size++;
     WD_TEST_CHECK(wd_tcp_header_encode(stream.bytes, &header));
     WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 4, 1000, 5000, &message) == WD_TCP_READER_INVALID_FRAME);
-    for (uint16_t type=WD_SECURITY_MSG_REKEY_PREPARE;type<=WD_SECURITY_MSG_REKEY_REQUEST;++type) {
-        wd_tcp_reader_reset(&reader); stream.offset=0;
-        header.message_type=type;
-        header.payload_size=type==WD_SECURITY_MSG_REKEY_REQUEST ? sizeof(struct wd_security_rekey_request_wire) : sizeof(struct wd_security_rekey_transition_wire);
-        stream.available=WD_TCP_HEADER_WIRE_SIZE+header.payload_size;
-        WD_TEST_CHECK(wd_tcp_header_encode(stream.bytes,&header));
-        reader.security_path_frames=false;
-        WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader,&transport,5,1000,5000,&message)==WD_TCP_READER_INVALID_FRAME);
-        wd_tcp_reader_reset(&reader); stream.offset=0; reader.security_path_frames=true;
-        WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader,&transport,6,1000,5000,&message)==WD_TCP_READER_MESSAGE);
-        WD_TEST_CHECK(message.wire_magic==WD_SECURITY_TCP_MAGIC && message.message_type==type);
+    for (uint16_t type = WD_SECURITY_MSG_REKEY_PREPARE; type <= WD_SECURITY_MSG_REKEY_REQUEST; ++type)
+    {
+        wd_tcp_reader_reset(&reader);
+        stream.offset       = 0;
+        header.message_type = type;
+        header.payload_size = type == WD_SECURITY_MSG_REKEY_REQUEST ? sizeof(struct wd_security_rekey_request_wire)
+                                                                    : sizeof(struct wd_security_rekey_transition_wire);
+        stream.available    = WD_TCP_HEADER_WIRE_SIZE + header.payload_size;
+        WD_TEST_CHECK(wd_tcp_header_encode(stream.bytes, &header));
+        reader.security_path_frames = false;
+        WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 5, 1000, 5000, &message) == WD_TCP_READER_INVALID_FRAME);
+        wd_tcp_reader_reset(&reader);
+        stream.offset               = 0;
+        reader.security_path_frames = true;
+        WD_TEST_CHECK(wd_tcp_reader_receive_transport(&reader, &transport, 6, 1000, 5000, &message) == WD_TCP_READER_MESSAGE);
+        WD_TEST_CHECK(message.wire_magic == WD_SECURITY_TCP_MAGIC && message.message_type == type);
         wd_tcp_message_release(&message);
     }
     wd_tcp_reader_destroy(&reader);
 }
 
 static void test_adapter_writer(void) {
-    struct test_stream stream = {0};
+    struct test_stream            stream    = {0};
     const struct wd_tcp_transport transport = wd_tcp_transport_adapter(&test_ops, &stream);
-    uint8_t prefix[] = {0, 1, 2, 3, 4};
-    uint8_t payload[] = {5, 6, 7, 8, 9, 10};
-    struct iovec iov[2];
-    size_t sent = 0;
-    const size_t total = sizeof(prefix) + sizeof(payload);
+    uint8_t                       prefix[]  = {0, 1, 2, 3, 4};
+    uint8_t                       payload[] = {5, 6, 7, 8, 9, 10};
+    struct iovec                  iov[2];
+    size_t                        sent  = 0;
+    const size_t                  total = sizeof(prefix) + sizeof(payload);
     WD_TEST_CHECK(wd_tcp_frame_iov(prefix, sizeof(prefix), payload, sizeof(payload), 0, iov) == 2);
     WD_TEST_CHECK(iov[0].iov_base == prefix && iov[1].iov_base == payload);
     WD_TEST_CHECK(wd_tcp_transport_writev_some(&transport, iov, 2) == -EAGAIN);
@@ -215,9 +227,9 @@ static void test_adapter_writer(void) {
 static void test_plaintext_socket(void) {
     int sockets[2];
     WD_TEST_CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
-    const struct wd_tcp_transport sender = wd_tcp_transport_socket(sockets[0]);
+    const struct wd_tcp_transport sender   = wd_tcp_transport_socket(sockets[0]);
     const struct wd_tcp_transport receiver = wd_tcp_transport_socket(sockets[1]);
-    struct wd_link_probe_payload payload;
+    struct wd_link_probe_payload  payload;
     memset(&payload, 0x7a, sizeof(payload));
     uint8_t header[WD_TCP_HEADER_WIRE_SIZE];
     WD_TEST_CHECK(wd_tcp_frame_header_encode(header, WD_MSG_LINK_PROBE_PING, sizeof(payload)));
@@ -226,7 +238,7 @@ static void test_plaintext_socket(void) {
     struct iovec iov[2];
     WD_TEST_CHECK(wd_tcp_frame_iov(header, sizeof(header), &payload, sizeof(payload), 0, iov) == 2);
     WD_TEST_CHECK(wd_tcp_transport_writev_some(&sender, iov, 2) == (ssize_t)(sizeof(header) + sizeof(payload)));
-    struct wd_tcp_reader reader;
+    struct wd_tcp_reader  reader;
     struct wd_tcp_message message;
     wd_tcp_reader_init(&reader, sizeof(payload));
     WD_TEST_CHECK(wd_tcp_reader_receive(&reader, sockets[1], 100, 1000, 5000, &message) == WD_TCP_READER_MESSAGE);

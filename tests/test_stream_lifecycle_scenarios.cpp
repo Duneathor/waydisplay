@@ -12,7 +12,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                    \
+            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                     \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -22,44 +22,44 @@ namespace {
 enum class Owner { Tiles, Video };
 
 struct Scenario {
-    uint8_t session_id = 0;
-    uint64_t connection_epoch = 0;
-    uint64_t content_epoch = 0;
-    uint64_t tile_presented_epoch = 0;
-    uint64_t bootstrap_epoch = 0;
-    uint64_t recovery_epoch = 0;
-    uint32_t cooldown_seconds = 0;
-    bool connected = false;
-    bool forced = false;
-    bool recovery_active = false;
-    bool recovery_refresh_sent = false;
-    wd_video_recovery_class recovery_class = WD_VIDEO_RECOVERY_NONE;
-    Owner owner = Owner::Tiles;
-    wd_client_stream_ownership client_ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
+    uint8_t                    session_id            = 0;
+    uint64_t                   connection_epoch      = 0;
+    uint64_t                   content_epoch         = 0;
+    uint64_t                   tile_presented_epoch  = 0;
+    uint64_t                   bootstrap_epoch       = 0;
+    uint64_t                   recovery_epoch        = 0;
+    uint32_t                   cooldown_seconds      = 0;
+    bool                       connected             = false;
+    bool                       forced                = false;
+    bool                       recovery_active       = false;
+    bool                       recovery_refresh_sent = false;
+    wd_video_recovery_class    recovery_class        = WD_VIDEO_RECOVERY_NONE;
+    Owner                      owner                 = Owner::Tiles;
+    wd_client_stream_ownership client_ownership      = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
 
     void connect(bool force_video) {
-        connected = true;
-        forced = force_video;
-        session_id = wd_connection_next_session_id(session_id);
-        connection_epoch = wd_next_nonzero_epoch(connection_epoch);
-        content_epoch = wd_next_nonzero_epoch(content_epoch);
-        tile_presented_epoch = 0;
-        bootstrap_epoch = content_epoch;
-        recovery_epoch = 0;
-        recovery_active = false;
+        connected             = true;
+        forced                = force_video;
+        session_id            = wd_connection_next_session_id(session_id);
+        connection_epoch      = wd_next_nonzero_epoch(connection_epoch);
+        content_epoch         = wd_next_nonzero_epoch(content_epoch);
+        tile_presented_epoch  = 0;
+        bootstrap_epoch       = content_epoch;
+        recovery_epoch        = 0;
+        recovery_active       = false;
         recovery_refresh_sent = false;
-        recovery_class = WD_VIDEO_RECOVERY_NONE;
-        cooldown_seconds = 0;
-        owner = Owner::Tiles;
+        recovery_class        = WD_VIDEO_RECOVERY_NONE;
+        cooldown_seconds      = 0;
+        owner                 = Owner::Tiles;
         wd_client_stream_ownership_reset_to_tiles(&client_ownership);
     }
 
     void disconnect() {
-        connected = false;
-        recovery_active = false;
+        connected             = false;
+        recovery_active       = false;
         recovery_refresh_sent = false;
-        recovery_class = WD_VIDEO_RECOVERY_NONE;
-        owner = Owner::Tiles;
+        recovery_class        = WD_VIDEO_RECOVERY_NONE;
+        owner                 = Owner::Tiles;
     }
 
     bool bootstrap_pending() const {
@@ -79,12 +79,11 @@ struct Scenario {
         {
             bootstrap_epoch = 0;
         }
-        if (recovery_active &&
-            wd_tile_recovery_decide(recovery_refresh_sent, recovery_epoch, tile_presented_epoch, 0, 5) ==
-                WD_TILE_RECOVERY_COMPLETE_PRESENTED)
+        if (recovery_active && wd_tile_recovery_decide(recovery_refresh_sent, recovery_epoch, tile_presented_epoch, 0, 5) ==
+                                   WD_TILE_RECOVERY_COMPLETE_PRESENTED)
         {
-            recovery_active = false;
-            owner = Owner::Tiles;
+            recovery_active  = false;
+            owner            = Owner::Tiles;
             cooldown_seconds = recovery_class == WD_VIDEO_RECOVERY_FAILURE ? 5 : 0;
         }
     }
@@ -93,20 +92,20 @@ struct Scenario {
         CHECK(may_enter_video());
         const wd_video_entry_plan plan = wd_video_entry_plan_make(content_epoch, true, true);
         CHECK(wd_video_entry_plan_can_commit(&plan, content_epoch, true));
-        content_epoch = plan.frame_content_epoch;
-        owner = Owner::Video;
+        content_epoch  = plan.frame_content_epoch;
+        owner          = Owner::Video;
         recovery_class = WD_VIDEO_RECOVERY_NONE;
         wd_client_stream_ownership_begin_video_stream(&client_ownership);
     }
 
     void begin_recovery(wd_video_recovery_class kind) {
         CHECK(owner == Owner::Video || kind == WD_VIDEO_RECOVERY_PLANNED);
-        content_epoch = wd_next_nonzero_epoch(content_epoch);
-        recovery_epoch = content_epoch;
-        recovery_active = true;
+        content_epoch         = wd_next_nonzero_epoch(content_epoch);
+        recovery_epoch        = content_epoch;
+        recovery_active       = true;
         recovery_refresh_sent = true;
-        recovery_class = kind;
-        owner = Owner::Tiles;
+        recovery_class        = kind;
+        owner                 = Owner::Tiles;
         wd_client_stream_ownership_end_video_stream(&client_ownership);
     }
 };
@@ -128,7 +127,7 @@ void test_first_forced_connection_requires_bootstrap() {
 void test_tile_force_and_force_tile_reconnects_are_isolated() {
     Scenario s;
     s.connect(false);
-    const uint8_t tile_session = s.session_id;
+    const uint8_t  tile_session    = s.session_id;
     const uint64_t tile_connection = s.connection_epoch;
     s.present_tiles(s.content_epoch);
     CHECK(s.may_enter_video());
@@ -190,9 +189,9 @@ void test_audio_never_starts_cannot_hold_video_forever() {
 }
 
 void test_client_ownership_epochs_reject_stale_work() {
-    wd_client_stream_ownership ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
-    const auto initial = wd_client_stream_ownership_snapshot(&ownership);
-    const uint64_t video_epoch = wd_client_stream_ownership_begin_video_stream(&ownership);
+    wd_client_stream_ownership ownership   = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
+    const auto                 initial     = wd_client_stream_ownership_snapshot(&ownership);
+    const uint64_t             video_epoch = wd_client_stream_ownership_begin_video_stream(&ownership);
     CHECK(video_epoch > initial.epoch);
     CHECK(!wd_client_stream_ownership_is_current(&ownership, initial.epoch, initial.owner));
     const uint64_t tile_epoch = wd_client_stream_ownership_end_video_stream(&ownership);

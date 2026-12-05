@@ -3,7 +3,15 @@
 #include <stdio.h>
 
 using namespace waydisplay;
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x);                                                                                \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
+    } while (0)
 
 int main() {
     /* SDL-style CPU presenter: decoder must never emit DRM-PRIME merely

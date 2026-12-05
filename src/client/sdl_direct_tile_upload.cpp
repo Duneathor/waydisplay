@@ -15,16 +15,14 @@ namespace {
 
 void record_atomic_max_local(std::atomic<uint64_t>& value, uint64_t sample) {
     uint64_t current = value.load(std::memory_order_relaxed);
-    while (sample > current && !value.compare_exchange_weak(current, sample, std::memory_order_relaxed,
-                                                             std::memory_order_relaxed))
+    while (sample > current && !value.compare_exchange_weak(current, sample, std::memory_order_relaxed, std::memory_order_relaxed))
     {
     }
 }
 
 } // namespace
 
-bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture,
-                                   std::vector<ClientTileUpload>& uploads,
+bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture, std::vector<ClientTileUpload>& uploads,
                                    std::vector<ClientDirtyRect>& uploaded_rects) {
     uploaded_rects.clear();
     if (uploads.empty())
@@ -36,11 +34,11 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture,
         return false;
     }
 
-    uint64_t direct_present_count = 0;
-    uint64_t lock_wait_samples    = 0;
-    uint64_t lock_wait_sum_ns     = 0;
-    uint64_t lock_wait_max_ns     = 0;
-    const auto publish_batch = [&]() {
+    uint64_t   direct_present_count = 0;
+    uint64_t   lock_wait_samples    = 0;
+    uint64_t   lock_wait_sum_ns     = 0;
+    uint64_t   lock_wait_max_ns     = 0;
+    const auto publish_batch        = [&]() {
         if (direct_present_count != 0)
         {
             state.stats.tile_present_direct.fetch_add(direct_present_count, std::memory_order_relaxed);
@@ -61,9 +59,8 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture,
             continue;
         }
 
-        SDL_Rect rect{
-            static_cast<int>(upload.rect.x), static_cast<int>(upload.rect.y),
-            static_cast<int>(upload.rect.w), static_cast<int>(upload.rect.h)};
+        SDL_Rect rect{static_cast<int>(upload.rect.x), static_cast<int>(upload.rect.y), static_cast<int>(upload.rect.w),
+                      static_cast<int>(upload.rect.h)};
         if (!SDL_UpdateTexture(texture, &rect, upload.pixels.data(), static_cast<int>(upload.source_pitch)))
         {
             publish_batch();
@@ -82,8 +79,7 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture,
                 lock_wait_sum_ns += wait_ns;
                 lock_wait_max_ns = std::max(lock_wait_max_ns, wait_ns);
             }
-            if (!client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width,
-                                                      state.config.height, upload))
+            if (!client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload))
             {
                 publish_batch();
                 return false;
@@ -95,8 +91,7 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture,
     return true;
 }
 
-void recycle_direct_tile_upload_buffers(ClientState& state,
-                                        std::vector<ClientTileUpload>& uploads) {
+void recycle_direct_tile_upload_buffers(ClientState& state, std::vector<ClientTileUpload>& uploads) {
     std::lock_guard<std::mutex> recycle_lock(state.tile_present_recycle_mutex);
     for (ClientTileUpload& upload : uploads)
     {

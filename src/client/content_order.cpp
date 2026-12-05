@@ -23,7 +23,7 @@ void reset_pending_content_locked(ClientState& state, enum wd_client_content_own
     const uint64_t local_epoch = owner == WD_CLIENT_CONTENT_OWNER_VIDEO
                                      ? wd_client_stream_ownership_reset_to_video(&state.stream_ownership)
                                      : wd_client_stream_ownership_reset_to_tiles(&state.stream_ownership);
-    state.pending_dirty_epoch = local_epoch;
+    state.pending_dirty_epoch  = local_epoch;
 }
 
 void reset_present_telemetry(ClientState& state) {
@@ -40,7 +40,8 @@ ClientContentEpochDecision client_accept_content_epoch(ClientState& state, uint6
     }
 
     std::lock_guard<std::mutex> transition_lock(state.remote_content_mutex);
-    if (content_epoch < state.remote_content_epoch || (content_epoch == state.remote_content_epoch && owner != state.remote_content_owner)) [[unlikely]]
+    if (content_epoch < state.remote_content_epoch || (content_epoch == state.remote_content_epoch && owner != state.remote_content_owner))
+        [[unlikely]]
     {
         return ClientContentEpochDecision::Stale;
     }
@@ -50,15 +51,14 @@ ClientContentEpochDecision client_accept_content_epoch(ClientState& state, uint6
     }
 
     {
-        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex,
-                                                        state.video_frame_mutex);
+        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex);
         reset_pending_content_locked(state, owner);
     }
     reset_present_telemetry(state);
-    const uint64_t previous_epoch = state.remote_content_epoch;
+    const uint64_t                     previous_epoch = state.remote_content_epoch;
     const enum wd_client_content_owner previous_owner = state.remote_content_owner;
-    state.remote_content_epoch = content_epoch;
-    state.remote_content_owner = owner;
+    state.remote_content_epoch                        = content_epoch;
+    state.remote_content_owner                        = owner;
     if (owner == WD_CLIENT_CONTENT_OWNER_VIDEO)
     {
         /* Frame IDs restart at one per video epoch. An ID presented in an
@@ -84,8 +84,7 @@ bool client_reset_content_epoch(ClientState& state, uint64_t content_epoch, enum
     state.stats.tile_content_epoch_presented.store(0, std::memory_order_relaxed);
     state.stats.video_content_epoch_presented.store(0, std::memory_order_relaxed);
     {
-        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex,
-                                                        state.video_frame_mutex);
+        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex);
         reset_pending_content_locked(state, owner);
     }
     reset_present_telemetry(state);

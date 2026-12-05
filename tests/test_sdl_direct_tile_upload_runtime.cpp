@@ -15,7 +15,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s (%s)\n", __FILE__, __LINE__, #condition, SDL_GetError());                          \
+            std::fprintf(stderr, "FAIL: %s:%d: %s (%s)\n", __FILE__, __LINE__, #condition, SDL_GetError());                                \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -24,13 +24,15 @@ namespace {
 
 waydisplay::ClientTileUpload make_upload(uint64_t ownership_epoch) {
     waydisplay::ClientTileUpload upload{};
-    upload.rect = {1, 1, 2, 2};
-    upload.ownership_epoch = ownership_epoch;
-    upload.generation = 7;
-    upload.source_pitch = 2u * sizeof(uint32_t);
+    upload.rect             = {1, 1, 2, 2};
+    upload.ownership_epoch  = ownership_epoch;
+    upload.generation       = 7;
+    upload.source_pitch     = 2u * sizeof(uint32_t);
     const uint32_t pixels[] = {
-        UINT32_C(0x00112233), UINT32_C(0x80445566),
-        UINT32_C(0x01778899), UINT32_C(0xffaabbcc),
+        UINT32_C(0x00112233),
+        UINT32_C(0x80445566),
+        UINT32_C(0x01778899),
+        UINT32_C(0xffaabbcc),
     };
     upload.pixels.resize(sizeof(pixels));
     std::memcpy(upload.pixels.data(), pixels, sizeof(pixels));
@@ -40,8 +42,8 @@ waydisplay::ClientTileUpload make_upload(uint64_t ownership_epoch) {
 uint32_t surface_pixel_argb8888(SDL_Surface* surface, int x, int y) {
     SDL_Surface* converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
     CHECK(converted != nullptr);
-    const auto* row = static_cast<const uint8_t*>(converted->pixels) + static_cast<size_t>(y) * converted->pitch;
-    uint32_t value = 0;
+    const auto* row   = static_cast<const uint8_t*>(converted->pixels) + static_cast<size_t>(y) * converted->pitch;
+    uint32_t    value = 0;
     std::memcpy(&value, row + static_cast<size_t>(x) * sizeof(value), sizeof(value));
     SDL_DestroySurface(converted);
     return value;
@@ -57,7 +59,7 @@ int main() {
         return 77;
     }
 
-    SDL_Window* window = nullptr;
+    SDL_Window*   window   = nullptr;
     SDL_Renderer* renderer = nullptr;
     if (!SDL_CreateWindowAndRenderer("waydisplay-direct-tile-test", 4, 4, SDL_WINDOW_HIDDEN, &window, &renderer))
     {
@@ -70,7 +72,7 @@ int main() {
     CHECK(texture != nullptr);
 
     waydisplay::ClientState state{};
-    state.config.width = 4;
+    state.config.width  = 4;
     state.config.height = 4;
     state.framebuffer.assign(16, 0);
     const auto ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);

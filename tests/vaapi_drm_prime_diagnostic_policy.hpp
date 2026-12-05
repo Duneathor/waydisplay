@@ -9,9 +9,9 @@ enum class DiagnosticOutcome {
 };
 
 struct DiagnosticProgress {
-    bool opened_vaapi = false;
-    bool created_bo = false;
-    bool imported = false;
+    bool opened_vaapi  = false;
+    bool created_bo    = false;
+    bool imported      = false;
     bool vpp_converted = false;
 };
 

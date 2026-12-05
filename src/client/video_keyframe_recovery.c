@@ -20,10 +20,10 @@ static size_t wd_start_code_size(const uint8_t* data, size_t size, size_t pos) {
 /* AV1 access units are OBUs, not Annex-B. Validate sizes without reading
  * untrusted frame bodies beyond the first byte of the frame header. */
 static enum wd_client_video_keyframe_result wd_av1_keyframe_validate(const uint8_t* data, size_t size) {
-    bool sequence = false;
-    bool key_header = false;
-    bool picture = false;
-    size_t pos = 0;
+    bool   sequence   = false;
+    bool   key_header = false;
+    bool   picture    = false;
+    size_t pos        = 0;
     while (pos < size)
     {
         const uint8_t header = data[pos++];
@@ -42,16 +42,16 @@ static enum wd_client_video_keyframe_result wd_av1_keyframe_validate(const uint8
         size_t payload_size = size - pos;
         if ((header & 0x02u) != 0)
         {
-            payload_size = 0;
+            payload_size   = 0;
             unsigned shift = 0;
-            uint8_t part;
+            uint8_t  part;
             do
             {
                 if (pos >= size || shift >= sizeof(size_t) * 8u)
                 {
                     return WD_CLIENT_VIDEO_KEYFRAME_INVALID_BITSTREAM;
                 }
-                part = data[pos++];
+                part                   = data[pos++];
                 const size_t part_size = (size_t)(part & 0x7fu);
                 if (part_size > ((size_t)-1 >> shift))
                 {
@@ -120,11 +120,11 @@ enum wd_client_video_keyframe_result wd_client_video_keyframe_validate(uint32_t 
         return wd_av1_keyframe_validate(data, size);
     }
 
-    const bool hevc = codec == WD_VIDEO_CODEC_H265;
-    const unsigned required = hevc ? 0x07u : 0x03u;
-    unsigned present = 0;
-    bool random_access = false;
-    size_t pos = 0;
+    const bool     hevc          = codec == WD_VIDEO_CODEC_H265;
+    const unsigned required      = hevc ? 0x07u : 0x03u;
+    unsigned       present       = 0;
+    bool           random_access = false;
+    size_t         pos           = 0;
 
     while (pos < size)
     {
@@ -141,8 +141,8 @@ enum wd_client_video_keyframe_result wd_client_video_keyframe_validate(uint32_t 
             continue;
         }
 
-        const size_t nal = pos + prefix;
-        size_t next = nal;
+        const size_t nal  = pos + prefix;
+        size_t       next = nal;
         while (next < size && wd_start_code_size(data, size, next) == 0)
         {
             ++next;
@@ -160,30 +160,35 @@ enum wd_client_video_keyframe_result wd_client_video_keyframe_validate(uint32_t 
         const uint8_t type = hevc ? (uint8_t)((data[nal] >> 1) & 0x3fu) : (uint8_t)(data[nal] & 0x1fu);
         if (hevc)
         {
-            if (type == 32) present |= 0x01u; /* VPS */
-            if (type == 33) present |= 0x02u; /* SPS */
-            if (type == 34) present |= 0x04u; /* PPS */
+            if (type == 32)
+                present |= 0x01u; /* VPS */
+            if (type == 33)
+                present |= 0x02u; /* SPS */
+            if (type == 34)
+                present |= 0x04u; /* PPS */
             if (type <= 31)
             {
                 /* A fresh decoder cannot use a dependent picture first. */
                 if ((present & required) != required || (type < 16 || type > 21))
                 {
                     return (present & required) != required ? WD_CLIENT_VIDEO_KEYFRAME_MISSING_PARAMETER_SETS
-                                                           : WD_CLIENT_VIDEO_KEYFRAME_MISSING_RANDOM_ACCESS;
+                                                            : WD_CLIENT_VIDEO_KEYFRAME_MISSING_RANDOM_ACCESS;
                 }
                 random_access = true;
             }
         }
         else
         {
-            if (type == 7) present |= 0x01u; /* SPS */
-            if (type == 8) present |= 0x02u; /* PPS */
+            if (type == 7)
+                present |= 0x01u; /* SPS */
+            if (type == 8)
+                present |= 0x02u; /* PPS */
             if (type == 1 || type == 5)
             {
                 if ((present & required) != required || type != 5)
                 {
                     return (present & required) != required ? WD_CLIENT_VIDEO_KEYFRAME_MISSING_PARAMETER_SETS
-                                                           : WD_CLIENT_VIDEO_KEYFRAME_MISSING_RANDOM_ACCESS;
+                                                            : WD_CLIENT_VIDEO_KEYFRAME_MISSING_RANDOM_ACCESS;
                 }
                 random_access = true;
             }

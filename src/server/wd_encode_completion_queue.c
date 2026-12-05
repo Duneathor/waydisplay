@@ -14,8 +14,7 @@ void wd_encode_completion_queue_init(struct wd_encode_completion_queue* queue, u
 }
 
 bool wd_encode_completion_queue_push(struct wd_encode_completion_queue* queue, uint16_t job_index) {
-    if (!queue || !queue->storage || queue->capacity == 0 || queue->count >= queue->capacity ||
-        job_index >= queue->capacity)
+    if (!queue || !queue->storage || queue->capacity == 0 || queue->count >= queue->capacity || job_index >= queue->capacity)
     {
         return false;
     }
@@ -32,7 +31,7 @@ bool wd_encode_completion_queue_pop(struct wd_encode_completion_queue* queue, ui
         return false;
     }
 
-    *out_job_index   = queue->storage[queue->read_index];
+    *out_job_index    = queue->storage[queue->read_index];
     queue->read_index = (uint16_t)((queue->read_index + 1u) % queue->capacity);
     queue->count--;
     return true;

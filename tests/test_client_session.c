@@ -4,14 +4,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define REQUIRE(condition)                                                                                                                  \
-    do                                                                                                                                      \
-    {                                                                                                                                       \
-        if (!(condition))                                                                                                                   \
-        {                                                                                                                                   \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                         \
-            return 1;                                                                                                                       \
-        }                                                                                                                                   \
+#define REQUIRE(condition)                                                                                                                 \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(condition))                                                                                                                  \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                          \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
     } while (0)
 
 int main(void) {

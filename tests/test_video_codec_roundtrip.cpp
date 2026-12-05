@@ -1,5 +1,5 @@
-#include "video_keyframe_recovery.h"
 #include "video_decoder.hpp"
+#include "video_keyframe_recovery.h"
 #include "waydisplay/wd_protocol.h"
 #include "wd_video_encoder.h"
 
@@ -30,11 +30,11 @@ using waydisplay::ClientVideoPixelFormat;
         }                                                                                                                                  \
     } while (false)
 
-constexpr uint32_t kWidth        = 65;
-constexpr uint32_t kHeight       = 49;
-constexpr uint32_t kResizeWidth  = 67;
-constexpr uint32_t kResizeHeight = 51;
-constexpr uint32_t kStride       = 72;
+constexpr uint32_t kWidth         = 65;
+constexpr uint32_t kHeight        = 49;
+constexpr uint32_t kResizeWidth   = 67;
+constexpr uint32_t kResizeHeight  = 51;
+constexpr uint32_t kStride        = 72;
 constexpr uint64_t kFrameStepUsec = UINT64_C(33333);
 
 uint32_t coded_dimension(uint32_t value) {
@@ -48,18 +48,17 @@ uint32_t expected_bright_quadrant(uint32_t frame_number) {
 void fill_frame(std::vector<uint32_t>& pixels, uint32_t width, uint32_t height, uint32_t frame_number) {
     std::fill(pixels.begin(), pixels.end(), UINT32_C(0xff101010));
     const uint32_t bright_quadrant = expected_bright_quadrant(frame_number);
-    const uint32_t split_x = width / 2u;
-    const uint32_t split_y = height / 2u;
+    const uint32_t split_x         = width / 2u;
+    const uint32_t split_y         = height / 2u;
     for (uint32_t y = 0; y < height; ++y)
     {
         for (uint32_t x = 0; x < width; ++x)
         {
-            const uint32_t quadrant = (x >= split_x ? 1u : 0u) | (y >= split_y ? 2u : 0u);
-            const uint32_t base = quadrant == bright_quadrant ? 0xe0u : 0x18u;
-            const uint32_t detail = (x * 3u + y * 5u + frame_number * 7u) & 0x0fu;
-            const uint32_t level = std::min<uint32_t>(255u, base + detail);
-            pixels[static_cast<size_t>(y) * kStride + x] =
-                UINT32_C(0xff000000) | (level << 16u) | (level << 8u) | level;
+            const uint32_t quadrant                      = (x >= split_x ? 1u : 0u) | (y >= split_y ? 2u : 0u);
+            const uint32_t base                          = quadrant == bright_quadrant ? 0xe0u : 0x18u;
+            const uint32_t detail                        = (x * 3u + y * 5u + frame_number * 7u) & 0x0fu;
+            const uint32_t level                         = std::min<uint32_t>(255u, base + detail);
+            pixels[static_cast<size_t>(y) * kStride + x] = UINT32_C(0xff000000) | (level << 16u) | (level << 8u) | level;
         }
     }
 }
@@ -70,8 +69,8 @@ uint64_t luma_checksum(const ClientVideoFrameBuffer& frame) {
 }
 
 uint32_t brightest_luma_quadrant(const ClientVideoFrameBuffer& frame) {
-    uint64_t sums[4]{};
-    uint64_t counts[4]{};
+    uint64_t       sums[4]{};
+    uint64_t       counts[4]{};
     const uint32_t split_x = frame.width / 2u;
     const uint32_t split_y = frame.height / 2u;
     for (uint32_t y = 0; y < frame.height; ++y)
@@ -114,8 +113,8 @@ bool expected_quadrant_for_pts(uint64_t pts_usec, uint64_t base_pts_usec, uint32
     return true;
 }
 
-bool configure_pair(wd_video_encoder* encoder, ClientVideoDecoder* decoder, uint32_t codec, uint64_t content_epoch,
-                    uint32_t width = kWidth, uint32_t height = kHeight) {
+bool configure_pair(wd_video_encoder* encoder, ClientVideoDecoder* decoder, uint32_t codec, uint64_t content_epoch, uint32_t width = kWidth,
+                    uint32_t height = kHeight) {
     wd_video_encoder_config encoder_config{};
     encoder_config.session_id             = 11;
     encoder_config.connection_token       = UINT64_C(0x1122334455667788);
@@ -137,7 +136,7 @@ bool configure_pair(wd_video_encoder* encoder, ClientVideoDecoder* decoder, uint
     decoder_config.coded_height     = static_cast<uint16_t>(coded_dimension(height));
     decoder_config.target_fps       = encoder_config.target_fps;
     decoder_config.codec            = codec;
-    decoder_config.decode_mode     = WD_CLIENT_VIDEO_DECODER_SOFTWARE;
+    decoder_config.decode_mode      = WD_CLIENT_VIDEO_DECODER_SOFTWARE;
     CHECK(waydisplay::client_video_decoder_configure(decoder, decoder_config));
     return true;
 }
@@ -149,11 +148,11 @@ bool run_codec(uint32_t codec) {
     CHECK(waydisplay::client_video_decoder_create(&decoder));
     CHECK(configure_pair(encoder, decoder, codec, 1));
 
-    std::vector<uint32_t>                 pixels(static_cast<size_t>(kStride) * kResizeHeight);
-    std::vector<uint64_t>                 checksums;
+    std::vector<uint32_t>                  pixels(static_cast<size_t>(kStride) * kResizeHeight);
+    std::vector<uint64_t>                  checksums;
     std::vector<SubmittedFrameExpectation> submitted_frames;
-    uint64_t                                   previous_frame_id = 0;
-    bool                                       saw_keyframe      = false;
+    uint64_t                               previous_frame_id = 0;
+    bool                                   saw_keyframe      = false;
 
     for (uint32_t frame_number = 0; frame_number < 24 && checksums.size() < 3; ++frame_number)
     {
@@ -187,8 +186,8 @@ bool run_codec(uint32_t codec) {
         saw_keyframe = saw_keyframe || (encoded.header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0;
 
         ClientVideoPacket packet{};
-        packet.header = encoded.header;
-        packet.data   = encoded.data;
+        packet.header              = encoded.header;
+        packet.data                = encoded.data;
         uint32_t expected_quadrant = 0;
         CHECK(expected_quadrant_for_pts(encoded.header.pts_usec, UINT64_C(2000000), &expected_quadrant));
         submitted_frames.push_back({encoded.header, expected_quadrant});
@@ -204,10 +203,9 @@ bool run_codec(uint32_t codec) {
             }
 
             const auto submitted =
-                std::find_if(submitted_frames.begin(), submitted_frames.end(),
-                             [&decoded](const SubmittedFrameExpectation& candidate) {
-                                 return candidate.header.frame_id == decoded.frame_id;
-                             });
+                std::find_if(submitted_frames.begin(), submitted_frames.end(), [&decoded](const SubmittedFrameExpectation& candidate) {
+                    return candidate.header.frame_id == decoded.frame_id;
+                });
             CHECK(submitted != submitted_frames.end());
 
             ClientVideoFrameBuffer output{};
@@ -259,8 +257,7 @@ bool run_codec(uint32_t codec) {
         }
         CHECK(encoded.header.content_epoch == 2);
         CHECK(encoded.header.width == kResizeWidth && encoded.header.height == kResizeHeight);
-        CHECK(encoded.header.coded_width == coded_dimension(kResizeWidth) &&
-              encoded.header.coded_height == coded_dimension(kResizeHeight));
+        CHECK(encoded.header.coded_width == coded_dimension(kResizeWidth) && encoded.header.coded_height == coded_dimension(kResizeHeight));
         if (!saw_new_epoch_keyframe)
         {
             CHECK(encoded.header.frame_id == 1);
@@ -283,10 +280,9 @@ bool run_codec(uint32_t codec) {
                 break;
             }
             const auto submitted =
-                std::find_if(submitted_frames.begin(), submitted_frames.end(),
-                             [&decoded](const SubmittedFrameExpectation& candidate) {
-                                 return candidate.header.frame_id == decoded.frame_id;
-                             });
+                std::find_if(submitted_frames.begin(), submitted_frames.end(), [&decoded](const SubmittedFrameExpectation& candidate) {
+                    return candidate.header.frame_id == decoded.frame_id;
+                });
             CHECK(submitted != submitted_frames.end());
             ClientVideoFrameBuffer output{};
             CHECK(waydisplay::client_video_decoder_swap_output_frame(decoder, output));
@@ -317,26 +313,26 @@ bool run_codec(uint32_t codec) {
  * video send is pending. The encoder is then instructed to produce a fresh
  * random-access picture before the client resumes receiving dependent frames. */
 bool run_dropped_reference_recovery(uint32_t codec) {
-    wd_video_encoder* encoder = nullptr;
+    wd_video_encoder*   encoder = nullptr;
     ClientVideoDecoder* decoder = nullptr;
     CHECK(wd_video_encoder_create(&encoder, "software"));
     CHECK(waydisplay::client_video_decoder_create(&decoder));
     CHECK(configure_pair(encoder, decoder, codec, 7));
 
     std::vector<uint32_t> pixels(static_cast<size_t>(kStride) * kHeight);
-    bool saw_first_keyframe = false;
-    bool dropped_reference = false;
-    bool resumed_at_keyframe = false;
-    uint32_t frame_number = 0;
+    bool                  saw_first_keyframe  = false;
+    bool                  dropped_reference   = false;
+    bool                  resumed_at_keyframe = false;
+    uint32_t              frame_number        = 0;
     for (; frame_number < 64 && !dropped_reference; ++frame_number)
     {
         fill_frame(pixels, kWidth, kHeight, frame_number);
         wd_video_encoder_input_xrgb8888 input{};
-        input.pixels = pixels.data();
-        input.width = kWidth;
-        input.height = kHeight;
+        input.pixels        = pixels.data();
+        input.width         = kWidth;
+        input.height        = kHeight;
         input.stride_pixels = kStride;
-        input.pts_usec = UINT64_C(6000000) + static_cast<uint64_t>(frame_number) * kFrameStepUsec;
+        input.pts_usec      = UINT64_C(6000000) + static_cast<uint64_t>(frame_number) * kFrameStepUsec;
         wd_video_encoder_packet packet{};
         CHECK(wd_video_encoder_encode_xrgb8888(encoder, &input, &packet));
         if (packet.header.data_size == 0)
@@ -366,11 +362,11 @@ bool run_dropped_reference_recovery(uint32_t codec) {
     {
         fill_frame(pixels, kWidth, kHeight, frame_number);
         wd_video_encoder_input_xrgb8888 input{};
-        input.pixels = pixels.data();
-        input.width = kWidth;
-        input.height = kHeight;
+        input.pixels        = pixels.data();
+        input.width         = kWidth;
+        input.height        = kHeight;
         input.stride_pixels = kStride;
-        input.pts_usec = UINT64_C(6000000) + static_cast<uint64_t>(frame_number) * kFrameStepUsec;
+        input.pts_usec      = UINT64_C(6000000) + static_cast<uint64_t>(frame_number) * kFrameStepUsec;
         wd_video_encoder_packet packet{};
         CHECK(wd_video_encoder_encode_xrgb8888(encoder, &input, &packet));
         if (packet.header.data_size == 0 || (packet.header.flags & WD_VIDEO_FRAME_KEYFRAME) == 0)
@@ -379,7 +375,7 @@ bool run_dropped_reference_recovery(uint32_t codec) {
             continue;
         }
         CHECK(wd_client_video_keyframe_validate(codec, packet.data, packet.header.data_size) == WD_CLIENT_VIDEO_KEYFRAME_VALID);
-        ClientVideoPacket received{packet.header, packet.data};
+        ClientVideoPacket       received{packet.header, packet.data};
         ClientDecodedVideoFrame decoded{};
         CHECK(waydisplay::client_video_decoder_decode(decoder, received, &decoded));
         wd_video_encoder_packet_release(&packet);

@@ -81,16 +81,15 @@ void update_tile_reassembly_timeout(ClientState& state, uint64_t sample_ns, bool
              WD_CLIENT_TILE_REASSEMBLY_EWMA_DENOMINATOR) *
             delta;
         state.tile_reassembly_deviation_ns +=
-            (static_cast<double>(WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR -
-                                 WD_CLIENT_TILE_REASSEMBLY_DEVIATION_OLD_NUMERATOR) /
+            (static_cast<double>(WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR - WD_CLIENT_TILE_REASSEMBLY_DEVIATION_OLD_NUMERATOR) /
              WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR) *
             (std::abs(delta) - state.tile_reassembly_deviation_ns);
     }
 
-    const double jittered_tile_ns =
-        state.tile_reassembly_ewma_ns + WD_CLIENT_TILE_REASSEMBLY_DEVIATION_MULTIPLIER * state.tile_reassembly_deviation_ns +
-        static_cast<double>(WD_CLIENT_TILE_REASSEMBLY_TIMEOUT_SLACK_NS);
-    const uint64_t target_ns = clamp_tile_reassembly_timeout_ns(state, static_cast<uint64_t>(jittered_tile_ns));
+    const double   jittered_tile_ns = state.tile_reassembly_ewma_ns +
+                                      WD_CLIENT_TILE_REASSEMBLY_DEVIATION_MULTIPLIER * state.tile_reassembly_deviation_ns +
+                                      static_cast<double>(WD_CLIENT_TILE_REASSEMBLY_TIMEOUT_SLACK_NS);
+    const uint64_t target_ns        = clamp_tile_reassembly_timeout_ns(state, static_cast<uint64_t>(jittered_tile_ns));
 
     const uint64_t old_ns = current_tile_reassembly_timeout_ns(state);
     if (old_ns != target_ns)
@@ -262,10 +261,14 @@ TilePacketValidationResult packet_header_validation_result(const wd_udp_tile_pac
                                                            uint16_t udp_payload_target, const wd_server_config_payload& config) {
     switch (wd_tile_fragment_validate(&header, packet_size, udp_payload_target, &config))
     {
-    case WD_TILE_FRAGMENT_VALID: return TilePacketValidationResult::Valid;
-    case WD_TILE_FRAGMENT_IDENTITY: return TilePacketValidationResult::Identity;
-    case WD_TILE_FRAGMENT_GEOMETRY: return TilePacketValidationResult::Geometry;
-    case WD_TILE_FRAGMENT_LAYOUT: return TilePacketValidationResult::Fragment;
+    case WD_TILE_FRAGMENT_VALID:
+        return TilePacketValidationResult::Valid;
+    case WD_TILE_FRAGMENT_IDENTITY:
+        return TilePacketValidationResult::Identity;
+    case WD_TILE_FRAGMENT_GEOMETRY:
+        return TilePacketValidationResult::Geometry;
+    case WD_TILE_FRAGMENT_LAYOUT:
+        return TilePacketValidationResult::Fragment;
     }
     return TilePacketValidationResult::Fragment;
 }

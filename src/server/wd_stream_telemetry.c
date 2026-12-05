@@ -1,13 +1,12 @@
-#include "wd_stream_pipeline_internal.h"
-
+#include "video_encoder_clock.h"
+#include "video_snapshot_admission.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_time.h"
 #include "waydisplay/wd_video_observation.h"
 #include "wd_audio_stream.h"
+#include "wd_stream_pipeline_internal.h"
 #include "wd_tile_policy.h"
 #include "wd_video_encoder.h"
-#include "video_snapshot_admission.h"
-#include "video_encoder_clock.h"
 
 #include <stdint.h>
 
@@ -264,9 +263,9 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     {
         dst->client_video_decode_queue_depth_max = src->client_video_decode_queue_depth_max;
     }
-    dst->client_video_decode_queue_capacity = src->client_video_decode_queue_capacity;
-    dst->client_video_decoder_phase = src->client_video_decoder_phase;
-    dst->client_video_waiting_keyframe = src->client_video_waiting_keyframe;
+    dst->client_video_decode_queue_capacity      = src->client_video_decode_queue_capacity;
+    dst->client_video_decoder_phase              = src->client_video_decoder_phase;
+    dst->client_video_waiting_keyframe           = src->client_video_waiting_keyframe;
     dst->client_audio_video_sync_hold_current_ms = src->client_audio_video_sync_hold_current_ms;
     if (src->client_audio_video_sync_hold_max_ms > dst->client_audio_video_sync_hold_max_ms)
     {
@@ -274,7 +273,7 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     }
     dst->client_audio_video_startup_timeouts += src->client_audio_video_startup_timeouts;
     dst->client_audio_video_startup_hold_ms = src->client_audio_video_startup_hold_ms;
-    dst->client_audio_playback_state = src->client_audio_playback_state;
+    dst->client_audio_playback_state        = src->client_audio_playback_state;
     dst->client_video_queue_overflow_drops += src->client_video_queue_overflow_drops;
     dst->client_video_queue_depth = src->client_video_queue_depth;
     if (src->client_video_queue_depth_max > dst->client_video_queue_depth_max)
@@ -461,7 +460,6 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     net->stats.compositor_capture.buffer_data_fallbacks += compositor_capture.buffer_data_fallbacks;
 #endif
 
-
     struct wd_stats s = net->stats;
     memset(&net->stats, 0, sizeof(net->stats));
 
@@ -486,31 +484,31 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     uint64_t            audio_cap_kib_per_second       = net->stream_policy.audio_cap_bytes_per_second / 1024ull;
     uint64_t            overhead_kib_per_second        = net->stream_policy.overhead_bytes_per_second / 1024ull;
     uint16_t            requested_session_fps          = net->stream_policy.requested_session_fps;
-    uint16_t            adaptive_capture_fps        = wd_stream_policy_effective_fps_locked(&net->stream_policy);
-    uint16_t            compositor_refresh_hz       = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
-    uint16_t            capture_pacing_fps          = wd_stream_policy_capture_pacing_fps_locked(&net->stream_policy, compositor_refresh_hz);
-    uint16_t            client_present_cap_fps      = requested_session_fps != 0 ? requested_session_fps : WD_DEFAULT_SESSION_FPS;
-    bool                client_render_visible       = net->stream_policy.client_render_visible;
-    enum wd_stream_mode stream_mode                 = net->stream_policy.stream_mode;
-    uint16_t            tile_width                  = server->tile_width;
-    uint16_t            tile_height                 = server->tile_height;
-    bool                input_channel_connected     = wd_net_input_ready(net);
-    bool                selection_channel_connected = wd_net_selection_ready(net);
-    bool                video_channel_connected     = wd_net_video_ready(net);
-    bool                video_negotiated            = net->video_stream_negotiated;
-    uint8_t             video_mode                  = net->stream_policy.video_mode;
-    uint8_t             video_min_dirty_percent     = net->stream_policy.video_min_dirty_percent;
-    uint16_t            video_enter_seconds         = net->stream_policy.video_enter_seconds;
-    uint8_t             video_exit_dirty_percent    = net->stream_policy.video_exit_dirty_percent;
-    uint16_t            video_exit_seconds          = net->stream_policy.video_exit_seconds;
-    uint32_t            video_bitrate_kib           = wd_stream_video_bitrate_kib_locked(&net->stream_policy);
-    uint64_t            video_decode_ewma_ns        = net->stream_policy.video_decode_ewma_ns;
-    uint16_t            video_decode_safe_fps       = net->stream_policy.video_decode_safe_fps;
-    bool                planned_recovery_resume_video = net->stream_policy.planned_recovery_resume_video;
-    uint8_t             planned_recovery_source_mode = net->stream_policy.planned_recovery_source_mode;
+    uint16_t            adaptive_capture_fps           = wd_stream_policy_effective_fps_locked(&net->stream_policy);
+    uint16_t            compositor_refresh_hz          = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
+    uint16_t            capture_pacing_fps      = wd_stream_policy_capture_pacing_fps_locked(&net->stream_policy, compositor_refresh_hz);
+    uint16_t            client_present_cap_fps  = requested_session_fps != 0 ? requested_session_fps : WD_DEFAULT_SESSION_FPS;
+    bool                client_render_visible   = net->stream_policy.client_render_visible;
+    enum wd_stream_mode stream_mode             = net->stream_policy.stream_mode;
+    uint16_t            tile_width              = server->tile_width;
+    uint16_t            tile_height             = server->tile_height;
+    bool                input_channel_connected = wd_net_input_ready(net);
+    bool                selection_channel_connected          = wd_net_selection_ready(net);
+    bool                video_channel_connected              = wd_net_video_ready(net);
+    bool                video_negotiated                     = net->video_stream_negotiated;
+    uint8_t             video_mode                           = net->stream_policy.video_mode;
+    uint8_t             video_min_dirty_percent              = net->stream_policy.video_min_dirty_percent;
+    uint16_t            video_enter_seconds                  = net->stream_policy.video_enter_seconds;
+    uint8_t             video_exit_dirty_percent             = net->stream_policy.video_exit_dirty_percent;
+    uint16_t            video_exit_seconds                   = net->stream_policy.video_exit_seconds;
+    uint32_t            video_bitrate_kib                    = wd_stream_video_bitrate_kib_locked(&net->stream_policy);
+    uint64_t            video_decode_ewma_ns                 = net->stream_policy.video_decode_ewma_ns;
+    uint16_t            video_decode_safe_fps                = net->stream_policy.video_decode_safe_fps;
+    bool                planned_recovery_resume_video        = net->stream_policy.planned_recovery_resume_video;
+    uint8_t             planned_recovery_source_mode         = net->stream_policy.planned_recovery_source_mode;
     uint64_t            tile_recovery_framebuffer_generation = net->stream_policy.tile_recovery_framebuffer_generation;
-    bool                tile_recovery_live_damage_deferred = net->stream_policy.tile_recovery_live_damage_deferred;
-    uint8_t             compression_benchmark_mode  = server->tile_compression_benchmark_mode;
+    bool                tile_recovery_live_damage_deferred   = net->stream_policy.tile_recovery_live_damage_deferred;
+    uint8_t             compression_benchmark_mode           = server->tile_compression_benchmark_mode;
 
     pthread_mutex_unlock(&net->lock);
 
@@ -527,10 +525,10 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
 
     s = stats_log->totals;
     memset(&stats_log->totals, 0, sizeof(stats_log->totals));
-    const uint64_t video_observation_now_ns = wd_now_ns();
-    const uint64_t video_observation_elapsed_ns =
-        server->last_stats_log_ns != 0 && video_observation_now_ns > server->last_stats_log_ns
-            ? video_observation_now_ns - server->last_stats_log_ns : 0;
+    const uint64_t video_observation_now_ns     = wd_now_ns();
+    const uint64_t video_observation_elapsed_ns = server->last_stats_log_ns != 0 && video_observation_now_ns > server->last_stats_log_ns
+                                                      ? video_observation_now_ns - server->last_stats_log_ns
+                                                      : 0;
 
     bool state_changed =
         !stats_log->have_prev_state || stats_log->prev_requested_session_fps != requested_session_fps ||
@@ -543,20 +541,18 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         stats_log->prev_tile_media_rate_kib_per_second != tile_media_rate_kib_per_second ||
         stats_log->prev_tile_fresh_kib_per_second != tile_fresh_kib_per_second ||
         stats_log->prev_tile_repair_kib_per_second != tile_repair_kib_per_second ||
-        stats_log->prev_video_kib_per_second != video_kib_per_second ||
-        stats_log->prev_control_kib_per_second != control_kib_per_second ||
+        stats_log->prev_video_kib_per_second != video_kib_per_second || stats_log->prev_control_kib_per_second != control_kib_per_second ||
         stats_log->prev_audio_required_kib_per_second != audio_required_kib_per_second ||
         stats_log->prev_audio_reserved_kib_per_second != audio_reserved_kib_per_second ||
         stats_log->prev_audio_cap_kib_per_second != audio_cap_kib_per_second ||
         stats_log->prev_overhead_kib_per_second != overhead_kib_per_second || stats_log->prev_tile_width != tile_width ||
-        stats_log->prev_tile_height != tile_height ||
-        stats_log->prev_input_channel != input_channel_connected || stats_log->prev_selection_channel != selection_channel_connected ||
-        stats_log->prev_video_channel != video_channel_connected || stats_log->prev_video_negotiated != video_negotiated ||
-        stats_log->prev_video_encoder != video_encoder_available || stats_log->prev_video_mode != video_mode ||
-        stats_log->prev_video_min_dirty_percent != video_min_dirty_percent || stats_log->prev_video_enter_seconds != video_enter_seconds ||
+        stats_log->prev_tile_height != tile_height || stats_log->prev_input_channel != input_channel_connected ||
+        stats_log->prev_selection_channel != selection_channel_connected || stats_log->prev_video_channel != video_channel_connected ||
+        stats_log->prev_video_negotiated != video_negotiated || stats_log->prev_video_encoder != video_encoder_available ||
+        stats_log->prev_video_mode != video_mode || stats_log->prev_video_min_dirty_percent != video_min_dirty_percent ||
+        stats_log->prev_video_enter_seconds != video_enter_seconds ||
         stats_log->prev_video_exit_dirty_percent != video_exit_dirty_percent || stats_log->prev_video_exit_seconds != video_exit_seconds ||
-        stats_log->prev_video_bitrate_kib != video_bitrate_kib ||
-        stats_log->prev_video_decode_ewma_ns != video_decode_ewma_ns ||
+        stats_log->prev_video_bitrate_kib != video_bitrate_kib || stats_log->prev_video_decode_ewma_ns != video_decode_ewma_ns ||
         stats_log->prev_video_decode_safe_fps != video_decode_safe_fps ||
         stats_log->prev_planned_recovery_resume_video != planned_recovery_resume_video ||
         stats_log->prev_planned_recovery_source_mode != planned_recovery_source_mode ||
@@ -566,74 +562,75 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
 
     if (state_changed)
     {
-        WD_LOG_STATS("state: requested_session_fps=%u adaptive_capture_fps=%u capture_pacing_fps=%u compositor_refresh_hz=%u "
-                     "client_present_cap_fps=%u client_visible=%s stream_mode=%s owner=%s fresh_udp_tiles=%s tile_repair=%s video_mode=%s "
-                     "video_bitrate_kib_per_sec=%u video_min_dirty_pct=%u video_enter_seconds=%u video_exit_dirty_pct=%u video_exit_seconds=%u "
-                     "video_decode_ewma_ms=%.2f video_decode_safe_fps=%u planned_resize_resume=%s resume_from=%s "
-                     "recovery_framebuffer_generation=%llu recovery_damage_deferred=%s "
-                     "link_safe_kib_per_sec=%llu link_recent_kib_per_sec=%llu tile_media_kib_per_sec=%llu tile_fresh_kib_per_sec=%llu tile_repair_kib_per_sec=%llu "
-                     "video_alloc_kib_per_sec=%llu audio_required_kib_per_sec=%llu audio_reserved_kib_per_sec=%llu audio_cap_kib_per_sec=%llu control_kib_per_sec=%llu overhead_kib_per_sec=%llu "
-                     "base_tile=%ux%u wire_tiles=128x64,64x64,32x32,16x16 tile_compression=%s input_channel=%s "
-                     "selection_channel=%s video_negotiated=%s video_channel=%s video_encoder=%s",
-                     (unsigned)requested_session_fps, (unsigned)adaptive_capture_fps, (unsigned)capture_pacing_fps,
-                     (unsigned)compositor_refresh_hz, (unsigned)client_present_cap_fps, client_render_visible ? "yes" : "no",
-                     wd_stream_mode_name(stream_mode), wd_stream_mode_owner_name(stream_mode),
-                     wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled",
-                     wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled", wd_video_mode_name(video_mode),
-                     (unsigned)video_bitrate_kib, (unsigned)video_min_dirty_percent, (unsigned)video_enter_seconds,
-                     (unsigned)video_exit_dirty_percent, (unsigned)video_exit_seconds, (double)video_decode_ewma_ns / 1000000.0,
-                     (unsigned)video_decode_safe_fps, planned_recovery_resume_video ? "yes" : "no",
-                     wd_stream_mode_name((enum wd_stream_mode)planned_recovery_source_mode),
-                     (unsigned long long)tile_recovery_framebuffer_generation,
-                     tile_recovery_live_damage_deferred ? "yes" : "no", (unsigned long long)safe_link_kib_per_second,
-                     (unsigned long long)recent_link_kib_per_second, (unsigned long long)tile_media_rate_kib_per_second,
-                     (unsigned long long)tile_fresh_kib_per_second, (unsigned long long)tile_repair_kib_per_second,
-                     (unsigned long long)video_kib_per_second, (unsigned long long)audio_required_kib_per_second,
-                     (unsigned long long)audio_reserved_kib_per_second, (unsigned long long)audio_cap_kib_per_second,
-                     (unsigned long long)control_kib_per_second,
-                     (unsigned long long)overhead_kib_per_second, (unsigned)tile_width, (unsigned)tile_height,
-                     wd_tile_compression_benchmark_mode_name(compression_benchmark_mode),
-                     input_channel_connected ? "yes" : "no", selection_channel_connected ? "yes" : "no", video_negotiated ? "yes" : "no",
-                     video_channel_connected ? "yes" : "no", video_encoder_available ? "yes" : "no");
+        WD_LOG_STATS(
+            "state: requested_session_fps=%u adaptive_capture_fps=%u capture_pacing_fps=%u compositor_refresh_hz=%u "
+            "client_present_cap_fps=%u client_visible=%s stream_mode=%s owner=%s fresh_udp_tiles=%s tile_repair=%s video_mode=%s "
+            "video_bitrate_kib_per_sec=%u video_min_dirty_pct=%u video_enter_seconds=%u video_exit_dirty_pct=%u video_exit_seconds=%u "
+            "video_decode_ewma_ms=%.2f video_decode_safe_fps=%u planned_resize_resume=%s resume_from=%s "
+            "recovery_framebuffer_generation=%llu recovery_damage_deferred=%s "
+            "link_safe_kib_per_sec=%llu link_recent_kib_per_sec=%llu tile_media_kib_per_sec=%llu tile_fresh_kib_per_sec=%llu "
+            "tile_repair_kib_per_sec=%llu "
+            "video_alloc_kib_per_sec=%llu audio_required_kib_per_sec=%llu audio_reserved_kib_per_sec=%llu audio_cap_kib_per_sec=%llu "
+            "control_kib_per_sec=%llu overhead_kib_per_sec=%llu "
+            "base_tile=%ux%u wire_tiles=128x64,64x64,32x32,16x16 tile_compression=%s input_channel=%s "
+            "selection_channel=%s video_negotiated=%s video_channel=%s video_encoder=%s",
+            (unsigned)requested_session_fps, (unsigned)adaptive_capture_fps, (unsigned)capture_pacing_fps, (unsigned)compositor_refresh_hz,
+            (unsigned)client_present_cap_fps, client_render_visible ? "yes" : "no", wd_stream_mode_name(stream_mode),
+            wd_stream_mode_owner_name(stream_mode), wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled",
+            wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled", wd_video_mode_name(video_mode),
+            (unsigned)video_bitrate_kib, (unsigned)video_min_dirty_percent, (unsigned)video_enter_seconds,
+            (unsigned)video_exit_dirty_percent, (unsigned)video_exit_seconds, (double)video_decode_ewma_ns / 1000000.0,
+            (unsigned)video_decode_safe_fps, planned_recovery_resume_video ? "yes" : "no",
+            wd_stream_mode_name((enum wd_stream_mode)planned_recovery_source_mode),
+            (unsigned long long)tile_recovery_framebuffer_generation, tile_recovery_live_damage_deferred ? "yes" : "no",
+            (unsigned long long)safe_link_kib_per_second, (unsigned long long)recent_link_kib_per_second,
+            (unsigned long long)tile_media_rate_kib_per_second, (unsigned long long)tile_fresh_kib_per_second,
+            (unsigned long long)tile_repair_kib_per_second, (unsigned long long)video_kib_per_second,
+            (unsigned long long)audio_required_kib_per_second, (unsigned long long)audio_reserved_kib_per_second,
+            (unsigned long long)audio_cap_kib_per_second, (unsigned long long)control_kib_per_second,
+            (unsigned long long)overhead_kib_per_second, (unsigned)tile_width, (unsigned)tile_height,
+            wd_tile_compression_benchmark_mode_name(compression_benchmark_mode), input_channel_connected ? "yes" : "no",
+            selection_channel_connected ? "yes" : "no", video_negotiated ? "yes" : "no", video_channel_connected ? "yes" : "no",
+            video_encoder_available ? "yes" : "no");
 
-        stats_log->have_prev_state                      = true;
-        stats_log->prev_requested_session_fps           = requested_session_fps;
-        stats_log->prev_adaptive_capture_fps            = adaptive_capture_fps;
-        stats_log->prev_capture_pacing_fps              = capture_pacing_fps;
-        stats_log->prev_compositor_refresh_hz           = compositor_refresh_hz;
-        stats_log->prev_client_present_cap_fps          = client_present_cap_fps;
-        stats_log->prev_client_render_visible           = client_render_visible;
-        stats_log->prev_safe_link_kib_per_second        = safe_link_kib_per_second;
-        stats_log->prev_recent_link_kib_per_second      = recent_link_kib_per_second;
-        stats_log->prev_tile_media_rate_kib_per_second  = tile_media_rate_kib_per_second;
-        stats_log->prev_tile_fresh_kib_per_second       = tile_fresh_kib_per_second;
-        stats_log->prev_tile_repair_kib_per_second      = tile_repair_kib_per_second;
-        stats_log->prev_video_kib_per_second            = video_kib_per_second;
-        stats_log->prev_control_kib_per_second          = control_kib_per_second;
-        stats_log->prev_audio_required_kib_per_second   = audio_required_kib_per_second;
-        stats_log->prev_audio_reserved_kib_per_second   = audio_reserved_kib_per_second;
-        stats_log->prev_audio_cap_kib_per_second        = audio_cap_kib_per_second;
-        stats_log->prev_overhead_kib_per_second         = overhead_kib_per_second;
-        stats_log->prev_tile_width                      = tile_width;
-        stats_log->prev_tile_height                     = tile_height;
-        stats_log->prev_input_channel            = input_channel_connected;
-        stats_log->prev_selection_channel        = selection_channel_connected;
-        stats_log->prev_video_channel            = video_channel_connected;
-        stats_log->prev_video_negotiated         = video_negotiated;
-        stats_log->prev_video_encoder            = video_encoder_available;
-        stats_log->prev_video_mode               = video_mode;
-        stats_log->prev_video_min_dirty_percent  = video_min_dirty_percent;
-        stats_log->prev_video_enter_seconds      = video_enter_seconds;
-        stats_log->prev_video_exit_dirty_percent = video_exit_dirty_percent;
-        stats_log->prev_video_exit_seconds       = video_exit_seconds;
-        stats_log->prev_video_bitrate_kib                   = video_bitrate_kib;
-        stats_log->prev_video_decode_ewma_ns                  = video_decode_ewma_ns;
-        stats_log->prev_video_decode_safe_fps                 = video_decode_safe_fps;
-        stats_log->prev_planned_recovery_resume_video         = planned_recovery_resume_video;
-        stats_log->prev_planned_recovery_source_mode          = planned_recovery_source_mode;
-        stats_log->prev_tile_recovery_framebuffer_generation  = tile_recovery_framebuffer_generation;
-        stats_log->prev_tile_recovery_live_damage_deferred    = tile_recovery_live_damage_deferred;
-        stats_log->prev_stream_mode                           = stream_mode;
+        stats_log->have_prev_state                           = true;
+        stats_log->prev_requested_session_fps                = requested_session_fps;
+        stats_log->prev_adaptive_capture_fps                 = adaptive_capture_fps;
+        stats_log->prev_capture_pacing_fps                   = capture_pacing_fps;
+        stats_log->prev_compositor_refresh_hz                = compositor_refresh_hz;
+        stats_log->prev_client_present_cap_fps               = client_present_cap_fps;
+        stats_log->prev_client_render_visible                = client_render_visible;
+        stats_log->prev_safe_link_kib_per_second             = safe_link_kib_per_second;
+        stats_log->prev_recent_link_kib_per_second           = recent_link_kib_per_second;
+        stats_log->prev_tile_media_rate_kib_per_second       = tile_media_rate_kib_per_second;
+        stats_log->prev_tile_fresh_kib_per_second            = tile_fresh_kib_per_second;
+        stats_log->prev_tile_repair_kib_per_second           = tile_repair_kib_per_second;
+        stats_log->prev_video_kib_per_second                 = video_kib_per_second;
+        stats_log->prev_control_kib_per_second               = control_kib_per_second;
+        stats_log->prev_audio_required_kib_per_second        = audio_required_kib_per_second;
+        stats_log->prev_audio_reserved_kib_per_second        = audio_reserved_kib_per_second;
+        stats_log->prev_audio_cap_kib_per_second             = audio_cap_kib_per_second;
+        stats_log->prev_overhead_kib_per_second              = overhead_kib_per_second;
+        stats_log->prev_tile_width                           = tile_width;
+        stats_log->prev_tile_height                          = tile_height;
+        stats_log->prev_input_channel                        = input_channel_connected;
+        stats_log->prev_selection_channel                    = selection_channel_connected;
+        stats_log->prev_video_channel                        = video_channel_connected;
+        stats_log->prev_video_negotiated                     = video_negotiated;
+        stats_log->prev_video_encoder                        = video_encoder_available;
+        stats_log->prev_video_mode                           = video_mode;
+        stats_log->prev_video_min_dirty_percent              = video_min_dirty_percent;
+        stats_log->prev_video_enter_seconds                  = video_enter_seconds;
+        stats_log->prev_video_exit_dirty_percent             = video_exit_dirty_percent;
+        stats_log->prev_video_exit_seconds                   = video_exit_seconds;
+        stats_log->prev_video_bitrate_kib                    = video_bitrate_kib;
+        stats_log->prev_video_decode_ewma_ns                 = video_decode_ewma_ns;
+        stats_log->prev_video_decode_safe_fps                = video_decode_safe_fps;
+        stats_log->prev_planned_recovery_resume_video        = planned_recovery_resume_video;
+        stats_log->prev_planned_recovery_source_mode         = planned_recovery_source_mode;
+        stats_log->prev_tile_recovery_framebuffer_generation = tile_recovery_framebuffer_generation;
+        stats_log->prev_tile_recovery_live_damage_deferred   = tile_recovery_live_damage_deferred;
+        stats_log->prev_stream_mode                          = stream_mode;
     }
 
     bool stream_mode_activity = s.stream_mode_full_refresh_samples != 0 || s.stream_mode_bootstrap_suppressed_samples != 0 ||
@@ -653,15 +650,13 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         const double   estimated_full_frame_mib = wire_avg_bytes * total_tiles / 1024.0 / 1024.0;
         const double   estimated_budget_fps =
             wire_avg_bytes > 0.0 ? ((double)tile_fresh_kib_per_second * 1024.0) / (wire_avg_bytes * total_tiles) : 0.0;
-        const uint32_t fallback_wire_per_base =
-            WD_BASE_TILE_WIDTH * WD_BASE_TILE_HEIGHT * WD_BYTES_PER_PIXEL + WD_UDP_TILE_HEADER_MAX_SIZE;
+        const uint32_t fallback_wire_per_base = WD_BASE_TILE_WIDTH * WD_BASE_TILE_HEIGHT * WD_BYTES_PER_PIXEL + WD_UDP_TILE_HEADER_MAX_SIZE;
         const uint64_t predicted_fresh_bytes_per_second = wd_tile_estimate_demand_bytes_per_second(
             s.stream_mode_frame_samples, s.stream_mode_dirty_coverage_per_mille_sum, s.tile_choice_chosen_wire_sum,
             s.tile_choice_covered_base_tiles, server->total_tiles, requested_session_fps, fallback_wire_per_base);
-        const double predicted_fresh_budget_pct = tile_fresh_kib_per_second != 0
-                                                      ? (double)predicted_fresh_bytes_per_second * 100.0 /
-                                                            ((double)tile_fresh_kib_per_second * 1024.0)
-                                                      : 0.0;
+        const double predicted_fresh_budget_pct =
+            tile_fresh_kib_per_second != 0 ? (double)predicted_fresh_bytes_per_second * 100.0 / ((double)tile_fresh_kib_per_second * 1024.0)
+                                           : 0.0;
 
         WD_LOG_STATS(
             "stream-mode/interval: capture_samples=%llu changed_samples=%llu full_refresh_samples=%llu bootstrap_suppressed=%llu "
@@ -674,8 +669,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             dirty_avg_pct, dirty_peak_pct, pending_avg_pct, pending_peak_pct, (unsigned long long)s.stream_mode_budget_pressure_frames,
             (unsigned long long)s.stream_mode_full_refresh_budget_pressure_frames, budget_pressure_pct, wd_video_mode_name(video_mode),
             (unsigned)video_min_dirty_percent, (unsigned)video_enter_seconds, (unsigned)video_exit_dirty_percent,
-            (unsigned)video_exit_seconds, estimated_full_frame_mib, estimated_budget_fps,
-            (double)predicted_fresh_bytes_per_second / 1024.0, predicted_fresh_budget_pct);
+            (unsigned)video_exit_seconds, estimated_full_frame_mib, estimated_budget_fps, (double)predicted_fresh_bytes_per_second / 1024.0,
+            predicted_fresh_budget_pct);
     }
 
     bool video_activity =
@@ -684,9 +679,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         s.udp_async_send_failed != 0 || s.udp_async_queued != 0 || s.udp_async_completed != 0 || s.udp_async_transport_failed != 0 ||
         s.udp_async_sqe_exhausted != 0 || s.tile_choice_compressed != 0 || s.tile_choice_uncompressed != 0 || s.compression_attempts != 0 ||
         s.compression_entropy_skips != 0 || s.compression_adaptive_skips != 0 || s.compression_nonwins != 0 ||
-        s.compression_forced_choices != 0 || s.candidate_prediction_evaluations != 0 ||
-        s.candidate_prediction_skips != 0 || s.candidate_prediction_probes != 0 ||
-        s.dirty_queue_age_samples != 0 || s.retx_queue_age_samples != 0 ||
+        s.compression_forced_choices != 0 || s.candidate_prediction_evaluations != 0 || s.candidate_prediction_skips != 0 ||
+        s.candidate_prediction_probes != 0 || s.dirty_queue_age_samples != 0 || s.retx_queue_age_samples != 0 ||
         s.dirty_region_probes != 0 || s.dirty_region_hits != 0 || s.dirty_budget_blocked != 0 || s.partial_tile_sends != 0 ||
         s.dirty_detect_ns != 0 || s.framebuffer_diff_candidates != 0 || s.dirty_region_select_ns != 0 || s.tile_encode_ns != 0 ||
         s.summary_build_ns != 0 || s.udp_send_ns != 0 || s.encode_jobs_submitted != 0 || s.encode_jobs_completed != 0 ||
@@ -698,7 +692,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             "tile-stream/interval: dirty=%llu stale_skip=%llu udp_tiles=%llu fresh=%llu retx=%llu pkts=%llu kib=%.1f "
             "fresh_kib=%.1f repair_kib=%.1f wire_avg_bytes=%.1f "
             "comp_sent=%llu uncomp_sent=%llu comp_payload_avg_bytes=%.1f uncomp_payload_avg_bytes=%.1f choice_comp=%llu choice_uncomp=%llu "
-            "choice_comp_payload_avg_bytes=%.1f choice_raw_payload_avg_bytes=%.1f choice_comp_wire_avg_bytes=%.1f choice_uncomp_wire_avg_bytes=%.1f "
+            "choice_comp_payload_avg_bytes=%.1f choice_raw_payload_avg_bytes=%.1f choice_comp_wire_avg_bytes=%.1f "
+            "choice_uncomp_wire_avg_bytes=%.1f "
             "choice_chosen_wire_avg_bytes=%.1f choice_saved_kib=%.1f pressure_drops=%llu async_queued=%llu async_completed=%llu "
             "async_failed=%llu async_transport_failed=%llu async_fallback=%llu async_inflight_max=%llu submit_calls=%llu "
             "partial_submits=%llu pkts_per_submit=%.2f zstd_mode=%s zstd_attempts=%llu zstd_wins=%llu zstd_nonwins=%llu zstd_forced=%llu "
@@ -706,17 +701,17 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             "predict_skip_pct=%.1f predict_probe_pct=%.1f zstd_total_ms=%.2f zstd_saved_kib=%.1f "
             "dirty_q_avg_ms=%.2f retx_q_avg_ms=%.2f "
             "dirty_region_probes=%llu dirty_region_hits=%llu dirty_budget_blocked=%llu dirty_budget_blocked_full_refresh=%llu "
-            "partial_tiles=%llu partial_pkts=%llu detect_total_ms=%.2f diff_candidates=%llu diff_changed=%llu diff_unchanged=%llu diff_full=%llu "
+            "partial_tiles=%llu partial_pkts=%llu detect_total_ms=%.2f diff_candidates=%llu diff_changed=%llu diff_unchanged=%llu "
+            "diff_full=%llu "
             "diff_total_ms=%.2f region_pick_total_ms=%.2f encode_total_ms=%.2f udp_send_total_ms=%.2f summary_total_ms=%.2f "
             "tile_sizes=128x64:%llu,64x64:%llu,32x32:%llu,16x16:%llu encode_jobs=%llu/%llu stale=%llu encode_wait_total_ms=%.2f "
             "encode_worker_total_ms=%.2f encode_batches=%llu encode_batch_peak=%llu encode_workers_avg=%.1f encode_wakeups=%llu "
             "completion_q_avg=%.2f completion_q_peak=%llu completion_push_fail=%llu",
             (unsigned long long)s.dirty_tiles, (unsigned long long)s.dirty_tiles_stale_skipped, (unsigned long long)s.udp_tiles_sent,
             (unsigned long long)s.udp_fresh_tiles_sent, (unsigned long long)s.udp_retx_tiles_sent, (unsigned long long)s.udp_packets_sent,
-            (double)s.udp_bytes_sent / 1024.0, (double)s.udp_fresh_bytes_sent / 1024.0,
-            (double)s.udp_retx_bytes_sent / 1024.0,
-            s.udp_tiles_sent ? (double)s.udp_bytes_sent / (double)s.udp_tiles_sent : 0.0,
-            (unsigned long long)s.udp_compressed_tiles_sent, (unsigned long long)s.udp_uncompressed_tiles_sent,
+            (double)s.udp_bytes_sent / 1024.0, (double)s.udp_fresh_bytes_sent / 1024.0, (double)s.udp_retx_bytes_sent / 1024.0,
+            s.udp_tiles_sent ? (double)s.udp_bytes_sent / (double)s.udp_tiles_sent : 0.0, (unsigned long long)s.udp_compressed_tiles_sent,
+            (unsigned long long)s.udp_uncompressed_tiles_sent,
             s.udp_compressed_tiles_sent ? (double)s.udp_compressed_tile_bytes_sent / (double)s.udp_compressed_tiles_sent : 0.0,
             s.udp_uncompressed_tiles_sent ? (double)s.udp_uncompressed_tile_bytes_sent / (double)s.udp_uncompressed_tiles_sent : 0.0,
             (unsigned long long)s.tile_choice_compressed, (unsigned long long)s.tile_choice_uncompressed,
@@ -736,16 +731,13 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             (unsigned long long)s.compression_forced_choices, (unsigned long long)s.compression_entropy_skips,
             (unsigned long long)s.compression_adaptive_skips, (unsigned long long)s.candidate_prediction_evaluations,
             (unsigned long long)s.candidate_prediction_skips, (unsigned long long)s.candidate_prediction_probes,
-            s.candidate_prediction_evaluations
-                ? (double)s.candidate_prediction_skips * 100.0 / (double)s.candidate_prediction_evaluations
-                : 0.0,
-            s.candidate_prediction_evaluations
-                ? (double)s.candidate_prediction_probes * 100.0 / (double)s.candidate_prediction_evaluations
-                : 0.0,
-            (double)s.compression_ns / 1000000.0,
-            (double)s.compression_saved_wire_bytes / 1024.0, wd_avg_ms(s.dirty_queue_age_sum_ns, s.dirty_queue_age_samples),
-            wd_avg_ms(s.retx_queue_age_sum_ns, s.retx_queue_age_samples), (unsigned long long)s.dirty_region_probes,
-            (unsigned long long)s.dirty_region_hits, (unsigned long long)s.dirty_budget_blocked,
+            s.candidate_prediction_evaluations ? (double)s.candidate_prediction_skips * 100.0 / (double)s.candidate_prediction_evaluations
+                                               : 0.0,
+            s.candidate_prediction_evaluations ? (double)s.candidate_prediction_probes * 100.0 / (double)s.candidate_prediction_evaluations
+                                               : 0.0,
+            (double)s.compression_ns / 1000000.0, (double)s.compression_saved_wire_bytes / 1024.0,
+            wd_avg_ms(s.dirty_queue_age_sum_ns, s.dirty_queue_age_samples), wd_avg_ms(s.retx_queue_age_sum_ns, s.retx_queue_age_samples),
+            (unsigned long long)s.dirty_region_probes, (unsigned long long)s.dirty_region_hits, (unsigned long long)s.dirty_budget_blocked,
             (unsigned long long)s.dirty_budget_blocked_full_refresh, (unsigned long long)s.partial_tile_sends,
             (unsigned long long)s.partial_tile_packets_sent, (double)s.dirty_detect_ns / 1000000.0,
             (unsigned long long)s.framebuffer_diff_candidates, (unsigned long long)s.framebuffer_diff_changed,
@@ -758,11 +750,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             (double)s.encode_worker_ns / 1000000.0, (unsigned long long)s.encode_batches, (unsigned long long)s.encode_batch_jobs_peak,
             s.encode_batches ? (double)s.encode_worker_threads / (double)s.encode_batches : 0.0,
             (unsigned long long)s.encode_thread_wakeups,
-            s.encode_completion_depth_samples
-                ? (double)s.encode_completion_depth_sum / (double)s.encode_completion_depth_samples
-                : 0.0,
-            (unsigned long long)s.encode_completion_depth_peak,
-            (unsigned long long)s.encode_completion_push_failures);
+            s.encode_completion_depth_samples ? (double)s.encode_completion_depth_sum / (double)s.encode_completion_depth_samples : 0.0,
+            (unsigned long long)s.encode_completion_depth_peak, (unsigned long long)s.encode_completion_push_failures);
     }
 
     if (s.server_frame_timer_samples != 0 || s.server_render_readback_samples != 0)
@@ -782,8 +771,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     }
 
     if (s.compositor_capture.x11_surface_commits || s.compositor_capture.x11_maps || s.compositor_capture.x11_unmaps ||
-        s.compositor_capture.x11_configures || s.compositor_capture.texture_read_calls ||
-        s.compositor_capture.scene_build_calls || s.compositor_capture.buffer_data_fallbacks)
+        s.compositor_capture.x11_configures || s.compositor_capture.texture_read_calls || s.compositor_capture.scene_build_calls ||
+        s.compositor_capture.buffer_data_fallbacks)
     {
         WD_LOG_STATS(
             "compositor-capture/interval: x11_surface_commits=%llu x11_committed_bounds_mpix=%.2f "
@@ -792,19 +781,19 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             "scene_build_calls=%llu scene_build_avg_ms=%.2f texture_read_calls=%llu "
             "texture_read_area_mpix=%.2f texture_read_avg_ms=%.2f "
             "texture_read_failures=%llu buffer_data_fallbacks=%llu",
-            (unsigned long long)s.compositor_capture.x11_surface_commits,
-            (double)s.compositor_capture.x11_commit_bounds_pixels / 1000000.0,
+            (unsigned long long)s.compositor_capture.x11_surface_commits, (double)s.compositor_capture.x11_commit_bounds_pixels / 1000000.0,
             (unsigned long long)s.compositor_capture.x11_maps, (unsigned long long)s.compositor_capture.x11_unmaps,
-            (unsigned long long)s.compositor_capture.x11_configures,
-            (unsigned long long)s.compositor_capture.x11_decoration_layout_updates,
+            (unsigned long long)s.compositor_capture.x11_configures, (unsigned long long)s.compositor_capture.x11_decoration_layout_updates,
             (unsigned long long)s.compositor_capture.x11_decoration_layout_reused,
             (unsigned long long)s.compositor_capture.scene_build_calls,
-            s.compositor_capture.scene_build_calls ? (double)s.compositor_capture.scene_build_ns / (double)s.compositor_capture.scene_build_calls / 1000000.0 : 0.0,
-            (unsigned long long)s.compositor_capture.texture_read_calls,
-            (double)s.compositor_capture.texture_read_pixels / 1000000.0,
-            s.compositor_capture.texture_read_calls ? (double)s.compositor_capture.texture_read_ns / (double)s.compositor_capture.texture_read_calls / 1000000.0 : 0.0,
-            (unsigned long long)s.compositor_capture.texture_read_failures,
-            (unsigned long long)s.compositor_capture.buffer_data_fallbacks);
+            s.compositor_capture.scene_build_calls
+                ? (double)s.compositor_capture.scene_build_ns / (double)s.compositor_capture.scene_build_calls / 1000000.0
+                : 0.0,
+            (unsigned long long)s.compositor_capture.texture_read_calls, (double)s.compositor_capture.texture_read_pixels / 1000000.0,
+            s.compositor_capture.texture_read_calls
+                ? (double)s.compositor_capture.texture_read_ns / (double)s.compositor_capture.texture_read_calls / 1000000.0
+                : 0.0,
+            (unsigned long long)s.compositor_capture.texture_read_failures, (unsigned long long)s.compositor_capture.buffer_data_fallbacks);
     }
 
     bool video_stream_activity = s.video_frames_published != 0 || s.video_frames_superseded != 0 || s.video_worker_stale_drops != 0 ||
@@ -820,12 +809,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      "preflight_unavailable=%llu preflight_pending_send=%llu "
                      "publish_pending_send=%llu published=%llu admission_pct=%.1f "
                      "considered_fps=%.2f",
-                     (unsigned long long)s.video_snapshot_considered,
-                     (unsigned long long)s.video_snapshot_preflight_accepted,
-                     (unsigned long long)s.video_snapshot_unavailable,
-                     (unsigned long long)s.video_snapshot_pending_send,
-                     (unsigned long long)s.video_snapshot_publish_pending_send,
-                     (unsigned long long)s.video_frames_published,
+                     (unsigned long long)s.video_snapshot_considered, (unsigned long long)s.video_snapshot_preflight_accepted,
+                     (unsigned long long)s.video_snapshot_unavailable, (unsigned long long)s.video_snapshot_pending_send,
+                     (unsigned long long)s.video_snapshot_publish_pending_send, (unsigned long long)s.video_frames_published,
                      wd_video_snapshot_admission_percent(s.video_snapshot_preflight_accepted, s.video_snapshot_considered),
                      wd_video_rate_per_sec(s.video_snapshot_considered, video_observation_elapsed_ns));
         WD_LOG_STATS("video-cadence/interval: elapsed_s=%.3f readbacks_fps=%.2f snapshots_fps=%.2f "
@@ -842,17 +828,14 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      wd_video_payload_mbit_per_sec(s.video_tcp_bytes_tx, video_observation_elapsed_ns),
                      wd_video_rate_per_sec(s.client_video_data_frames_rx, video_observation_elapsed_ns),
                      wd_video_rate_per_sec(s.client_video_frames_decoded, video_observation_elapsed_ns),
-                     wd_video_rate_per_sec(s.client_video_frames_presented, video_observation_elapsed_ns),
-                     (unsigned)adaptive_capture_fps,
-                     (unsigned)wd_video_encoder_nominal_fps(requested_session_fps),
-                     (unsigned)requested_session_fps, (unsigned)capture_pacing_fps,
-                     (unsigned)video_bitrate_kib,
-                     (unsigned long long)s.client_video_decode_queue_drops,
-                     (unsigned long long)s.client_video_queue_overflow_drops,
-                     (unsigned long long)s.frame_rate_downshifts,
+                     wd_video_rate_per_sec(s.client_video_frames_presented, video_observation_elapsed_ns), (unsigned)adaptive_capture_fps,
+                     (unsigned)wd_video_encoder_nominal_fps(requested_session_fps), (unsigned)requested_session_fps,
+                     (unsigned)capture_pacing_fps, (unsigned)video_bitrate_kib, (unsigned long long)s.client_video_decode_queue_drops,
+                     (unsigned long long)s.client_video_queue_overflow_drops, (unsigned long long)s.frame_rate_downshifts,
                      (unsigned long long)s.frame_rate_upshifts);
         WD_LOG_STATS(
-            "video-stream/interval: mode=%s configured_bitrate_kib_per_sec=%u published=%llu superseded=%llu worker_stale=%llu tile_detect_skipped=%llu "
+            "video-stream/interval: mode=%s configured_bitrate_kib_per_sec=%u published=%llu superseded=%llu worker_stale=%llu "
+            "tile_detect_skipped=%llu "
             "publish_copy_avg_ms=%.2f worker_queue_avg_ms=%.2f frame_attempts=%llu frames_tx=%llu keyframe_attempts=%llu keyframes_tx=%llu "
             "control_tx=%llu eos_tx=%llu tcp_kib=%.1f encode_total_ms=%.2f encode_failed=%llu tcp_send_failed=%llu skipped_pending=%llu "
             "resets=%llu resize_resets=%llu",
@@ -868,24 +851,18 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             (unsigned long long)s.video_tcp_send_failed, (unsigned long long)s.video_keyframe_skipped_pending,
             (unsigned long long)s.video_resets, (unsigned long long)s.video_resize_resets);
 
-        if (s.video_gpu_capture_attempts != 0 || s.video_gpu_unavailable_frames != 0 ||
-            s.video_gpu_backoff_frames != 0 || s.video_gpu_encode_attempts != 0)
+        if (s.video_gpu_capture_attempts != 0 || s.video_gpu_unavailable_frames != 0 || s.video_gpu_backoff_frames != 0 ||
+            s.video_gpu_encode_attempts != 0)
         {
             WD_LOG_STATS(
                 "video-gpu/interval: capture_attempts=%llu export_ok=%llu export_failed=%llu ineligible=%llu "
                 "import_unavailable=%llu backoff_frames=%llu encode_attempts=%llu encode_ok=%llu encode_failed=%llu zero_copy_pct=%.1f",
-                (unsigned long long)s.video_gpu_capture_attempts,
-                (unsigned long long)s.video_gpu_export_success,
-                (unsigned long long)s.video_gpu_export_failed,
-                (unsigned long long)s.video_gpu_frame_ineligible,
-                (unsigned long long)s.video_gpu_unavailable_frames,
-                (unsigned long long)s.video_gpu_backoff_frames,
-                (unsigned long long)s.video_gpu_encode_attempts,
-                (unsigned long long)s.video_gpu_encode_success,
+                (unsigned long long)s.video_gpu_capture_attempts, (unsigned long long)s.video_gpu_export_success,
+                (unsigned long long)s.video_gpu_export_failed, (unsigned long long)s.video_gpu_frame_ineligible,
+                (unsigned long long)s.video_gpu_unavailable_frames, (unsigned long long)s.video_gpu_backoff_frames,
+                (unsigned long long)s.video_gpu_encode_attempts, (unsigned long long)s.video_gpu_encode_success,
                 (unsigned long long)s.video_gpu_encode_failed,
-                s.video_gpu_encode_attempts
-                    ? (double)s.video_gpu_encode_success * 100.0 / (double)s.video_gpu_encode_attempts
-                    : 0.0);
+                s.video_gpu_encode_attempts ? (double)s.video_gpu_encode_success * 100.0 / (double)s.video_gpu_encode_attempts : 0.0);
         }
     }
 
@@ -931,10 +908,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      wd_avg_ms(s.client_udp_interarrival_jitter_sum_ns, s.client_udp_interarrival_jitter_samples),
                      (double)s.client_udp_interarrival_max_ns / 1000000.0, (unsigned long long)s.client_render_frames,
                      (unsigned long long)s.client_tile_frames_presented, (unsigned long long)s.client_tile_present_direct,
-                     (unsigned long long)s.client_tile_present_overflow_fallbacks,
-                     (unsigned)s.client_tile_present_queue_depth_max,
-                     wd_avg_ms(s.client_present_sum_ns, s.client_present_samples),
-                     (double)s.client_present_max_ns / 1000000.0, wd_avg_ms(s.client_input_present_sum_ns, s.client_input_present_samples),
+                     (unsigned long long)s.client_tile_present_overflow_fallbacks, (unsigned)s.client_tile_present_queue_depth_max,
+                     wd_avg_ms(s.client_present_sum_ns, s.client_present_samples), (double)s.client_present_max_ns / 1000000.0,
+                     wd_avg_ms(s.client_input_present_sum_ns, s.client_input_present_samples),
                      s.client_lock_wait_samples ? (double)s.client_lock_wait_sum_ns / (double)s.client_lock_wait_samples / 1000.0 : 0.0,
                      (double)s.client_lock_wait_max_ns / 1000.0);
     }
@@ -944,9 +920,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         s.client_video_gpu_present_failures != 0 || s.client_video_gpu_present_fallbacks != 0 || s.client_video_decode_failed != 0 ||
         s.client_video_publish_failed != 0 || s.client_video_control_frames_rx != 0 || s.client_video_invalid_frames_rx != 0 ||
         s.client_video_stale_frames_dropped != 0 || s.client_video_need_keyframe_drops != 0 || s.client_video_decoder_resets != 0 ||
-        s.client_video_queue_depth != 0 || s.client_video_queue_overflow_drops != 0 ||
-        s.client_video_decode_queue_depth != 0 || s.client_video_decode_queue_drops != 0 ||
-        s.client_audio_video_sync_hold_current_ms != 0)
+        s.client_video_queue_depth != 0 || s.client_video_queue_overflow_drops != 0 || s.client_video_decode_queue_depth != 0 ||
+        s.client_video_decode_queue_drops != 0 || s.client_audio_video_sync_hold_current_ms != 0)
     {
         WD_LOG_STATS("client-video/interval: messages=%llu data=%llu decoded=%llu presented=%llu control=%llu invalid=%llu "
                      "stale_drop=%llu kib=%.1f decode_avg_ms=%.2f present_age_avg_ms=%.2f decode_failed=%llu publish_failed=%llu "
@@ -954,21 +929,21 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      "decode_q=%u/%u/%u phase=%u wait_keyframe=%u present_q=%u/%u present_q_overflow=%llu "
                      "oldest_pts_us=%llu av_delta_samples=%lld av_hold_ms=%u/%u",
                      (unsigned long long)s.client_video_messages_rx, (unsigned long long)s.client_video_data_frames_rx,
-                     (unsigned long long)s.client_video_frames_decoded,
-                     (unsigned long long)s.client_video_frames_presented, (unsigned long long)s.client_video_control_frames_rx,
-                     (unsigned long long)s.client_video_invalid_frames_rx, (unsigned long long)s.client_video_stale_frames_dropped,
-                     (double)s.client_video_bytes_rx / 1024.0, wd_avg_ms(s.client_video_decode_sum_ns, s.client_video_decode_samples),
+                     (unsigned long long)s.client_video_frames_decoded, (unsigned long long)s.client_video_frames_presented,
+                     (unsigned long long)s.client_video_control_frames_rx, (unsigned long long)s.client_video_invalid_frames_rx,
+                     (unsigned long long)s.client_video_stale_frames_dropped, (double)s.client_video_bytes_rx / 1024.0,
+                     wd_avg_ms(s.client_video_decode_sum_ns, s.client_video_decode_samples),
                      wd_avg_ms(s.client_video_present_latency_sum_ns, s.client_video_present_latency_samples),
                      (unsigned long long)s.client_video_decode_failed, (unsigned long long)s.client_video_publish_failed,
                      (unsigned long long)s.client_video_need_keyframe_drops, (unsigned long long)s.client_video_decoder_resets,
                      (unsigned long long)s.client_video_last_frame_id_rx, (unsigned long long)s.client_video_last_frame_id_decoded,
-                     (unsigned long long)s.client_video_last_frame_id_presented,
-                     (unsigned)s.client_video_decode_queue_depth, (unsigned)s.client_video_decode_queue_depth_max,
-                     (unsigned)s.client_video_decode_queue_capacity, (unsigned)s.client_video_decoder_phase,
-                     (unsigned)s.client_video_waiting_keyframe, (unsigned)s.client_video_queue_depth,
-                     (unsigned)s.client_video_queue_depth_max, (unsigned long long)s.client_video_queue_overflow_drops,
-                     (unsigned long long)s.client_video_oldest_pts_usec, (long long)s.client_audio_video_delta_samples,
-                     (unsigned)s.client_audio_video_sync_hold_current_ms, (unsigned)s.client_audio_video_sync_hold_max_ms);
+                     (unsigned long long)s.client_video_last_frame_id_presented, (unsigned)s.client_video_decode_queue_depth,
+                     (unsigned)s.client_video_decode_queue_depth_max, (unsigned)s.client_video_decode_queue_capacity,
+                     (unsigned)s.client_video_decoder_phase, (unsigned)s.client_video_waiting_keyframe,
+                     (unsigned)s.client_video_queue_depth, (unsigned)s.client_video_queue_depth_max,
+                     (unsigned long long)s.client_video_queue_overflow_drops, (unsigned long long)s.client_video_oldest_pts_usec,
+                     (long long)s.client_audio_video_delta_samples, (unsigned)s.client_audio_video_sync_hold_current_ms,
+                     (unsigned)s.client_audio_video_sync_hold_max_ms);
     }
 
     const bool audio_stream_running = wd_audio_stream_running(net->audio_stream);
@@ -983,14 +958,12 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      (unsigned long long)s.audio_discontinuities, (unsigned long long)s.audio_encode_failures);
     }
 
-    if (s.client_video_gpu_frames_presented != 0 || s.client_video_gpu_present_failures != 0 ||
-        s.client_video_gpu_present_fallbacks != 0 || s.client_gpu_present_capable_reports != 0)
+    if (s.client_video_gpu_frames_presented != 0 || s.client_video_gpu_present_failures != 0 || s.client_video_gpu_present_fallbacks != 0 ||
+        s.client_gpu_present_capable_reports != 0)
     {
         WD_LOG_STATS("client-gpu-present/interval: frames=%llu failures=%llu fallbacks=%llu capable_reports=%llu incapable_reports=%llu",
-                     (unsigned long long)s.client_video_gpu_frames_presented,
-                     (unsigned long long)s.client_video_gpu_present_failures,
-                     (unsigned long long)s.client_video_gpu_present_fallbacks,
-                     (unsigned long long)s.client_gpu_present_capable_reports,
+                     (unsigned long long)s.client_video_gpu_frames_presented, (unsigned long long)s.client_video_gpu_present_failures,
+                     (unsigned long long)s.client_video_gpu_present_fallbacks, (unsigned long long)s.client_gpu_present_capable_reports,
                      (unsigned long long)s.client_gpu_present_incapable_reports);
     }
 
@@ -1005,9 +978,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      (double)s.client_audio_bytes_rx / 1024.0, (unsigned long long)s.client_audio_decode_failed,
                      (unsigned long long)s.client_audio_discontinuities, (unsigned long long)s.client_audio_late_drops,
                      (unsigned long long)s.client_audio_underflows, (unsigned long long)s.client_audio_video_sync_holds,
-                     (unsigned long long)s.client_audio_video_sync_drops,
-                     (unsigned)s.client_audio_video_sync_hold_current_ms, (unsigned)s.client_audio_video_sync_hold_max_ms,
-                     (unsigned long long)s.client_audio_video_startup_timeouts,
+                     (unsigned long long)s.client_audio_video_sync_drops, (unsigned)s.client_audio_video_sync_hold_current_ms,
+                     (unsigned)s.client_audio_video_sync_hold_max_ms, (unsigned long long)s.client_audio_video_startup_timeouts,
                      (unsigned)s.client_audio_video_startup_hold_ms, (unsigned)s.client_audio_playback_state);
     }
 
@@ -1071,21 +1043,21 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     }
 
     bool compositor_activity = s.xdg_move_invalid_serial != 0 || s.xdg_resize_invalid_serial != 0 || s.popup_explicit_scene_trees != 0 ||
-                               s.popup_explicit_scene_tree_failures != 0 || s.cursor_shape_requests != 0 ||
-                               s.cursor_shape_rejected != 0 || s.cursor_shape_tx != 0 || s.cursor_shape_coalesced != 0 || s.cursor_set_cursor_requests != 0 || s.cursor_set_cursor_rejected != 0 ||
-                               s.cursor_set_cursor_hidden != 0 || s.cursor_set_cursor_fallback != 0;
+                               s.popup_explicit_scene_tree_failures != 0 || s.cursor_shape_requests != 0 || s.cursor_shape_rejected != 0 ||
+                               s.cursor_shape_tx != 0 || s.cursor_shape_coalesced != 0 || s.cursor_set_cursor_requests != 0 ||
+                               s.cursor_set_cursor_rejected != 0 || s.cursor_set_cursor_hidden != 0 || s.cursor_set_cursor_fallback != 0;
     if (compositor_activity)
     {
-        WD_LOG_STATS(
-            "compositor/interval: xdg_move_bad_serial=%llu xdg_resize_bad_serial=%llu popup_scene=%llu popup_scene_fail=%llu cursor_shape=%llu "
-            "cursor_shape_reject=%llu cursor_shape_tx=%llu cursor_shape_coalesced=%llu cursor_set=%llu cursor_reject=%llu cursor_hidden=%llu "
-            "cursor_fallback=%llu",
-            (unsigned long long)s.xdg_move_invalid_serial, (unsigned long long)s.xdg_resize_invalid_serial,
-            (unsigned long long)s.popup_explicit_scene_trees, (unsigned long long)s.popup_explicit_scene_tree_failures,
-            (unsigned long long)s.cursor_shape_requests, (unsigned long long)s.cursor_shape_rejected,
-            (unsigned long long)s.cursor_shape_tx, (unsigned long long)s.cursor_shape_coalesced,
-            (unsigned long long)s.cursor_set_cursor_requests,
-            (unsigned long long)s.cursor_set_cursor_rejected, (unsigned long long)s.cursor_set_cursor_hidden,
-            (unsigned long long)s.cursor_set_cursor_fallback);
+        WD_LOG_STATS("compositor/interval: xdg_move_bad_serial=%llu xdg_resize_bad_serial=%llu popup_scene=%llu popup_scene_fail=%llu "
+                     "cursor_shape=%llu "
+                     "cursor_shape_reject=%llu cursor_shape_tx=%llu cursor_shape_coalesced=%llu cursor_set=%llu cursor_reject=%llu "
+                     "cursor_hidden=%llu "
+                     "cursor_fallback=%llu",
+                     (unsigned long long)s.xdg_move_invalid_serial, (unsigned long long)s.xdg_resize_invalid_serial,
+                     (unsigned long long)s.popup_explicit_scene_trees, (unsigned long long)s.popup_explicit_scene_tree_failures,
+                     (unsigned long long)s.cursor_shape_requests, (unsigned long long)s.cursor_shape_rejected,
+                     (unsigned long long)s.cursor_shape_tx, (unsigned long long)s.cursor_shape_coalesced,
+                     (unsigned long long)s.cursor_set_cursor_requests, (unsigned long long)s.cursor_set_cursor_rejected,
+                     (unsigned long long)s.cursor_set_cursor_hidden, (unsigned long long)s.cursor_set_cursor_fallback);
     }
 }

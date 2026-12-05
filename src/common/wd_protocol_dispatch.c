@@ -4,31 +4,55 @@
 
 #include <stddef.h>
 
-#define WD_FIXED(type, channel, phase, direction, payload_type)                                                                              \
-    {type, #type, channel, phase, direction, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(struct payload_type), 0, sizeof(struct payload_type),          \
+#define WD_FIXED(type, channel, phase, direction, payload_type)                                                                            \
+    {type,                                                                                                                                 \
+     #type,                                                                                                                                \
+     channel,                                                                                                                              \
+     phase,                                                                                                                                \
+     direction,                                                                                                                            \
+     WD_PROTOCOL_PAYLOAD_FIXED,                                                                                                            \
+     sizeof(struct payload_type),                                                                                                          \
+     0,                                                                                                                                    \
+     sizeof(struct payload_type),                                                                                                          \
      sizeof(struct payload_type)}
-#define WD_EMPTY(type, channel, phase, direction)                                                                                            \
-    {type, #type, channel, phase, direction, WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0, 0, 0}
-#define WD_OPAQUE(type, channel, phase, direction, payload_type, maximum)                                                                     \
-    {type, #type, channel, phase, direction, WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(struct payload_type), 0, sizeof(struct payload_type),    \
+#define WD_EMPTY(type, channel, phase, direction) {type, #type, channel, phase, direction, WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0, 0, 0}
+#define WD_OPAQUE(type, channel, phase, direction, payload_type, maximum)                                                                  \
+    {                                                                                                                                      \
+        type,                                                                                                                              \
+        #type,                                                                                                                             \
+        channel,                                                                                                                           \
+        phase,                                                                                                                             \
+        direction,                                                                                                                         \
+        WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL,                                                                                                   \
+        sizeof(struct payload_type),                                                                                                       \
+        0,                                                                                                                                 \
+        sizeof(struct payload_type),                                                                                                       \
+        maximum}
+#define WD_REPEAT(type, channel, phase, direction, header_type, entry_type, maximum)                                                       \
+    {type,                                                                                                                                 \
+     #type,                                                                                                                                \
+     channel,                                                                                                                              \
+     phase,                                                                                                                                \
+     direction,                                                                                                                            \
+     WD_PROTOCOL_PAYLOAD_REPEATED,                                                                                                         \
+     sizeof(struct header_type),                                                                                                           \
+     sizeof(struct entry_type),                                                                                                            \
+     sizeof(struct header_type),                                                                                                           \
      maximum}
-#define WD_REPEAT(type, channel, phase, direction, header_type, entry_type, maximum)                                                          \
-    {type, #type, channel, phase, direction, WD_PROTOCOL_PAYLOAD_REPEATED, sizeof(struct header_type), sizeof(struct entry_type),             \
-     sizeof(struct header_type), maximum}
 
 static const struct wd_protocol_message_descriptor wd_message_descriptors[] = {
     WD_FIXED(WD_MSG_CLIENT_HELLO, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_client_hello_payload),
-    WD_FIXED(WD_MSG_SERVER_CONFIG, WD_PROTOCOL_CHANNEL_CONTROL,
-             WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT, wd_server_config_payload),
-    WD_REPEAT(WD_MSG_TILE_GENERATION_SUMMARY, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
-              WD_PROTOCOL_SERVER_TO_CLIENT, wd_tile_summary_payload_header, wd_tile_generation_entry, WD_TCP_MAX_PAYLOAD_SIZE),
-    WD_REPEAT(WD_MSG_TILE_REPAIR_REQUEST, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
-              WD_PROTOCOL_CLIENT_TO_SERVER, wd_tile_repair_request_payload_header, wd_tile_repair_entry, WD_TCP_MAX_PAYLOAD_SIZE),
-    WD_FIXED(WD_MSG_KEYBOARD_KEY, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_keyboard_event_payload),
-    WD_FIXED(WD_MSG_POINTER_EVENT, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_pointer_event_payload),
+    WD_FIXED(WD_MSG_SERVER_CONFIG, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED,
+             WD_PROTOCOL_SERVER_TO_CLIENT, wd_server_config_payload),
+    WD_REPEAT(WD_MSG_TILE_GENERATION_SUMMARY, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
+              wd_tile_summary_payload_header, wd_tile_generation_entry, WD_TCP_MAX_PAYLOAD_SIZE),
+    WD_REPEAT(WD_MSG_TILE_REPAIR_REQUEST, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+              wd_tile_repair_request_payload_header, wd_tile_repair_entry, WD_TCP_MAX_PAYLOAD_SIZE),
+    WD_FIXED(WD_MSG_KEYBOARD_KEY, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_keyboard_event_payload),
+    WD_FIXED(WD_MSG_POINTER_EVENT, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_pointer_event_payload),
     WD_FIXED(WD_MSG_MTU_PROBE_START, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT,
              wd_mtu_probe_start_payload),
     WD_FIXED(WD_MSG_MTU_PROBE_RESULT, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
@@ -36,13 +60,11 @@ static const struct wd_protocol_message_descriptor wd_message_descriptors[] = {
     WD_OPAQUE(WD_MSG_CLIPBOARD_SET, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
               WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, wd_selection_payload_header,
               sizeof(struct wd_selection_payload_header) + WD_SELECTION_MAX_TEXT_BYTES),
-    WD_EMPTY(WD_MSG_CLIPBOARD_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER),
+    WD_EMPTY(WD_MSG_CLIPBOARD_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER),
     WD_OPAQUE(WD_MSG_PRIMARY_SET, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
               WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, wd_selection_payload_header,
               sizeof(struct wd_selection_payload_header) + WD_SELECTION_MAX_TEXT_BYTES),
-    WD_EMPTY(WD_MSG_PRIMARY_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER),
+    WD_EMPTY(WD_MSG_PRIMARY_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER),
     WD_FIXED(WD_MSG_CURSOR_SHAPE, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
              wd_cursor_shape_payload),
     WD_FIXED(WD_MSG_DISPLAY_RESIZE, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
@@ -51,24 +73,24 @@ static const struct wd_protocol_message_descriptor wd_message_descriptors[] = {
              wd_throughput_probe_start_payload),
     WD_FIXED(WD_MSG_THROUGHPUT_PROBE_RESULT, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_throughput_probe_result_payload),
-    WD_FIXED(WD_MSG_INPUT_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_input_channel_hello_payload),
-    WD_FIXED(WD_MSG_SELECTION_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_selection_channel_hello_payload),
+    WD_FIXED(WD_MSG_INPUT_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_input_channel_hello_payload),
+    WD_FIXED(WD_MSG_SELECTION_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_selection_channel_hello_payload),
     WD_FIXED(WD_MSG_CLIENT_STATS, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_client_stats_payload),
-    WD_FIXED(WD_MSG_LINK_PROBE_PING, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
-             WD_PROTOCOL_SERVER_TO_CLIENT, wd_link_probe_payload),
+    WD_FIXED(WD_MSG_LINK_PROBE_PING, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT,
+             wd_link_probe_payload),
     WD_FIXED(WD_MSG_LINK_PROBE_PONG, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_link_probe_payload),
-    WD_FIXED(WD_MSG_VIDEO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_video_channel_hello_payload),
+    WD_FIXED(WD_MSG_VIDEO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_video_channel_hello_payload),
     WD_OPAQUE(WD_MSG_VIDEO_FRAME, WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
               wd_video_frame_payload_header, sizeof(struct wd_video_frame_payload_header) + WD_VIDEO_FRAME_MAX_PAYLOAD_BYTES),
     WD_FIXED(WD_MSG_CONFIG_APPLIED, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_config_applied_payload),
-    WD_FIXED(WD_MSG_AUDIO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_audio_channel_hello_payload),
+    WD_FIXED(WD_MSG_AUDIO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_audio_channel_hello_payload),
     WD_FIXED(WD_MSG_AUDIO_CONFIG, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
              wd_audio_config_payload),
     WD_OPAQUE(WD_MSG_AUDIO_PACKET, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
@@ -77,10 +99,9 @@ static const struct wd_protocol_message_descriptor wd_message_descriptors[] = {
              wd_video_feedback_payload),
     WD_FIXED(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_launch_command_payload),
-    WD_EMPTY(WD_MSG_CLIPBOARD_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER),
-    WD_FIXED(WD_MSG_PRIMARY_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-             WD_PROTOCOL_CLIENT_TO_SERVER, wd_pointer_event_payload),
+    WD_EMPTY(WD_MSG_CLIPBOARD_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER),
+    WD_FIXED(WD_MSG_PRIMARY_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+             wd_pointer_event_payload),
 };
 
 #undef WD_FIXED
@@ -131,12 +152,11 @@ static bool wd_protocol_route_is_concrete(uint32_t value, uint32_t allowed_mask)
 
 bool wd_protocol_message_allowed(uint16_t message_type, enum wd_protocol_channel channel, enum wd_protocol_phase phase,
                                  enum wd_protocol_direction direction, uint32_t payload_size) {
-    const uint32_t channel_mask = WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_INPUT | WD_PROTOCOL_CHANNEL_SELECTION |
-                                  WD_PROTOCOL_CHANNEL_VIDEO | WD_PROTOCOL_CHANNEL_AUDIO | WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE;
-    const uint32_t phase_mask = WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED;
+    const uint32_t channel_mask   = WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_INPUT | WD_PROTOCOL_CHANNEL_SELECTION |
+                                    WD_PROTOCOL_CHANNEL_VIDEO | WD_PROTOCOL_CHANNEL_AUDIO | WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE;
+    const uint32_t phase_mask     = WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED;
     const uint32_t direction_mask = WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT;
-    if (!wd_protocol_route_is_concrete((uint32_t)channel, channel_mask) ||
-        !wd_protocol_route_is_concrete((uint32_t)phase, phase_mask) ||
+    if (!wd_protocol_route_is_concrete((uint32_t)channel, channel_mask) || !wd_protocol_route_is_concrete((uint32_t)phase, phase_mask) ||
         !wd_protocol_route_is_concrete((uint32_t)direction, direction_mask))
     {
         return false;
@@ -149,12 +169,11 @@ bool wd_protocol_message_allowed(uint16_t message_type, enum wd_protocol_channel
 
 uint32_t wd_protocol_channel_max_payload(enum wd_protocol_channel channel, enum wd_protocol_phase phase,
                                          enum wd_protocol_direction direction) {
-    const uint32_t channel_mask = WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_INPUT | WD_PROTOCOL_CHANNEL_SELECTION |
-                                  WD_PROTOCOL_CHANNEL_VIDEO | WD_PROTOCOL_CHANNEL_AUDIO | WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE;
-    const uint32_t phase_mask = WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED;
+    const uint32_t channel_mask   = WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_INPUT | WD_PROTOCOL_CHANNEL_SELECTION |
+                                    WD_PROTOCOL_CHANNEL_VIDEO | WD_PROTOCOL_CHANNEL_AUDIO | WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE;
+    const uint32_t phase_mask     = WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED;
     const uint32_t direction_mask = WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT;
-    if (!wd_protocol_route_is_concrete((uint32_t)channel, channel_mask) ||
-        !wd_protocol_route_is_concrete((uint32_t)phase, phase_mask) ||
+    if (!wd_protocol_route_is_concrete((uint32_t)channel, channel_mask) || !wd_protocol_route_is_concrete((uint32_t)phase, phase_mask) ||
         !wd_protocol_route_is_concrete((uint32_t)direction, direction_mask))
     {
         return 0;

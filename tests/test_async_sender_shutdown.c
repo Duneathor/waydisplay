@@ -3,8 +3,8 @@
 #include "wd_async_udp.h"
 
 #include <arpa/inet.h>
-#include <stdbool.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,26 +84,25 @@ static int test_tcp_forced_teardown(void) {
     int send_buffer_size = 4096;
     CHECK(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer_size, sizeof(send_buffer_size)) == 0);
 
-    struct completion_probe probe = {0};
-    const uint8_t malformed_payload[32] = {0};
-    CHECK(!wd_async_tcp_send_message_ex(sender, sockets[0], WD_MSG_SERVER_CONFIG, malformed_payload,
-                                        sizeof(malformed_payload), tcp_complete, &probe));
+    struct completion_probe probe                 = {0};
+    const uint8_t           malformed_payload[32] = {0};
+    CHECK(!wd_async_tcp_send_message_ex(sender, sockets[0], WD_MSG_SERVER_CONFIG, malformed_payload, sizeof(malformed_payload),
+                                        tcp_complete, &probe));
     CHECK(probe.calls == 0);
 
     const uint32_t payload_size = (uint32_t)sizeof(struct wd_video_frame_payload_header) + TEST_VIDEO_BYTES;
     uint8_t*       payload      = calloc(1, payload_size);
     CHECK(payload != NULL);
     struct wd_video_frame_payload_header* header = (struct wd_video_frame_payload_header*)payload;
-    header->data_size                             = TEST_VIDEO_BYTES;
+    header->data_size                            = TEST_VIDEO_BYTES;
 
     CHECK(wd_async_tcp_send_message_ex(sender, sockets[0], WD_MSG_VIDEO_FRAME, payload, payload_size, tcp_complete, &probe));
     free(payload);
 
     /* Prepared video messages own their wire buffer through a pending send,
      * including a sender shutdown with an in-flight message ahead of them. */
-    void* prepared_payload = NULL;
-    struct wd_async_tcp_message* prepared = wd_async_tcp_prepare_message(WD_MSG_VIDEO_FRAME, payload_size,
-                                                                         &prepared_payload);
+    void*                        prepared_payload = NULL;
+    struct wd_async_tcp_message* prepared         = wd_async_tcp_prepare_message(WD_MSG_VIDEO_FRAME, payload_size, &prepared_payload);
     CHECK(prepared != NULL && prepared_payload != NULL);
     memset(prepared_payload, 0, payload_size);
     ((struct wd_video_frame_payload_header*)prepared_payload)->data_size = TEST_VIDEO_BYTES;
@@ -111,17 +110,16 @@ static int test_tcp_forced_teardown(void) {
 
     /* An owned payload queued behind the blocked send must retain storage
      * until shutdown removes the message, then release it exactly once. */
-    struct owner_release_probe owner_probe = {0};
-    struct completion_probe   owned_completion = {0};
-    uint8_t*                   owned_bytes = malloc(4096);
+    struct owner_release_probe owner_probe      = {0};
+    struct completion_probe    owned_completion = {0};
+    uint8_t*                   owned_bytes      = malloc(4096);
     CHECK(owned_bytes != NULL);
     memset(owned_bytes, 0x5a, 4096);
     struct wd_buffer* owned = wd_buffer_wrap(owned_bytes, 4096, release_owner, &owner_probe);
     CHECK(owned != NULL);
     struct wd_video_frame_payload_header owned_header = {0};
-    owned_header.data_size = 4096;
-    CHECK(wd_async_tcp_send_owned_message_ex(sender, sockets[0], WD_MSG_VIDEO_FRAME,
-                                             &owned_header, sizeof(owned_header), owned, 0, 4096,
+    owned_header.data_size                            = 4096;
+    CHECK(wd_async_tcp_send_owned_message_ex(sender, sockets[0], WD_MSG_VIDEO_FRAME, &owned_header, sizeof(owned_header), owned, 0, 4096,
                                              tcp_complete, &owned_completion));
     wd_buffer_release(owned);
     CHECK(owner_probe.calls == 0);
@@ -156,7 +154,7 @@ static int test_tcp_teardown_does_not_hit_reused_fd(void) {
     CHECK(setsockopt(old_pair[0], SOL_SOCKET, SO_SNDBUF, &send_buffer_size, sizeof(send_buffer_size)) == 0);
 
     const uint32_t payload_size = (uint32_t)sizeof(struct wd_video_frame_payload_header) + TEST_VIDEO_BYTES;
-    uint8_t* payload = calloc(1, payload_size);
+    uint8_t*       payload      = calloc(1, payload_size);
     CHECK(payload != NULL);
     ((struct wd_video_frame_payload_header*)payload)->data_size = TEST_VIDEO_BYTES;
     CHECK(wd_async_tcp_send_message(sender, old_pair[0], WD_MSG_VIDEO_FRAME, payload, payload_size));
@@ -177,8 +175,8 @@ static int test_tcp_teardown_does_not_hit_reused_fd(void) {
 
     wd_async_tcp_sender_destroy(sender);
 
-    const uint8_t byte = 0xa5;
-    uint8_t received = 0;
+    const uint8_t byte     = 0xa5;
+    uint8_t       received = 0;
     CHECK(send(replacement[0], &byte, 1, MSG_NOSIGNAL) == 1);
     CHECK(recv(replacement[1], &received, 1, MSG_WAITALL) == 1);
     CHECK(received == byte);
@@ -205,16 +203,15 @@ static int test_udp_forced_teardown(void) {
     destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     destination.sin_port        = htons(9);
 
-    const uint8_t              header[8] = {0};
-    struct completion_probe    probe     = {0};
+    const uint8_t              header[8]   = {0};
+    struct completion_probe    probe       = {0};
     struct owner_release_probe owner_probe = {0};
-    uint8_t* owned_bytes = malloc(32);
+    uint8_t*                   owned_bytes = malloc(32);
     CHECK(owned_bytes != NULL);
     memset(owned_bytes, 0xa5, 32);
     struct wd_buffer* owned = wd_buffer_wrap(owned_bytes, 32, release_owner, &owner_probe);
     CHECK(owned != NULL);
-    CHECK(wd_async_udp_send_packet_owned(sender, fd, &destination, header, sizeof(header),
-                                         owned, 8, 16, udp_complete, &probe) ==
+    CHECK(wd_async_udp_send_packet_owned(sender, fd, &destination, header, sizeof(header), owned, 8, 16, udp_complete, &probe) ==
           WD_ASYNC_UDP_SEND_QUEUED);
     wd_buffer_release(owned);
     CHECK(owner_probe.calls == 0);

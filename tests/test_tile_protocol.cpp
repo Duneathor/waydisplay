@@ -31,23 +31,21 @@ void test_protocol_version_and_header_sizes() {
     require(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "correlated tile header size");
 }
 
-
-
 void test_protocol_v1_is_rejected_after_v2_break() {
     int sockets[2] = {-1, -1};
     require(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0, "create protocol-version rejection socket pair");
 
     wd_tcp_header header{};
-    header.magic = WD_TCP_MAGIC;
+    header.magic            = WD_TCP_MAGIC;
     header.protocol_version = 1;
-    header.message_type = WD_MSG_CLIENT_HELLO;
-    header.payload_size = sizeof(wd_client_hello_payload);
+    header.message_type     = WD_MSG_CLIENT_HELLO;
+    header.payload_size     = sizeof(wd_client_hello_payload);
     uint8_t wire_header[WD_TCP_HEADER_WIRE_SIZE]{};
     require(wd_tcp_header_encode(wire_header, &header), "encode legacy v1 header");
     require(wd_send_all(sockets[0], wire_header, sizeof(wire_header)), "send legacy v1 header");
 
-    uint16_t type = 0;
-    uint8_t* payload = nullptr;
+    uint16_t type         = 0;
+    uint8_t* payload      = nullptr;
     uint32_t payload_size = 0;
     require(!wd_recv_tcp_message(sockets[1], &type, &payload, &payload_size),
             "protocol v2 must reject a protocol v1 frame before reading its body");
@@ -57,8 +55,7 @@ void test_protocol_v1_is_rejected_after_v2_break() {
     close(sockets[1]);
 }
 
-template <typename T>
-void require_fixed_wire_layout(uint16_t message_type, const T& source, const char* message) {
+template <typename T> void require_fixed_wire_layout(uint16_t message_type, const T& source, const char* message) {
     uint32_t wire_size = 0;
     require(wd_protocol_payload_wire_size(message_type, &source, sizeof(source), &wire_size), message);
     require(wire_size == sizeof(source), "fixed wire size should match the packed protocol-v2 structure");
@@ -73,8 +70,7 @@ void test_protocol_v2_native_wire_layout() {
     header.payload_size     = 0x12345678u;
     uint8_t wire_header[WD_TCP_HEADER_WIRE_SIZE]{};
     require(wd_tcp_header_encode(wire_header, &header), "TCP header should encode");
-    const uint8_t expected_header[WD_TCP_HEADER_WIRE_SIZE] = {0x57, 0x44, 0x43, 0x54, 0x02, 0x00,
-                                                              0x02, 0x00, 0x78, 0x56, 0x34, 0x12};
+    const uint8_t expected_header[WD_TCP_HEADER_WIRE_SIZE] = {0x57, 0x44, 0x43, 0x54, 0x02, 0x00, 0x02, 0x00, 0x78, 0x56, 0x34, 0x12};
     require(std::memcmp(wire_header, expected_header, sizeof(expected_header)) == 0,
             "TCP header should use the documented little-endian layout");
     wd_tcp_header decoded_header{};
@@ -84,16 +80,16 @@ void test_protocol_v2_native_wire_layout() {
             "TCP header fields should round trip");
 
     wd_input_channel_hello_payload input_hello{};
-    input_hello.session_id       = 0x7au;
-    input_hello.connection_token = 0x0102030405060708ull;
+    input_hello.session_id                                  = 0x7au;
+    input_hello.connection_token                            = 0x0102030405060708ull;
     const uint8_t expected_input_hello[sizeof(input_hello)] = {0x7a, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
     require(std::memcmp(&input_hello, expected_input_hello, sizeof(input_hello)) == 0,
             "packed input-channel hello should match the protocol-v2 golden bytes");
 
     wd_config_applied_payload applied{};
-    applied.session_id       = 0x11u;
-    applied.connection_token = 0x1122334455667788ull;
-    applied.config_epoch     = 0x0102030405060708ull;
+    applied.session_id                              = 0x11u;
+    applied.connection_token                        = 0x1122334455667788ull;
+    applied.config_epoch                            = 0x0102030405060708ull;
     const uint8_t expected_applied[sizeof(applied)] = {0x11, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
                                                        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
     require(std::memcmp(&applied, expected_applied, sizeof(applied)) == 0,
@@ -123,21 +119,19 @@ void test_protocol_v2_native_wire_layout() {
     std::array<uint8_t, sizeof(wd_tile_summary_payload_header) + 2 * sizeof(wd_tile_generation_entry)> summary{};
     auto* summary_header       = reinterpret_cast<wd_tile_summary_payload_header*>(summary.data());
     summary_header->tile_count = 2;
-    auto* summary_entries = reinterpret_cast<wd_tile_generation_entry*>(summary.data() + sizeof(*summary_header));
-    summary_entries[0]    = {1, 0x0102030405060708ull};
-    summary_entries[1]    = {2, 9};
-    uint32_t wire_size = 0;
+    auto* summary_entries      = reinterpret_cast<wd_tile_generation_entry*>(summary.data() + sizeof(*summary_header));
+    summary_entries[0]         = {1, 0x0102030405060708ull};
+    summary_entries[1]         = {2, 9};
+    uint32_t wire_size         = 0;
     require(wd_protocol_payload_wire_size(WD_MSG_TILE_GENERATION_SUMMARY, summary.data(), summary.size(), &wire_size),
             "summary wire layout should accept repeated entries");
-    require(wire_size == summary.size() &&
-                wd_protocol_payload_validate(WD_MSG_TILE_GENERATION_SUMMARY, summary.data(), summary.size()),
+    require(wire_size == summary.size() && wd_protocol_payload_validate(WD_MSG_TILE_GENERATION_SUMMARY, summary.data(), summary.size()),
             "summary wire layout should preserve repeated entries in place");
-    require(!wd_protocol_payload_size_is_valid(WD_MSG_TILE_GENERATION_SUMMARY,
-                                                    sizeof(wd_tile_summary_payload_header) + 1u),
+    require(!wd_protocol_payload_size_is_valid(WD_MSG_TILE_GENERATION_SUMMARY, sizeof(wd_tile_summary_payload_header) + 1u),
             "summary dispatch metadata should reject a partial repeated entry");
 
     std::array<uint8_t, sizeof(wd_selection_payload_header) + 4> selection{};
-    auto* selection_header     = reinterpret_cast<wd_selection_payload_header*>(selection.data());
+    auto* selection_header      = reinterpret_cast<wd_selection_payload_header*>(selection.data());
     selection_header->mime_type = WD_SELECTION_MIME_TEXT_UTF8;
     selection_header->data_size = 4;
     std::memcpy(selection.data() + sizeof(*selection_header), "test", 4);
@@ -153,16 +147,36 @@ void test_protocol_v2_native_wire_layout() {
 
 void test_typed_protocol_dispatch() {
     const uint16_t message_types[] = {
-        WD_MSG_CLIENT_HELLO,           WD_MSG_SERVER_CONFIG,          WD_MSG_TILE_GENERATION_SUMMARY,
-        WD_MSG_TILE_REPAIR_REQUEST,    WD_MSG_KEYBOARD_KEY,           WD_MSG_POINTER_EVENT,
-        WD_MSG_MTU_PROBE_START,        WD_MSG_MTU_PROBE_RESULT,       WD_MSG_CLIPBOARD_SET,
-        WD_MSG_CLIPBOARD_REQUEST,      WD_MSG_PRIMARY_SET,            WD_MSG_PRIMARY_REQUEST,
-        WD_MSG_CURSOR_SHAPE,           WD_MSG_DISPLAY_RESIZE,         WD_MSG_THROUGHPUT_PROBE_START,
-        WD_MSG_THROUGHPUT_PROBE_RESULT, WD_MSG_INPUT_CHANNEL_HELLO,    WD_MSG_SELECTION_CHANNEL_HELLO,
-        WD_MSG_CLIENT_STATS,           WD_MSG_LINK_PROBE_PING,        WD_MSG_LINK_PROBE_PONG,
-        WD_MSG_VIDEO_CHANNEL_HELLO,    WD_MSG_VIDEO_FRAME,            WD_MSG_CONFIG_APPLIED,
-        WD_MSG_AUDIO_CHANNEL_HELLO,    WD_MSG_AUDIO_CONFIG,           WD_MSG_AUDIO_PACKET,
-        WD_MSG_VIDEO_FEEDBACK,         WD_MSG_LAUNCH_COMMAND,          WD_MSG_CLIPBOARD_PASTE,
+        WD_MSG_CLIENT_HELLO,
+        WD_MSG_SERVER_CONFIG,
+        WD_MSG_TILE_GENERATION_SUMMARY,
+        WD_MSG_TILE_REPAIR_REQUEST,
+        WD_MSG_KEYBOARD_KEY,
+        WD_MSG_POINTER_EVENT,
+        WD_MSG_MTU_PROBE_START,
+        WD_MSG_MTU_PROBE_RESULT,
+        WD_MSG_CLIPBOARD_SET,
+        WD_MSG_CLIPBOARD_REQUEST,
+        WD_MSG_PRIMARY_SET,
+        WD_MSG_PRIMARY_REQUEST,
+        WD_MSG_CURSOR_SHAPE,
+        WD_MSG_DISPLAY_RESIZE,
+        WD_MSG_THROUGHPUT_PROBE_START,
+        WD_MSG_THROUGHPUT_PROBE_RESULT,
+        WD_MSG_INPUT_CHANNEL_HELLO,
+        WD_MSG_SELECTION_CHANNEL_HELLO,
+        WD_MSG_CLIENT_STATS,
+        WD_MSG_LINK_PROBE_PING,
+        WD_MSG_LINK_PROBE_PONG,
+        WD_MSG_VIDEO_CHANNEL_HELLO,
+        WD_MSG_VIDEO_FRAME,
+        WD_MSG_CONFIG_APPLIED,
+        WD_MSG_AUDIO_CHANNEL_HELLO,
+        WD_MSG_AUDIO_CONFIG,
+        WD_MSG_AUDIO_PACKET,
+        WD_MSG_VIDEO_FEEDBACK,
+        WD_MSG_LAUNCH_COMMAND,
+        WD_MSG_CLIPBOARD_PASTE,
         WD_MSG_PRIMARY_PASTE,
     };
     for (const uint16_t message_type : message_types)
@@ -218,8 +232,7 @@ void test_typed_protocol_dispatch() {
                                          WD_PROTOCOL_SERVER_TO_CLIENT,
                                          sizeof(wd_audio_packet_payload_header) + WD_AUDIO_PACKET_MAX_PAYLOAD_BYTES + 1u),
             "audio payloads above the channel cap should be rejected");
-    require(wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED,
-                                            WD_PROTOCOL_SERVER_TO_CLIENT) ==
+    require(wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT) ==
                 sizeof(wd_video_frame_payload_header) + WD_VIDEO_FRAME_MAX_PAYLOAD_BYTES,
             "video channel limit should come from the dispatch table");
     require(wd_protocol_message_descriptor_find(0x7fffu) == nullptr, "unknown message should not have a dispatch descriptor");
@@ -631,7 +644,6 @@ void test_channel_specific_tcp_payload_limits() {
     close(sockets[1]);
 }
 
-
 void test_tcp_rejects_invalid_header_shape_before_body() {
     const uint16_t message_types[] = {WD_MSG_MTU_PROBE_START, UINT16_MAX};
     for (uint16_t message_type : message_types)
@@ -665,9 +677,9 @@ void test_tcp_rejects_invalid_header_shape_before_body() {
             }
             else
             {
-                uint16_t type = 0;
+                uint16_t type    = 0;
                 uint8_t* payload = nullptr;
-                uint32_t size = 0;
+                uint32_t size    = 0;
                 require(!wd_recv_tcp_message_limited(sockets[1], 64, &type, &payload, &size),
                         "blocking reader should reject invalid shape at header boundary");
                 require(payload == nullptr && size == 0, "invalid receive must clear outputs");
@@ -681,7 +693,6 @@ void test_tcp_rejects_invalid_header_shape_before_body() {
         }
     }
 }
-
 
 void test_incremental_tcp_reader() {
     int sockets[2] = {-1, -1};

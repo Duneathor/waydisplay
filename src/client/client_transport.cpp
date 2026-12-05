@@ -1,13 +1,13 @@
 #include "client_transport.hpp"
 
 #include "client_async_tcp.hpp"
-#include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_net.h"
 #include "waydisplay/wd_protocol.h"
-#include "waydisplay/wd_time.h"
 #include "waydisplay/wd_tcp_connect.h"
+#include "waydisplay/wd_time.h"
 
 #include <arpa/inet.h>
 #include <cstddef>
@@ -94,7 +94,7 @@ void log_udp_endpoint(const ClientState& state) {
 
 bool configure_connected_tcp_socket(int fd, const char* label) {
     const char* socket_label = label ? label : "TCP socket";
-    const int yes = 1;
+    const int   yes          = 1;
 
     if (::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) != 0)
     {
@@ -173,7 +173,8 @@ size_t client_async_udp_packet_bytes(const wd_server_config_payload& config) {
 
 ClientAsyncUdpReceiver* create_client_udp_receiver(ClientState& state, const wd_server_config_payload& config) {
     const size_t            packet_bytes = client_async_udp_packet_bytes(config);
-    ClientAsyncUdpReceiver* receiver     = client_async_udp_receiver_create(state.session.transport.udp_fd, WD_CLIENT_UDP_RX_RING_ENTRIES, packet_bytes);
+    ClientAsyncUdpReceiver* receiver =
+        client_async_udp_receiver_create(state.session.transport.udp_fd, WD_CLIENT_UDP_RX_RING_ENTRIES, packet_bytes);
     if (!receiver) [[unlikely]]
     {
         WD_LOG_ERROR("failed to create io_uring UDP receiver");
@@ -239,47 +240,57 @@ void destroy_client_udp_receiver(ClientState& state) {
 }
 
 static int channel_fd(const ClientState& state, ClientTcpChannel channel) {
-    switch (channel) {
-    case ClientTcpChannel::Control: return state.session.transport.control_fd;
-    case ClientTcpChannel::Input: return state.session.transport.input_fd;
-    case ClientTcpChannel::Selection: return state.session.transport.selection_fd;
+    switch (channel)
+    {
+    case ClientTcpChannel::Control:
+        return state.session.transport.control_fd;
+    case ClientTcpChannel::Input:
+        return state.session.transport.input_fd;
+    case ClientTcpChannel::Selection:
+        return state.session.transport.selection_fd;
     }
     return -1;
 }
 
 static ClientAsyncTcpSender* channel_sender(const ClientState& state, ClientTcpChannel channel) {
-    switch (channel) {
-    case ClientTcpChannel::Control: return state.session.control_tcp_sender;
-    case ClientTcpChannel::Input: return state.session.input_tcp_sender;
-    case ClientTcpChannel::Selection: return state.session.selection_tcp_sender;
+    switch (channel)
+    {
+    case ClientTcpChannel::Control:
+        return state.session.control_tcp_sender;
+    case ClientTcpChannel::Input:
+        return state.session.input_tcp_sender;
+    case ClientTcpChannel::Selection:
+        return state.session.selection_tcp_sender;
     }
     return nullptr;
 }
 
 bool client_tcp_channel_available(const ClientState& state, ClientTcpChannel channel) {
-    if (state.session.secure) {
+    if (state.session.secure)
+    {
         return channel_sender(state, channel) &&
-            (channel != ClientTcpChannel::Selection || state.session.selection_tcp_connected.load(std::memory_order_acquire));
+               (channel != ClientTcpChannel::Selection || state.session.selection_tcp_connected.load(std::memory_order_acquire));
     }
     return channel_fd(state, channel) >= 0;
 }
 
-ClientAsyncTcpSendResult client_try_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel,
-    uint16_t message_type, const void* payload, uint32_t payload_size) {
-    if (!client_tcp_channel_available(state, channel)) return ClientAsyncTcpSendResult::Failed;
+ClientAsyncTcpSendResult client_try_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel, uint16_t message_type,
+                                                            const void* payload, uint32_t payload_size) {
+    if (!client_tcp_channel_available(state, channel))
+        return ClientAsyncTcpSendResult::Failed;
     ClientAsyncTcpSender* sender = channel_sender(state, channel);
-    if (!sender) return ClientAsyncTcpSendResult::Failed;
+    if (!sender)
+        return ClientAsyncTcpSendResult::Failed;
     const auto result = client_async_tcp_try_send_message(sender, channel_fd(state, channel), message_type, payload, payload_size);
     if (result == ClientAsyncTcpSendResult::Queued && state.session.secure)
         (void)wd_eventfd_signal(state.session.secure_wake_fd);
     return result;
 }
 
-bool client_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel, uint16_t message_type,
-    const void* payload, uint32_t payload_size) {
+bool client_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel, uint16_t message_type, const void* payload,
+                                    uint32_t payload_size) {
     return client_try_send_tcp_message_queued(state, channel, message_type, payload, payload_size) == ClientAsyncTcpSendResult::Queued;
 }
-
 
 bool update_async_seen(ClientState& state, ClientAsyncTcpSender* sender, ClientAsyncTcpStatsSeen& seen) {
     if (!sender)
@@ -314,10 +325,10 @@ bool update_async_seen(ClientState& state, ClientAsyncTcpSender* sender, ClientA
     }
 
     const uint64_t interval_inflight_max = client_async_tcp_sender_take_inflight_max(sender);
-    uint64_t current_max = state.stats.tcp_async_inflight_max.load(std::memory_order_relaxed);
-    while (interval_inflight_max > current_max && !state.stats.tcp_async_inflight_max.compare_exchange_weak(
-                                                     current_max, interval_inflight_max, std::memory_order_relaxed,
-                                                     std::memory_order_relaxed))
+    uint64_t       current_max           = state.stats.tcp_async_inflight_max.load(std::memory_order_relaxed);
+    while (interval_inflight_max > current_max &&
+           !state.stats.tcp_async_inflight_max.compare_exchange_weak(current_max, interval_inflight_max, std::memory_order_relaxed,
+                                                                     std::memory_order_relaxed))
     {
     }
 
@@ -375,10 +386,10 @@ void update_async_udp_seen(ClientState& state) {
     state.stats.udp_async_prepared_current.store(stats.prepared, std::memory_order_relaxed);
 
     const uint64_t interval_inflight_max = client_async_udp_receiver_take_inflight_max(state.session.udp_receiver);
-    uint64_t current_max = state.stats.udp_async_inflight_max.load(std::memory_order_relaxed);
-    while (interval_inflight_max > current_max && !state.stats.udp_async_inflight_max.compare_exchange_weak(
-                                                     current_max, interval_inflight_max, std::memory_order_relaxed,
-                                                     std::memory_order_relaxed))
+    uint64_t       current_max           = state.stats.udp_async_inflight_max.load(std::memory_order_relaxed);
+    while (interval_inflight_max > current_max &&
+           !state.stats.udp_async_inflight_max.compare_exchange_weak(current_max, interval_inflight_max, std::memory_order_relaxed,
+                                                                     std::memory_order_relaxed))
     {
     }
 
@@ -466,9 +477,9 @@ bool connect_udp_socket_to_server(ClientState& state, const wd_server_config_pay
 }
 
 static bool make_tcp_peer(const ClientState& state, sockaddr_in& addr) {
-    addr = {};
+    addr            = {};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(state.tcp_port);
+    addr.sin_port   = htons(state.tcp_port);
     if (::inet_pton(AF_INET, state.server_host.c_str(), &addr.sin_addr) != 1)
     {
         WD_LOG_ERROR("invalid IPv4 address: %s", state.server_host.c_str());
@@ -477,8 +488,8 @@ static bool make_tcp_peer(const ClientState& state, sockaddr_in& addr) {
     return true;
 }
 
-static bool connect_tcp_requests(const ClientState& state, wd_tcp_connect_request* requests, size_t count,
-                                 uint64_t timeout_ns, int control_fd) {
+static bool connect_tcp_requests(const ClientState& state, wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
+                                 int control_fd) {
     sockaddr_in peer{};
     if (!make_tcp_peer(state, peer))
     {
@@ -511,15 +522,15 @@ bool create_selection_tcp_transport(ClientState& state, int* out_fd, ClientAsync
     {
         return false;
     }
-    *out_fd = -1;
+    *out_fd     = -1;
     *out_sender = nullptr;
     wd_selection_channel_hello_payload hello{};
-    uint16_t rtt_ms;
+    uint16_t                           rtt_ms;
     {
         std::lock_guard<std::mutex> lock(state.config_mutex);
-        hello.session_id = state.config.session_id;
+        hello.session_id       = state.config.session_id;
         hello.connection_token = state.config.connection_token;
-        rtt_ms = state.config.link_rtt_ms;
+        rtt_ms                 = state.config.link_rtt_ms;
     }
     wd_tcp_connect_request request{"selection", WD_MSG_SELECTION_CHANNEL_HELLO, &hello, sizeof(hello), true, -1, 0};
     if (!connect_tcp_requests(state, &request, 1, wd_tcp_aux_connect_timeout_ns(rtt_ms), -1))
@@ -534,33 +545,34 @@ bool create_selection_tcp_transport(ClientState& state, int* out_fd, ClientAsync
         ::close(request.fd);
         return false;
     }
-    *out_fd = request.fd;
+    *out_fd     = request.fd;
     *out_sender = sender;
     return true;
 }
 
 bool open_auxiliary_tcp_sockets(ClientState& state) {
-    wd_input_channel_hello_payload input{};
+    wd_input_channel_hello_payload     input{};
     wd_selection_channel_hello_payload selection{};
-    wd_video_channel_hello_payload video{};
-    wd_audio_channel_hello_payload audio{};
-    uint16_t rtt_ms;
+    wd_video_channel_hello_payload     video{};
+    wd_audio_channel_hello_payload     audio{};
+    uint16_t                           rtt_ms;
     {
         std::lock_guard<std::mutex> lock(state.config_mutex);
         input.session_id = selection.session_id = video.session_id = audio.session_id = state.config.session_id;
-        input.connection_token = selection.connection_token = video.connection_token = audio.connection_token = state.config.connection_token;
+        input.connection_token = selection.connection_token = video.connection_token = audio.connection_token =
+            state.config.connection_token;
         rtt_ms = state.config.link_rtt_ms;
     }
-    video.video_codecs = state.video_codecs;
+    video.video_codecs    = state.video_codecs;
     video.video_transport = state.video_transport;
-    audio.audio_codecs = state.audio_codec;
+    audio.audio_codecs    = state.audio_codec;
     audio.audio_transport = state.audio_transport;
 
     wd_tcp_connect_request requests[WD_TCP_CONNECT_BATCH_MAX] = {
         {"input", WD_MSG_INPUT_CHANNEL_HELLO, &input, sizeof(input), true, -1, 0},
         {"selection", WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), true, -1, 0},
     };
-    size_t count = 2;
+    size_t       count       = 2;
     const size_t video_index = state.video_stream_negotiated ? count++ : WD_TCP_CONNECT_BATCH_MAX;
     const size_t audio_index = state.audio_stream_negotiated && state.session.audio_playback ? count++ : WD_TCP_CONNECT_BATCH_MAX;
     if (video_index < count)
@@ -572,14 +584,14 @@ bool open_auxiliary_tcp_sockets(ClientState& state) {
         requests[audio_index] = {"audio", WD_MSG_AUDIO_CHANNEL_HELLO, &audio, sizeof(audio), false, -1, 0};
     }
     const uint64_t timeout_ns = wd_tcp_aux_connect_timeout_ns(rtt_ms);
-    WD_LOG_DEBUG("establishing %zu auxiliary TCP channels in parallel rtt=%u ms deadline=%llu ms", count,
-                 static_cast<unsigned>(rtt_ms), static_cast<unsigned long long>(timeout_ns / WD_NSEC_PER_MSEC));
+    WD_LOG_DEBUG("establishing %zu auxiliary TCP channels in parallel rtt=%u ms deadline=%llu ms", count, static_cast<unsigned>(rtt_ms),
+                 static_cast<unsigned long long>(timeout_ns / WD_NSEC_PER_MSEC));
     if (!connect_tcp_requests(state, requests, count, timeout_ns, state.session.transport.control_fd))
     {
         return false;
     }
 
-    ClientAsyncTcpSender* input_sender = create_client_tcp_sender("input");
+    ClientAsyncTcpSender* input_sender     = create_client_tcp_sender("input");
     ClientAsyncTcpSender* selection_sender = create_client_tcp_sender("selection", WD_CLIENT_SELECTION_TX_PENDING_BYTES);
     if (!input_sender || !selection_sender)
     {
@@ -597,16 +609,16 @@ bool open_auxiliary_tcp_sockets(ClientState& state) {
 
     // No session worker has started yet. Publish only after both mandatory
     // transports and senders exist; media failures remain independent.
-    state.session.transport.input_fd = requests[0].fd;
-    state.session.input_tcp_sender = input_sender;
+    state.session.transport.input_fd     = requests[0].fd;
+    state.session.input_tcp_sender       = input_sender;
     state.session.transport.selection_fd = requests[1].fd;
-    state.session.selection_tcp_sender = selection_sender;
+    state.session.selection_tcp_sender   = selection_sender;
     state.session.selection_tcp_connected.store(true, std::memory_order_release);
     log_tcp_channel_endpoint("input", requests[0].fd);
     log_tcp_channel_endpoint("selection", requests[1].fd);
     if (video_index < count && requests[video_index].fd >= 0)
     {
-        const int fd = requests[video_index].fd;
+        const int                   fd = requests[video_index].fd;
         std::lock_guard<std::mutex> lock(state.session.video_tcp_mutex);
         state.session.transport.video_fd = fd;
         state.session.video_tcp_connected.store(true, std::memory_order_release);
@@ -615,7 +627,7 @@ bool open_auxiliary_tcp_sockets(ClientState& state) {
     }
     if (audio_index < count && requests[audio_index].fd >= 0)
     {
-        const int fd = requests[audio_index].fd;
+        const int                   fd = requests[audio_index].fd;
         std::lock_guard<std::mutex> lock(state.session.audio_tcp_mutex);
         state.session.transport.audio_fd = fd;
         state.session.audio_tcp_connected.store(true, std::memory_order_release);

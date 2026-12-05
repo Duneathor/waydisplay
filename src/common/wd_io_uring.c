@@ -45,8 +45,7 @@ bool wd_io_uring_require_operations(struct io_uring* ring, uint32_t required_ope
         const struct wd_io_uring_operation* operation = &wd_io_uring_operations[i];
         if ((required_operations & operation->mask) != 0 && !io_uring_opcode_supported(probe, operation->opcode))
         {
-            WD_LOG_ERROR("%s: required Linux 5.14-era io_uring operation is unavailable: %s", owner ? owner : "io_uring",
-                         operation->name);
+            WD_LOG_ERROR("%s: required Linux 5.14-era io_uring operation is unavailable: %s", owner ? owner : "io_uring", operation->name);
             supported = false;
         }
     }

@@ -2,9 +2,9 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "test_check.h"
 #include "waydisplay/wd_log.h"
 
-#include "test_check.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -49,8 +49,8 @@ int main(void) {
     WD_TEST_CHECK(dup2(saved_stderr, STDERR_FILENO) >= 0);
     close(saved_stderr);
     WD_TEST_CHECK(fseek(capture, 0, SEEK_SET) == 0);
-    char output[1024] = {0};
-    const size_t bytes = fread(output, 1, sizeof(output) - 1, capture);
+    char         output[1024] = {0};
+    const size_t bytes        = fread(output, 1, sizeof(output) - 1, capture);
     WD_TEST_CHECK(bytes > 0 && bytes < sizeof(output));
     WD_TEST_CHECK(strstr(output, "visible-error"));
     WD_TEST_CHECK(strstr(output, "WayDisplay [status]: ready in quiet mode: 5000"));

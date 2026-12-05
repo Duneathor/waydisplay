@@ -11,8 +11,7 @@ void wd_client_stream_ownership_init(struct wd_client_stream_ownership* ownershi
     }
 }
 
-struct wd_client_content_ownership_snapshot
-wd_client_stream_ownership_snapshot(const struct wd_client_stream_ownership* ownership) {
+struct wd_client_content_ownership_snapshot wd_client_stream_ownership_snapshot(const struct wd_client_stream_ownership* ownership) {
     struct wd_client_content_ownership_snapshot result = {
         .epoch = 0,
         .owner = WD_CLIENT_CONTENT_OWNER_TILES,
@@ -28,8 +27,7 @@ wd_client_stream_ownership_snapshot(const struct wd_client_stream_ownership* own
     return result;
 }
 
-static uint64_t wd_client_stream_ownership_transition_to(struct wd_client_stream_ownership* ownership,
-                                                         enum wd_client_content_owner owner) {
+static uint64_t wd_client_stream_ownership_transition_to(struct wd_client_stream_ownership* ownership, enum wd_client_content_owner owner) {
     uint64_t current = __atomic_load_n(&ownership->packed_state, __ATOMIC_ACQUIRE);
     for (;;)
     {
@@ -46,8 +44,7 @@ static uint64_t wd_client_stream_ownership_transition_to(struct wd_client_stream
     }
 }
 
-static uint64_t wd_client_stream_ownership_advance(struct wd_client_stream_ownership* ownership,
-                                                   enum wd_client_content_owner owner) {
+static uint64_t wd_client_stream_ownership_advance(struct wd_client_stream_ownership* ownership, enum wd_client_content_owner owner) {
     uint64_t current = __atomic_load_n(&ownership->packed_state, __ATOMIC_RELAXED);
     for (;;)
     {

@@ -117,8 +117,8 @@ bool wd_audio_pcm_ring_write_capture(struct wd_audio_pcm_ring* ring, const float
 
     for (uint32_t frame = 0; frame < frames; ++frame)
     {
-        const uint32_t slot = (uint32_t)((write + frame) % ring->capacity_frames);
-        float* destination = &ring->samples[(size_t)slot * ring->channels];
+        const uint32_t slot        = (uint32_t)((write + frame) % ring->capacity_frames);
+        float*         destination = &ring->samples[(size_t)slot * ring->channels];
         if (silent)
         {
             for (uint8_t channel = 0; channel < ring->channels; ++channel)
@@ -134,7 +134,7 @@ bool wd_audio_pcm_ring_write_capture(struct wd_audio_pcm_ring* ring, const float
         {
             const float left  = samples[(size_t)frame * 2u];
             const float right = samples[(size_t)frame * 2u + 1u];
-            destination[0] = (left + right) * 0.5f;
+            destination[0]    = (left + right) * 0.5f;
         }
         ring->pts_samples[slot] = first_pts_sample + frame;
     }

@@ -14,7 +14,7 @@ void require(bool condition, const char* message) {
 }
 
 void test_fifo_order() {
-    uint16_t storage[4]{};
+    uint16_t                   storage[4]{};
     wd_encode_completion_queue queue{};
     wd_encode_completion_queue_init(&queue, storage, 4);
     require(wd_encode_completion_queue_size(&queue) == 0, "new queue starts empty");
@@ -33,7 +33,7 @@ void test_fifo_order() {
 }
 
 void test_wraparound_and_capacity() {
-    uint16_t storage[3]{};
+    uint16_t                   storage[3]{};
     wd_encode_completion_queue queue{};
     wd_encode_completion_queue_init(&queue, storage, 3);
 

@@ -200,11 +200,10 @@ void test_server_config_must_fit_client_offer() {
 
     wd_client_hello_payload video_off = hello;
     video_off.capabilities &= ~(WD_CLIENT_CAP_VIDEO_STREAM | WD_CLIENT_CAP_VIDEO_FEEDBACK);
-    video_off.video_codecs    = 0;
-    video_off.video_transport = 0;
+    video_off.video_codecs            = 0;
+    video_off.video_transport         = 0;
     ClientConfigValidationError error = ClientConfigValidationError::None;
-    require(!client_server_config_matches_offer(video, video_off, &error) &&
-                error == ClientConfigValidationError::ServerConfigOutsideOffer,
+    require(!client_server_config_matches_offer(video, video_off, &error) && error == ClientConfigValidationError::ServerConfigOutsideOffer,
             "server must not enable video that the client did not offer");
 
     wd_server_config_payload audio = audio_config();

@@ -1,7 +1,16 @@
 #include "wd_video_transition.h"
+
 #include <cstdio>
 #include <cstdlib>
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,#x); std::exit(1);} } while(0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #x);                                                               \
+            std::exit(1);                                                                                                                  \
+        }                                                                                                                                  \
+    } while (0)
 int main() {
     CHECK(wd_video_safe_decode_fps(0, 30, 85) == 30);
     CHECK(wd_video_safe_decode_fps(34000000ull, 30, 85) == 25);
@@ -54,15 +63,19 @@ int main() {
     CHECK(!wd_video_present_overflow_pressure(3, 0));
     CHECK(wd_video_present_overflow_pressure(4, 0));
     wd_client_video_health_metrics m{};
-    m.server_frames_tx=1; m.client_reports=1;
-    m.client_frames_presented=1;
-    m.client_decode_queue_capacity=4; m.client_decode_queue_depth_max=4;
-    CHECK(wd_client_video_health_classify(&m)==WD_CLIENT_VIDEO_HEALTH_NORMAL);
-    m.client_decode_queue_drops=1;
-    CHECK(wd_client_video_health_classify(&m)==WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED);
-    m.client_decode_queue_drops=0; m.client_need_keyframe_drops=1;
-    CHECK(wd_client_video_health_classify(&m)==WD_CLIENT_VIDEO_HEALTH_AWAITING_KEYFRAME);
-    m.client_need_keyframe_drops=0; m.client_decode_failures=1;
-    CHECK(wd_client_video_health_classify(&m)==WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE);
+    m.server_frames_tx              = 1;
+    m.client_reports                = 1;
+    m.client_frames_presented       = 1;
+    m.client_decode_queue_capacity  = 4;
+    m.client_decode_queue_depth_max = 4;
+    CHECK(wd_client_video_health_classify(&m) == WD_CLIENT_VIDEO_HEALTH_NORMAL);
+    m.client_decode_queue_drops = 1;
+    CHECK(wd_client_video_health_classify(&m) == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED);
+    m.client_decode_queue_drops  = 0;
+    m.client_need_keyframe_drops = 1;
+    CHECK(wd_client_video_health_classify(&m) == WD_CLIENT_VIDEO_HEALTH_AWAITING_KEYFRAME);
+    m.client_need_keyframe_drops = 0;
+    m.client_decode_failures     = 1;
+    CHECK(wd_client_video_health_classify(&m) == WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE);
     return 0;
 }

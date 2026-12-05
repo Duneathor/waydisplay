@@ -8,8 +8,8 @@
 
 #include <netinet/in.h>
 #include <pthread.h>
-#include <stdbool.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
@@ -27,19 +27,19 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_protocol.h"
+#include "wd_bandwidth_plan.h"
+#include "wd_compositor_capture.h"
+#include "wd_frame_pacing.h"
 #include "wd_net_listener.h"
 #include "wd_net_run_state.h"
 #include "wd_process.h"
 #include "wd_selection_delivery.h"
 #include "wd_server.h"
-#include "wd_frame_pacing.h"
 #include "wd_server_compositor.h"
 #include "wd_server_input.h"
 #include "wd_server_net.h"
 #include "wd_server_stream.h"
 #include "wd_tile_policy.h"
-#include "wd_bandwidth_plan.h"
-#include "wd_compositor_capture.h"
 
 enum wd_compositor_request {
     WD_COMPOSITOR_REQUEST_FULL_REFRESH = 1u << 0,
@@ -116,9 +116,9 @@ struct wd_view {
     struct wlr_scene_rect* xwayland_close_rect;
     struct wlr_scene_rect* xwayland_maximize_rect;
     struct wlr_scene_rect* xwayland_minimize_rect;
-    uint16_t xwayland_decoration_cached_width;
-    bool xwayland_decoration_cached_visible;
-    bool xwayland_decoration_layout_valid;
+    uint16_t               xwayland_decoration_cached_width;
+    bool                   xwayland_decoration_cached_visible;
+    bool                   xwayland_decoration_layout_valid;
 #endif
     struct wlr_xdg_toplevel_icon_v1* toplevel_icon;
 
@@ -354,15 +354,15 @@ struct wd_stats {
     uint64_t audio_discontinuities;
     uint64_t audio_encode_failures;
 
-    uint64_t server_frame_timer_samples;
-    uint64_t server_frame_timer_sum_ns;
-    uint64_t server_frame_timer_max_ns;
-    uint64_t server_render_readback_samples;
-    uint64_t server_render_readback_sum_ns;
-    uint64_t server_render_readback_max_ns;
-    uint64_t server_scene_damage_promotions;
-    uint64_t server_render_idle_results;
-    uint64_t server_render_failed_results;
+    uint64_t                           server_frame_timer_samples;
+    uint64_t                           server_frame_timer_sum_ns;
+    uint64_t                           server_frame_timer_max_ns;
+    uint64_t                           server_render_readback_samples;
+    uint64_t                           server_render_readback_sum_ns;
+    uint64_t                           server_render_readback_max_ns;
+    uint64_t                           server_scene_damage_promotions;
+    uint64_t                           server_render_idle_results;
+    uint64_t                           server_render_failed_results;
     struct wd_compositor_capture_stats compositor_capture;
 
     uint64_t client_stats_rx;
@@ -567,12 +567,12 @@ struct wd_stats {
 };
 
 enum wd_stream_mode {
-    WD_STREAM_MODE_TILES           = 0,
-    WD_STREAM_MODE_VIDEO_CANDIDATE = 1,
-    WD_STREAM_MODE_VIDEO_READY     = 2,
-    WD_STREAM_MODE_VIDEO_ACTIVE    = 3,
+    WD_STREAM_MODE_TILES            = 0,
+    WD_STREAM_MODE_VIDEO_CANDIDATE  = 1,
+    WD_STREAM_MODE_VIDEO_READY      = 2,
+    WD_STREAM_MODE_VIDEO_ACTIVE     = 3,
     WD_STREAM_MODE_VIDEO_RECOVERING = 4,
-    WD_STREAM_MODE_TILE_RECOVERY   = 5,
+    WD_STREAM_MODE_TILE_RECOVERY    = 5,
 };
 
 struct wd_stats_log_state {
@@ -692,15 +692,15 @@ struct wd_stream_policy {
 
     /* Current tile-media rate. Kept separate from the stable link estimate so
      * tile adaptation cannot lower the next video encoder target. */
-    uint64_t tile_media_bytes_per_second;
-    uint64_t tile_media_floor_bytes_per_second;
-    uint64_t tile_media_ceiling_bytes_per_second;
-    uint32_t link_good_seconds;
-    uint32_t link_loss_seconds;
-    uint32_t multipacket_loss_cooldown_seconds;
-    uint32_t client_render_pressure_seconds;
-    bool     client_render_visible;
-    bool     client_window_focused;
+    uint64_t                   tile_media_bytes_per_second;
+    uint64_t                   tile_media_floor_bytes_per_second;
+    uint64_t                   tile_media_ceiling_bytes_per_second;
+    uint32_t                   link_good_seconds;
+    uint32_t                   link_loss_seconds;
+    uint32_t                   multipacket_loss_cooldown_seconds;
+    uint32_t                   client_render_pressure_seconds;
+    bool                       client_render_visible;
+    bool                       client_window_focused;
     struct wd_bandwidth_bucket fresh_tile_bucket;
     struct wd_bandwidth_bucket repair_bucket;
     struct wd_bandwidth_bucket control_bucket;
@@ -731,13 +731,13 @@ struct wd_security_control;
 struct wd_security_path;
 
 struct wd_net_state {
-    struct wd_security_runtime* security;
+    struct wd_security_runtime*          security;
     struct wd_security_session_registry* secure_registry;
-    struct wd_security_control* secure_control;
-    struct wd_security_path* secure_main_path;
-    int secure_wake_fd;
-    uint64_t secure_input, secure_selection, secure_video;
-    bool secure_transport_failed;
+    struct wd_security_control*          secure_control;
+    struct wd_security_path*             secure_main_path;
+    int                                  secure_wake_fd;
+    uint64_t                             secure_input, secure_selection, secure_video;
+    bool                                 secure_transport_failed;
 
     /* Set only after every pthread primitive and required allocation is live. */
     bool initialized;
@@ -802,7 +802,7 @@ struct wd_net_state {
     pthread_mutex_t          video_encoder_lock;
     /* A failed DRM PRIME encode temporarily routes subsequent video frames
      * through CPU readback so a driver/import failure cannot spin every frame. */
-    uint64_t                 video_gpu_capture_backoff_until_ns;
+    uint64_t video_gpu_capture_backoff_until_ns;
 
     uint16_t* dirty_queue;
     bool*     dirty_queued;
@@ -962,7 +962,7 @@ struct wd_server {
     uint32_t                          damage_tile_count;
     struct wd_stream_frame_worker*    stream_frame_worker;
     /* Compositor thread only: snapshot once per health tick. */
-    struct wd_compositor_capture_stats     compositor_capture;
+    struct wd_compositor_capture_stats compositor_capture;
 
     struct wlr_xdg_shell*                    xdg_shell;
     struct wlr_xdg_decoration_manager_v1*    xdg_decoration_manager;
@@ -1069,11 +1069,11 @@ struct wd_server {
     uint32_t                             remote_primary_text_size;
     struct wlr_primary_selection_source* remote_primary_source;
 
-    struct wd_selection_capture* clipboard_capture;
-    struct wd_selection_capture* primary_capture;
+    struct wd_selection_capture*  clipboard_capture;
+    struct wd_selection_capture*  primary_capture;
     struct wd_selection_transfer* selection_transfers;
-    struct wd_selection_delivery local_clipboard;
-    struct wd_selection_delivery local_primary;
+    struct wd_selection_delivery  local_clipboard;
+    struct wd_selection_delivery  local_primary;
 
     uint64_t                  last_summary_ns;
     uint64_t                  last_delta_summary_ns;
@@ -1090,8 +1090,8 @@ struct wd_server {
     /* Compositor-thread capture metadata copied into the frame-worker mailbox.
      * False means the last rendered frame exists only in captured_video_frame
      * and must not satisfy a tile-recovery/full-refresh request. */
-    bool      framebuffer_refreshed_by_render;
-    uint64_t  framebuffer_generation;
+    bool            framebuffer_refreshed_by_render;
+    uint64_t        framebuffer_generation;
     struct wd_frame captured_video_frame;
 
     const char*               socket_name;

@@ -1,9 +1,9 @@
 #include "client_async_udp.hpp"
 
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_io_uring.h"
 #include "waydisplay/wd_io_uring_policy.h"
 #include "waydisplay/wd_log.h"
-#include "waydisplay/wd_io_uring.h"
 #include "waydisplay/wd_uring_perf.h"
 
 #include <algorithm>
@@ -33,7 +33,7 @@ struct Buffer {
     sockaddr_in          source{};
     iovec                iov{};
     msghdr               message{};
-    bool                 delivering      = false;
+    bool                 delivering       = false;
     bool                 prepared         = false;
     bool                 submitted        = false;
     bool                 cancel_requested = false;
@@ -62,25 +62,25 @@ struct ClientAsyncUdpReceiver {
     std::mutex mutex;
     io_uring   ring{};
     WD_UP_OWNER
-    bool       ring_ready = false;
-    int        fd         = -1;
-    bool       with_source = false;
+    bool ring_ready  = false;
+    int  fd          = -1;
+    bool with_source = false;
 
     std::vector<Buffer>  buffers;
     std::vector<Buffer*> prepared;
 
-    uint64_t inflight          = 0;
-    uint64_t inflight_max      = 0;
+    uint64_t inflight              = 0;
+    uint64_t inflight_max          = 0;
     uint64_t inflight_interval_max = 0;
-    uint64_t submitted         = 0;
-    uint64_t retired           = 0;
-    uint64_t completed         = 0;
-    uint64_t failed            = 0;
-    uint64_t submit_failed     = 0;
-    uint64_t cancels           = 0;
-    uint64_t accounting_errors = 0;
+    uint64_t submitted             = 0;
+    uint64_t retired               = 0;
+    uint64_t completed             = 0;
+    uint64_t failed                = 0;
+    uint64_t submit_failed         = 0;
+    uint64_t cancels               = 0;
+    uint64_t accounting_errors     = 0;
     uint32_t cancel_submit_pending = 0;
-    bool     fatal             = false;
+    bool     fatal                 = false;
 };
 
 namespace {
@@ -101,8 +101,8 @@ void clear_prepared_locked(ClientAsyncUdpReceiver* receiver) {
 }
 
 bool prepare_receive_locked(ClientAsyncUdpReceiver* receiver, Buffer& buffer) {
-    if (!receiver || !receiver->ring_ready || receiver->fd < 0 || buffer.prepared ||
-        buffer.submitted || buffer.delivering || buffer.bytes.empty())
+    if (!receiver || !receiver->ring_ready || receiver->fd < 0 || buffer.prepared || buffer.submitted || buffer.delivering ||
+        buffer.bytes.empty())
     {
         return false;
     }
@@ -115,13 +115,13 @@ bool prepare_receive_locked(ClientAsyncUdpReceiver* receiver, Buffer& buffer) {
 
     if (receiver->with_source)
     {
-        buffer.source = {};
-        buffer.iov = {buffer.bytes.data(), buffer.bytes.size()};
-        buffer.message = {};
-        buffer.message.msg_name = &buffer.source;
+        buffer.source              = {};
+        buffer.iov                 = {buffer.bytes.data(), buffer.bytes.size()};
+        buffer.message             = {};
+        buffer.message.msg_name    = &buffer.source;
         buffer.message.msg_namelen = sizeof(buffer.source);
-        buffer.message.msg_iov = &buffer.iov;
-        buffer.message.msg_iovlen = 1;
+        buffer.message.msg_iov     = &buffer.iov;
+        buffer.message.msg_iovlen  = 1;
         io_uring_prep_recvmsg(sqe, receiver->fd, &buffer.message, 0);
     }
     else
@@ -142,9 +142,9 @@ bool flush_prepared_locked(ClientAsyncUdpReceiver* receiver) {
         return receiver && !receiver->fatal;
     }
 
-    const size_t prepared_count = receiver->prepared.size();
-    const int    rc             = WD_UP_SUBMIT(receiver);
-    const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(rc);
+    const size_t                      prepared_count = receiver->prepared.size();
+    const int                         rc             = WD_UP_SUBMIT(receiver);
+    const wd_io_uring_submit_progress progress       = wd_io_uring_submit_result(rc);
     if (progress == WD_IO_URING_SUBMIT_RETRY)
     {
         if (rc < 0)
@@ -222,9 +222,9 @@ bool submit_prepared_for_shutdown_locked(ClientAsyncUdpReceiver* receiver) {
         return receiver && receiver->prepared.empty();
     }
 
-    const size_t prepared_count = receiver->prepared.size();
-    const int    rc             = WD_UP_SUBMIT(receiver);
-    const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(rc);
+    const size_t                      prepared_count = receiver->prepared.size();
+    const int                         rc             = WD_UP_SUBMIT(receiver);
+    const wd_io_uring_submit_progress progress       = wd_io_uring_submit_result(rc);
     if (progress != WD_IO_URING_SUBMIT_ACCEPTED)
     {
         if (progress == WD_IO_URING_SUBMIT_FAILED || rc < 0)
@@ -246,7 +246,7 @@ bool submit_prepared_for_shutdown_locked(ClientAsyncUdpReceiver* receiver) {
         buffer->submitted = true;
         receiver->inflight++;
         receiver->submitted++;
-        receiver->inflight_max = std::max(receiver->inflight_max, receiver->inflight);
+        receiver->inflight_max          = std::max(receiver->inflight_max, receiver->inflight);
         receiver->inflight_interval_max = std::max(receiver->inflight_interval_max, receiver->inflight);
     }
     receiver->prepared.erase(receiver->prepared.begin(), receiver->prepared.begin() + static_cast<std::ptrdiff_t>(submitted_now));
@@ -328,8 +328,8 @@ void request_cancels_locked(ClientAsyncUdpReceiver* receiver) {
         return;
     }
 
-    const int submitted = WD_UP_SUBMIT(receiver);
-    const wd_io_uring_submit_progress progress = wd_io_uring_submit_result(submitted);
+    const int                         submitted = WD_UP_SUBMIT(receiver);
+    const wd_io_uring_submit_progress progress  = wd_io_uring_submit_result(submitted);
     if (progress == WD_IO_URING_SUBMIT_ACCEPTED)
     {
         const uint32_t submitted_now = std::min<uint32_t>(static_cast<uint32_t>(submitted), receiver->cancel_submit_pending);
@@ -425,7 +425,7 @@ ClientAsyncUdpReceiver* create_receiver(int fd, uint32_t entries, size_t packet_
         return nullptr;
     }
 
-    receiver->fd = fd;
+    receiver->fd          = fd;
     receiver->with_source = with_source;
     receiver->buffers.resize(entries);
     receiver->prepared.reserve(entries);
@@ -441,8 +441,7 @@ ClientAsyncUdpReceiver* create_receiver(int fd, uint32_t entries, size_t packet_
         return nullptr;
     }
     const uint32_t receive_op = with_source ? WD_IO_URING_OPERATION_RECVMSG : WD_IO_URING_OPERATION_RECV;
-    if (!wd_io_uring_require_operations(&receiver->ring, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL,
-                                        "client UDP receiver"))
+    if (!wd_io_uring_require_operations(&receiver->ring, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL, "client UDP receiver"))
     {
         WD_UP_EXIT(receiver, "client_async_udp");
         delete receiver;
@@ -489,7 +488,7 @@ void client_async_udp_receiver_destroy(ClientAsyncUdpReceiver* receiver, ClientA
 
     {
         std::lock_guard<std::mutex> lock(receiver->mutex);
-        const bool drained = drain_destroy_locked(receiver);
+        const bool                  drained = drain_destroy_locked(receiver);
         if (!drained)
         {
             /* Closing the ring is the terminal ownership boundary. Linux
@@ -542,8 +541,7 @@ int client_async_udp_receiver_poll_fd(ClientAsyncUdpReceiver* receiver) {
 
 namespace {
 
-template <typename Handler>
-bool drain_receiver(ClientAsyncUdpReceiver* receiver, Handler handler, uint32_t max_packets) {
+template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver, Handler handler, uint32_t max_packets) {
     if (!receiver)
     {
         return false;
@@ -589,9 +587,8 @@ bool drain_receiver(ClientAsyncUdpReceiver* receiver, Handler handler, uint32_t 
             {
                 receiver->completed++;
                 if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
-                    (!receiver->with_source ||
-                     (buffer->message.msg_namelen == sizeof(buffer->source) && buffer->source.sin_family == AF_INET &&
-                      !(buffer->message.msg_flags & MSG_TRUNC))))
+                    (!receiver->with_source || (buffer->message.msg_namelen == sizeof(buffer->source) &&
+                                                buffer->source.sin_family == AF_INET && !(buffer->message.msg_flags & MSG_TRUNC))))
                 {
                     buffer->delivering = true;
                     completed.emplace_back(buffer, cqe->res);
@@ -641,17 +638,16 @@ bool drain_receiver(ClientAsyncUdpReceiver* receiver, Handler handler, uint32_t 
 bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpPacketHandler handler,
                                      uint32_t max_packets) {
     return receiver && !receiver->with_source && handler &&
-           drain_receiver(receiver, [=](Buffer& buffer, size_t size) {
-               return handler(userdata, buffer.bytes.data(), size);
-           }, max_packets);
+           drain_receiver(receiver, [=](Buffer& buffer, size_t size) { return handler(userdata, buffer.bytes.data(), size); }, max_packets);
 }
 
-bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void* userdata,
-                                          ClientAsyncUdpDatagramHandler handler, uint32_t max_packets) {
+bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpDatagramHandler handler,
+                                          uint32_t max_packets) {
     return receiver && receiver->with_source && handler &&
-           drain_receiver(receiver, [=](Buffer& buffer, size_t size) {
-               return handler(userdata, receiver->fd, buffer.source, buffer.bytes.data(), size);
-           }, max_packets);
+           drain_receiver(
+               receiver,
+               [=](Buffer& buffer, size_t size) { return handler(userdata, receiver->fd, buffer.source, buffer.bytes.data(), size); },
+               max_packets);
 }
 
 uint64_t client_async_udp_receiver_take_inflight_max(ClientAsyncUdpReceiver* receiver) {
@@ -660,8 +656,8 @@ uint64_t client_async_udp_receiver_take_inflight_max(ClientAsyncUdpReceiver* rec
         return 0;
     }
     std::lock_guard<std::mutex> lock(receiver->mutex);
-    const uint64_t value = receiver->inflight_interval_max;
-    receiver->inflight_interval_max = receiver->inflight;
+    const uint64_t              value = receiver->inflight_interval_max;
+    receiver->inflight_interval_max   = receiver->inflight;
     return value;
 }
 
@@ -689,9 +685,10 @@ ClientAsyncUdpReceiverStats client_async_udp_receiver_stats(ClientAsyncUdpReceiv
 
 void client_async_udp_receiver_perf_snapshot(ClientAsyncUdpReceiver* owner, bool begin) {
 #if WD_URING_PERF_ENABLED
-    if (owner) {
+    if (owner)
+    {
         std::lock_guard<std::mutex> lock(owner->mutex);
-        auto snapshot = owner->perf;
+        auto                        snapshot = owner->perf;
         wd_uring_perf_report(&snapshot, begin ? "client_udp_begin" : "client_udp_end");
     }
 #else

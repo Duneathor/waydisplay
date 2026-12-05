@@ -3,7 +3,15 @@
 #include <cstdio>
 #include <cstdlib>
 
-#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL: %s\n", #expr); std::exit(1); } } while (0)
+#define CHECK(expr)                                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(expr))                                                                                                                       \
+        {                                                                                                                                  \
+            std::fprintf(stderr, "FAIL: %s\n", #expr);                                                                                     \
+            std::exit(1);                                                                                                                  \
+        }                                                                                                                                  \
+    } while (0)
 
 int main() {
     const uint32_t pressed[] = {29, 42};

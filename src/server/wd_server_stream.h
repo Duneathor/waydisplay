@@ -16,23 +16,23 @@ struct wd_view;
 struct wlr_box;
 struct wlr_scene_node;
 
-bool     wd_stream_init(struct wd_server* server);
-void     wd_stream_destroy(struct wd_server* server);
-void     wd_stream_invalidate_all_tiles_locked(struct wd_server* server);
-void     wd_stream_wait_for_encoder_idle_locked(struct wd_server* server);
-bool     wd_stream_send_generation_summary_locked(struct wd_server* server);
-bool     wd_stream_send_pending_generation_summary_locked(struct wd_server* server);
-bool     wd_stream_queue_retransmit_tile_locked(struct wd_server* server, uint16_t tile_id, uint64_t requested_generation);
-void     wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_stats);
-bool     wd_stream_try_consume_tcp_control_budget_locked(struct wd_net_state* net, uint32_t bytes, uint64_t now_ns);
-void     wd_stream_account_tcp_control_bytes_locked(struct wd_net_state* net, uint32_t bytes);
+bool wd_stream_init(struct wd_server* server);
+void wd_stream_destroy(struct wd_server* server);
+void wd_stream_invalidate_all_tiles_locked(struct wd_server* server);
+void wd_stream_wait_for_encoder_idle_locked(struct wd_server* server);
+bool wd_stream_send_generation_summary_locked(struct wd_server* server);
+bool wd_stream_send_pending_generation_summary_locked(struct wd_server* server);
+bool wd_stream_queue_retransmit_tile_locked(struct wd_server* server, uint16_t tile_id, uint64_t requested_generation);
+void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_stats);
+bool wd_stream_try_consume_tcp_control_budget_locked(struct wd_net_state* net, uint32_t bytes, uint64_t now_ns);
+void wd_stream_account_tcp_control_bytes_locked(struct wd_net_state* net, uint32_t bytes);
 
 void wd_stream_policy_set_defaults(struct wd_stream_policy* policy);
 void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const struct wd_client_hello_payload* hello);
 void wd_stream_policy_begin_session(struct wd_stream_policy* policy, const struct wd_client_hello_payload* hello,
                                     uint64_t bootstrap_content_epoch);
-void wd_stream_policy_set_link_rate(struct wd_stream_policy* policy, uint64_t bytes_per_second,
-                                    bool audio_enabled, uint32_t audio_bitrate_bits_per_second);
+void wd_stream_policy_set_link_rate(struct wd_stream_policy* policy, uint64_t bytes_per_second, bool audio_enabled,
+                                    uint32_t audio_bitrate_bits_per_second);
 bool wd_stream_policy_should_render_now(struct wd_server* server, uint64_t now_ns);
 
 void wd_server_mark_scene_dirty(struct wd_server* server);

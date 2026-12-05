@@ -1,15 +1,15 @@
 #include "wd_async_udp.h"
 
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_io_uring.h"
 #include "waydisplay/wd_io_uring_policy.h"
 #include "waydisplay/wd_log.h"
-#include "waydisplay/wd_io_uring.h"
-#include "waydisplay/wd_uring_perf.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_uring_perf.h"
 #include "wd_async_udp_accounting.h"
 
-#include <liburing.h>
 #include <errno.h>
+#include <liburing.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,8 +50,8 @@ struct wd_async_udp_packet {
 struct wd_async_udp_sender {
     struct io_uring ring;
     WD_UP_OWNER
-    bool            ring_ready;
-    bool            syscall_fallback;
+    bool ring_ready;
+    bool syscall_fallback;
 
     struct wd_async_udp_packet* pending_head;
     struct wd_async_udp_packet* pending_tail;
@@ -159,10 +159,10 @@ static void wd_async_udp_packet_release(struct wd_async_udp_sender* sender, stru
 
     wd_buffer_release(packet->payload_owner);
     packet->payload_owner = NULL;
-    packet->next      = NULL;
-    packet->prev      = NULL;
-    packet->prepared  = false;
-    packet->submitted = false;
+    packet->next          = NULL;
+    packet->prev          = NULL;
+    packet->prepared      = false;
+    packet->submitted     = false;
     if (sender && sender->free_packet_count < sender->free_packet_limit)
     {
         packet->free_next    = sender->free_packets;
@@ -256,9 +256,9 @@ void wd_async_udp_sender_reap(struct wd_async_udp_sender* sender) {
     struct io_uring_cqe* cqe = NULL;
     while (WD_UP_PEEK(sender, &cqe) == 0 && cqe)
     {
-        struct wd_async_udp_packet* packet  = io_uring_cqe_get_data(cqe);
+        struct wd_async_udp_packet* packet = io_uring_cqe_get_data(cqe);
         WD_UP_COMPLETE(sender, packet, cqe);
-        const bool                  success = packet && cqe->res == (int)packet->packet_size;
+        const bool success = packet && cqe->res == (int)packet->packet_size;
         (void)wd_async_udp_accounting_complete(&sender->accounting, success);
         if (packet)
         {
@@ -351,7 +351,7 @@ static bool wd_async_udp_progress_syscall_fallback(struct wd_async_udp_sender* s
     for (uint32_t i = 0; sender->pending_head && i < 16; ++i)
     {
         struct wd_async_udp_packet* packet = sender->pending_head;
-        const ssize_t sent = sendmsg(packet->fd, &packet->msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+        const ssize_t               sent   = sendmsg(packet->fd, &packet->msg, MSG_DONTWAIT | MSG_NOSIGNAL);
         if (sent < 0 && (errno == EINTR || errno == EAGAIN))
         {
             return true;
@@ -392,9 +392,9 @@ bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender) {
 
     const uint32_t prepared_before = sender->accounting.prepared;
     sender->submit_calls++;
-    const int      rc        = WD_UP_SUBMIT(sender);
+    const int                              rc              = WD_UP_SUBMIT(sender);
     const enum wd_io_uring_submit_progress submit_progress = wd_io_uring_submit_result(rc);
-    const uint32_t submitted = wd_async_udp_accounting_submit_result(&sender->accounting, rc);
+    const uint32_t                         submitted       = wd_async_udp_accounting_submit_result(&sender->accounting, rc);
     if (submit_progress == WD_IO_URING_SUBMIT_ACCEPTED && submitted < prepared_before)
     {
         sender->partial_submits++;
@@ -420,17 +420,17 @@ bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender) {
     return sender->accounting.prepared == 0;
 }
 
-static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(
-    struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
-    const void* header, uint32_t header_size, const void* payload, uint32_t payload_size,
-    struct wd_buffer* payload_owner, wd_async_udp_fill_fn fill, void* fill_data,
-    wd_async_udp_completion_fn completion, void* completion_data) {
+static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd_async_udp_sender* sender, int fd,
+                                                                       const struct sockaddr_in* addr, const void* header,
+                                                                       uint32_t header_size, const void* payload, uint32_t payload_size,
+                                                                       struct wd_buffer* payload_owner, wd_async_udp_fill_fn fill,
+                                                                       void* fill_data, wd_async_udp_completion_fn completion,
+                                                                       void* completion_data) {
     if (!wd_async_udp_sender_available(sender) || fd < 0)
     {
         return WD_ASYNC_UDP_SEND_FAILED;
     }
-    if (!addr || header_size > WD_UDP_TILE_HEADER_MAX_SIZE || (header_size != 0 && !header) ||
-        (payload_size != 0 && !payload && !fill) ||
+    if (!addr || header_size > WD_UDP_TILE_HEADER_MAX_SIZE || (header_size != 0 && !header) || (payload_size != 0 && !payload && !fill) ||
         (header_size == 0 && ((!payload_owner && !fill) || payload_size == 0)))
     {
         sender->local_failures++;
@@ -474,11 +474,11 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(
                 wd_async_udp_packet_release(sender, packet);
                 return WD_ASYNC_UDP_SEND_FAILED;
             }
-            packet->generated_payload = storage;
+            packet->generated_payload  = storage;
             packet->generated_capacity = payload_size;
         }
 
-        size_t bytes = 0;
+        size_t                              bytes  = 0;
         const enum wd_async_udp_send_status status = fill(fill_data, packet->generated_payload, payload_size, &bytes);
         if (status != WD_ASYNC_UDP_SEND_QUEUED || bytes == 0 || bytes > payload_size)
         {
@@ -488,9 +488,9 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(
             sender->local_failures++;
             return WD_ASYNC_UDP_SEND_FAILED;
         }
-        payload = packet->generated_payload;
+        payload      = packet->generated_payload;
         payload_size = (uint32_t)bytes;
-        packet_size = bytes;
+        packet_size  = bytes;
     }
 
     if (payload_owner)
@@ -509,7 +509,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(
     packet->completion      = completion;
     packet->completion_data = completion_data;
     packet->packet_size     = packet_size;
-    size_t iov_count = 0;
+    size_t iov_count        = 0;
     if (header_size != 0)
     {
         memcpy(packet->header, header, header_size);
@@ -573,17 +573,15 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(
 enum wd_async_udp_send_status wd_async_udp_send_packet(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
                                                        const void* header, uint32_t header_size, const void* payload, uint32_t payload_size,
                                                        wd_async_udp_completion_fn completion, void* completion_data) {
-    return wd_async_udp_send_packet_internal(sender, fd, addr, header, header_size, payload, payload_size,
-                                             NULL, NULL, NULL, completion, completion_data);
+    return wd_async_udp_send_packet_internal(sender, fd, addr, header, header_size, payload, payload_size, NULL, NULL, NULL, completion,
+                                             completion_data);
 }
 
-enum wd_async_udp_send_status wd_async_udp_send_packet_owned(
-    struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
-    const void* header, uint32_t header_size, struct wd_buffer* payload,
-    size_t payload_offset, uint32_t payload_size,
-    wd_async_udp_completion_fn completion, void* completion_data) {
-    if ((payload_size != 0 && !payload) ||
-        (payload && !wd_buffer_range_valid(payload, payload_offset, payload_size)))
+enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+                                                             const void* header, uint32_t header_size, struct wd_buffer* payload,
+                                                             size_t payload_offset, uint32_t payload_size,
+                                                             wd_async_udp_completion_fn completion, void* completion_data) {
+    if ((payload_size != 0 && !payload) || (payload && !wd_buffer_range_valid(payload, payload_offset, payload_size)))
     {
         if (sender)
         {
@@ -593,16 +591,14 @@ enum wd_async_udp_send_status wd_async_udp_send_packet_owned(
     }
 
     const void* bytes = payload_size != 0 ? wd_buffer_const_data(payload) + payload_offset : NULL;
-    return wd_async_udp_send_packet_internal(sender, fd, addr, header, header_size, bytes, payload_size,
-                                             payload, NULL, NULL, completion, completion_data);
+    return wd_async_udp_send_packet_internal(sender, fd, addr, header, header_size, bytes, payload_size, payload, NULL, NULL, completion,
+                                             completion_data);
 }
 
-enum wd_async_udp_send_status wd_async_udp_send_packet_generated(
-    struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
-    uint32_t capacity, wd_async_udp_fill_fn fill, void* fill_data,
-    wd_async_udp_completion_fn completion, void* completion_data) {
-    return wd_async_udp_send_packet_internal(sender, fd, addr, NULL, 0, NULL, capacity,
-        NULL, fill, fill_data, completion, completion_data);
+enum wd_async_udp_send_status wd_async_udp_send_packet_generated(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+                                                                 uint32_t capacity, wd_async_udp_fill_fn fill, void* fill_data,
+                                                                 wd_async_udp_completion_fn completion, void* completion_data) {
+    return wd_async_udp_send_packet_internal(sender, fd, addr, NULL, 0, NULL, capacity, NULL, fill, fill_data, completion, completion_data);
 }
 
 uint64_t wd_async_udp_sender_inflight(const struct wd_async_udp_sender* sender) {
@@ -618,8 +614,7 @@ uint64_t wd_async_udp_sender_completed(const struct wd_async_udp_sender* sender)
 }
 
 uint64_t wd_async_udp_sender_failed(const struct wd_async_udp_sender* sender) {
-    return sender ? sender->accounting.failed_total + sender->accounting.submit_failures + sender->local_failures +
-                        sender->syscall_failed
+    return sender ? sender->accounting.failed_total + sender->accounting.submit_failures + sender->local_failures + sender->syscall_failed
                   : 0;
 }
 
@@ -636,7 +631,7 @@ uint64_t wd_async_udp_sender_take_inflight_max(struct wd_async_udp_sender* sende
     {
         return 0;
     }
-    const uint64_t value = sender->inflight_interval_max;
+    const uint64_t value          = sender->inflight_interval_max;
     sender->inflight_interval_max = sender->accounting.submitted;
     return value;
 }
@@ -803,7 +798,8 @@ bool wd_async_udp_sender_ring_active(const struct wd_async_udp_sender* sender) {
 
 void wd_async_udp_sender_perf_snapshot(const struct wd_async_udp_sender* sender, bool begin) {
 #if WD_URING_PERF_ENABLED
-    if (sender) {
+    if (sender)
+    {
         struct wd_uring_perf snapshot = sender->perf;
         wd_uring_perf_report(&snapshot, begin ? "server_udp_begin" : "server_udp_end");
     }

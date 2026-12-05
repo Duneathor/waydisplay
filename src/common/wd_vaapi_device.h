@@ -83,7 +83,7 @@ static int wd_vaapi_open_matching_device(AVBufferRef** out_device, char* selecte
             }
 
             AVBufferRef* device = NULL;
-            const int rc = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, candidate, NULL, 0);
+            const int    rc     = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, candidate, NULL, 0);
             if (rc >= 0)
             {
                 if (!predicate || predicate(device, userdata))
@@ -110,7 +110,7 @@ static int wd_vaapi_open_matching_device(AVBufferRef** out_device, char* selecte
     /* Preserve FFmpeg/libva's platform-specific automatic fallback for hosts
      * that expose a VA display without a conventional DRM render-node path. */
     AVBufferRef* automatic_device = NULL;
-    const int automatic_rc = av_hwdevice_ctx_create(&automatic_device, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0);
+    const int    automatic_rc     = av_hwdevice_ctx_create(&automatic_device, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0);
     if (automatic_rc >= 0)
     {
         if (!predicate || predicate(automatic_device, userdata))

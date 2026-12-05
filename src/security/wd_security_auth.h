@@ -22,14 +22,14 @@ enum wd_security_auth_state {
     WD_SECURITY_AUTH_ACTIVE,
     WD_SECURITY_AUTH_CLOSED
 };
-int wd_security_auth_server_create(struct wd_security_auth** out, struct wd_security_tls* tls,
-    struct wd_security_auth_pool* pool, uint32_t peer_ipv4, uint64_t now_ms);
-int wd_security_auth_client_create(struct wd_security_auth** out, struct wd_security_tls* tls,
-    const unsigned char* password, size_t length, uint64_t now_ms);
-void wd_security_auth_destroy(struct wd_security_auth* auth);
-void wd_security_auth_close(struct wd_security_auth* auth);
+int wd_security_auth_server_create(struct wd_security_auth** out, struct wd_security_tls* tls, struct wd_security_auth_pool* pool,
+                                   uint32_t peer_ipv4, uint64_t now_ms);
+int wd_security_auth_client_create(struct wd_security_auth** out, struct wd_security_tls* tls, const unsigned char* password, size_t length,
+                                   uint64_t now_ms);
+void                        wd_security_auth_destroy(struct wd_security_auth* auth);
+void                        wd_security_auth_close(struct wd_security_auth* auth);
 enum wd_security_auth_state wd_security_auth_state(const struct wd_security_auth* auth);
-uint64_t wd_security_auth_deadline(const struct wd_security_auth* auth);
+uint64_t                    wd_security_auth_deadline(const struct wd_security_auth* auth);
 /* Drive on TLS feed/drain readiness, pool eventfd or deadline. 1 means
  * AUTH_OK boundary reached (server: accepted into TLS output; client: read).
  * 0 means progress: service again before sleeping.
@@ -45,8 +45,7 @@ int wd_security_auth_failure_queued(const struct wd_security_auth* auth);
 int wd_security_auth_sid(const struct wd_security_auth* auth, unsigned char sid[WD_SECURITY_SID_BYTES]);
 /* Single-use session root extraction at the AUTH_OK boundary. The session
  * owner retains the auth object and its control TLS until key retirement. */
-int wd_security_auth_export_root(struct wd_security_auth* auth,
-    unsigned char root[WD_SECURITY_SHA384_BYTES], int* server);
+int wd_security_auth_export_root(struct wd_security_auth* auth, unsigned char root[WD_SECURITY_SHA384_BYTES], int* server);
 /* Authenticated transport owner enters application negotiation, then ACTIVE.
  * Neither transition is permitted before authentication. No deadline renewal. */
 int wd_security_auth_begin_negotiation(struct wd_security_auth* auth, uint64_t now_ms);

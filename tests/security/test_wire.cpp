@@ -1,6 +1,6 @@
+#include "../test_check.h"
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_security.h"
-#include "../test_check.h"
 
 #include <array>
 #include <cstring>
@@ -27,11 +27,10 @@ int main() {
     static_assert(offsetof(wd_security_rekey_request_wire, current_epoch_le) == 18);
 
     const wd_security_tcp_header_wire auth_header = {{'W', 'D', 'S', 'C'}, {1, 0}, {1, 0}, {5, 0, 0, 0}};
-    const std::array<uint8_t, 12> auth_bytes = {0x57, 0x44, 0x53, 0x43, 1, 0, 1, 0, 5, 0, 0, 0};
+    const std::array<uint8_t, 12>     auth_bytes  = {0x57, 0x44, 0x53, 0x43, 1, 0, 1, 0, 5, 0, 0, 0};
     WD_TEST_CHECK(std::memcmp(&auth_header, auth_bytes.data(), auth_bytes.size()) == 0);
-    const wd_security_udp_header_wire udp_header = {{'W', 'D'}, 1, WD_SECURITY_UDP_TILE,
-                                                  {2, 0, 0, 0}, {0x34, 0x12, 0, 0, 0, 0, 0, 0}};
-    const std::array<uint8_t, 16> udp_bytes = {0x57, 0x44, 1, 1, 2, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0};
+    const wd_security_udp_header_wire udp_header = {{'W', 'D'}, 1, WD_SECURITY_UDP_TILE, {2, 0, 0, 0}, {0x34, 0x12, 0, 0, 0, 0, 0, 0}};
+    const std::array<uint8_t, 16>     udp_bytes  = {0x57, 0x44, 1, 1, 2, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0};
     WD_TEST_CHECK(std::memcmp(&udp_header, udp_bytes.data(), udp_bytes.size()) == 0);
     return 0;
 }

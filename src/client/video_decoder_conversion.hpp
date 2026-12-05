@@ -15,11 +15,11 @@ inline bool client_video_decoder_prepare_iyuv(ClientVideoFrameBuffer& output, ui
         return false;
     }
 
-    const uint32_t uv_width  = width / 2u + width % 2u;
-    const uint32_t uv_height = height / 2u + height % 2u;
-    const size_t y_size      = static_cast<size_t>(width) * height;
-    const size_t uv_size     = static_cast<size_t>(uv_width) * uv_height;
-    const size_t total_size  = y_size + uv_size * 2u;
+    const uint32_t uv_width   = width / 2u + width % 2u;
+    const uint32_t uv_height  = height / 2u + height % 2u;
+    const size_t   y_size     = static_cast<size_t>(width) * height;
+    const size_t   uv_size    = static_cast<size_t>(uv_width) * uv_height;
+    const size_t   total_size = y_size + uv_size * 2u;
     try
     {
         if (output.bytes.size() != total_size)
@@ -43,9 +43,8 @@ inline bool client_video_decoder_prepare_iyuv(ClientVideoFrameBuffer& output, ui
     return true;
 }
 
-inline bool client_video_decoder_copy_visible_planes(ClientVideoPlaneLayout layout, const uint8_t* const src[3],
-                                                     const int src_stride[3], uint32_t coded_width,
-                                                     uint32_t coded_height, uint32_t visible_width,
+inline bool client_video_decoder_copy_visible_planes(ClientVideoPlaneLayout layout, const uint8_t* const src[3], const int src_stride[3],
+                                                     uint32_t coded_width, uint32_t coded_height, uint32_t visible_width,
                                                      uint32_t visible_height, ClientVideoFrameBuffer& output) {
     if (coded_width < visible_width || coded_height < visible_height ||
         !client_video_decoder_prepare_iyuv(output, visible_width, visible_height))
@@ -61,8 +60,7 @@ inline bool client_video_decoder_copy_visible_planes(ClientVideoPlaneLayout layo
     return client_copy_video_planes(layout, src, src_stride, dst, visible_width, visible_height);
 }
 
-inline void client_video_decoder_assign_metadata(const wd_video_frame_payload_header& header,
-                                                 ClientDecodedVideoFrame& output) {
+inline void client_video_decoder_assign_metadata(const wd_video_frame_payload_header& header, ClientDecodedVideoFrame& output) {
     output.format        = ClientVideoPixelFormat::IYUV;
     output.width         = header.width;
     output.height        = header.height;

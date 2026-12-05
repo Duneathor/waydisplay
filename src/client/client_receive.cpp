@@ -1,12 +1,11 @@
 #include "client_receive.hpp"
 
-#include "client_receive_stats_batch.hpp"
-
 #include "client_async_udp.hpp"
 #include "client_net.hpp"
-#include "content_order.hpp"
+#include "client_receive_stats_batch.hpp"
 #include "client_state.hpp"
 #include "client_telemetry.hpp"
+#include "content_order.hpp"
 #include "render_planning.hpp"
 #include "tile_reassembly.hpp"
 #include "tile_upload_epoch.hpp"
@@ -32,8 +31,7 @@ struct ClientReceiveState {
 
 namespace {
 
-std::unique_lock<std::mutex> lock_with_contention_sample(std::mutex& mutex,
-                                                         ClientReceiveStatsBatch& batch) {
+std::unique_lock<std::mutex> lock_with_contention_sample(std::mutex& mutex, ClientReceiveStatsBatch& batch) {
     std::unique_lock<std::mutex> lock(mutex, std::defer_lock);
     if (lock.try_lock())
     {
@@ -46,14 +44,12 @@ std::unique_lock<std::mutex> lock_with_contention_sample(std::mutex& mutex,
     return lock;
 }
 
-bool tile_upload_geometry(const ClientState& state, uint16_t tile_id, uint16_t tile_width,
-                          uint16_t tile_height, const std::vector<uint8_t>& tile_bytes,
-                          ClientDirtyRect& dirty_rect) {
+bool tile_upload_geometry(const ClientState& state, uint16_t tile_id, uint16_t tile_width, uint16_t tile_height,
+                          const std::vector<uint8_t>& tile_bytes, ClientDirtyRect& dirty_rect) {
     const uint16_t tiles_x     = wd_tiles_for_width_with_tile(state.config.width, tile_width);
     const uint16_t tiles_y     = wd_tiles_for_height_with_tile(state.config.height, tile_height);
     const uint32_t total_tiles = static_cast<uint32_t>(tiles_x) * static_cast<uint32_t>(tiles_y);
-    if (tile_width == 0 || tile_height == 0 || tiles_x == 0 || tiles_y == 0 ||
-        tile_id >= total_tiles) [[unlikely]]
+    if (tile_width == 0 || tile_height == 0 || tiles_x == 0 || tiles_y == 0 || tile_id >= total_tiles) [[unlikely]]
     {
         return false;
     }
@@ -62,9 +58,8 @@ bool tile_upload_geometry(const ClientState& state, uint16_t tile_id, uint16_t t
     const uint32_t tile_y        = tile_id / tiles_x;
     const uint32_t dst_x         = tile_x * tile_width;
     const uint32_t dst_y         = tile_y * tile_height;
-    const size_t expected_size   = static_cast<size_t>(tile_width) * tile_height * WD_BYTES_PER_PIXEL;
-    if (tile_bytes.size() < expected_size || dst_x >= state.config.width ||
-        dst_y >= state.config.height) [[unlikely]]
+    const size_t   expected_size = static_cast<size_t>(tile_width) * tile_height * WD_BYTES_PER_PIXEL;
+    if (tile_bytes.size() < expected_size || dst_x >= state.config.width || dst_y >= state.config.height) [[unlikely]]
     {
         return false;
     }
@@ -76,19 +71,16 @@ bool tile_upload_geometry(const ClientState& state, uint16_t tile_id, uint16_t t
     return dirty_rect.w != 0 && dirty_rect.h != 0;
 }
 
-bool blit_tile_xrgb8888(ClientState& state, uint16_t tile_width,
-                        const std::vector<uint8_t>& tile_bytes,
+bool blit_tile_xrgb8888(ClientState& state, uint16_t tile_width, const std::vector<uint8_t>& tile_bytes,
                         const ClientDirtyRect& dirty_rect) {
-    if (state.framebuffer.size() <
-        static_cast<size_t>(state.config.width) * state.config.height)
+    if (state.framebuffer.size() < static_cast<size_t>(state.config.width) * state.config.height)
     {
         return false;
     }
     for (uint32_t y = 0; y < dirty_rect.h; ++y)
     {
         const uint8_t* src = tile_bytes.data() + static_cast<size_t>(y) * tile_width * WD_BYTES_PER_PIXEL;
-        uint32_t* dst = state.framebuffer.data() +
-                        static_cast<size_t>(dirty_rect.y + y) * state.config.width + dirty_rect.x;
+        uint32_t*      dst = state.framebuffer.data() + static_cast<size_t>(dirty_rect.y + y) * state.config.width + dirty_rect.x;
         std::memcpy(dst, src, static_cast<size_t>(dirty_rect.w) * WD_BYTES_PER_PIXEL);
     }
     return true;
@@ -197,8 +189,8 @@ bool client_has_pending_server_config(ClientState& state) {
     return state.pending_config_valid;
 }
 
-bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, ClientReceiveStatsBatch& batch,
-                          const uint8_t* packet, size_t packet_size) {
+bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, ClientReceiveStatsBatch& batch, const uint8_t* packet,
+                          size_t packet_size) {
     if (!packet || packet_size < WD_UDP_TILE_HEADER_MIN_SIZE) [[unlikely]]
     {
         state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
@@ -226,8 +218,8 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
         config = state.config;
     }
 
-    if (config.session_id == 0 || udp_header.session_id != config.session_id ||
-        udp_header.connection_token != config.connection_token) [[unlikely]]
+    if (config.session_id == 0 || udp_header.session_id != config.session_id || udp_header.connection_token != config.connection_token)
+        [[unlikely]]
     {
         state.stats.udp_ignored_stale_session.fetch_add(1, std::memory_order_relaxed);
         return true;
@@ -237,9 +229,8 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
      * so this snapshot remains authoritative through reassembly. Validate every
      * stateless geometry/fragment invariant before a packet is allowed to move
      * global content ownership to a newer epoch. */
-    const uint16_t udp_payload_target = config.udp_payload_target != 0 ? config.udp_payload_target : WD_UDP_PAYLOAD_TARGET;
-    const TilePacketValidationResult validation =
-        validate_tile_packet_header(udp_header, packet_size, udp_payload_target, config);
+    const uint16_t udp_payload_target           = config.udp_payload_target != 0 ? config.udp_payload_target : WD_UDP_PAYLOAD_TARGET;
+    const TilePacketValidationResult validation = validate_tile_packet_header(udp_header, packet_size, udp_payload_target, config);
     if (validation != TilePacketValidationResult::Valid) [[unlikely]]
     {
         if (validation == TilePacketValidationResult::Identity)
@@ -302,16 +293,16 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
     bool            wake_render = false;
     {
         auto content_lock = lock_with_contention_sample(state.remote_content_mutex, batch);
-        if (completed.content_epoch != state.remote_content_epoch || state.remote_content_owner != WD_CLIENT_CONTENT_OWNER_TILES) [[unlikely]]
+        if (completed.content_epoch != state.remote_content_epoch || state.remote_content_owner != WD_CLIENT_CONTENT_OWNER_TILES)
+            [[unlikely]]
         {
             reassembler.recycle_completed_tile_buffer(std::move(completed.tile_bytes));
             state.stats.udp_ignored_stale_epoch.fetch_add(1, std::memory_order_relaxed);
             return true;
         }
 
-        if (!tile_upload_geometry(state, completed.tile_id, completed.tile_width,
-                                  completed.tile_height, completed.tile_bytes,
-                                  dirty_rect)) [[unlikely]]
+        if (!tile_upload_geometry(state, completed.tile_id, completed.tile_width, completed.tile_height, completed.tile_bytes, dirty_rect))
+            [[unlikely]]
         {
             reassembler.recycle_completed_tile_buffer(std::move(completed.tile_bytes));
             state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
@@ -319,21 +310,21 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
             return true;
         }
 
-        bool queued_direct = false;
+        bool queued_direct          = false;
         bool presentation_satisfied = false;
         {
-            auto upload_lock = lock_with_contention_sample(state.tile_present_mutex, batch);
-            const bool queue_was_empty = state.tile_present_queue.empty();
+            auto             upload_lock     = lock_with_contention_sample(state.tile_present_mutex, batch);
+            const bool       queue_was_empty = state.tile_present_queue.empty();
             ClientTileUpload upload;
-            upload.rect          = dirty_rect;
-            const auto ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);
-            upload.ownership_epoch = client_tile_upload_epoch(ownership);
-            upload.generation    = completed.generation;
-            upload.source_pitch  = static_cast<uint32_t>(completed.tile_width) * WD_BYTES_PER_PIXEL;
-            upload.pixels        = std::move(completed.tile_bytes);
+            upload.rect                                   = dirty_rect;
+            const auto ownership                          = wd_client_stream_ownership_snapshot(&state.stream_ownership);
+            upload.ownership_epoch                        = client_tile_upload_epoch(ownership);
+            upload.generation                             = completed.generation;
+            upload.source_pitch                           = static_cast<uint32_t>(completed.tile_width) * WD_BYTES_PER_PIXEL;
+            upload.pixels                                 = std::move(completed.tile_bytes);
             const ClientTilePresentPushResult push_result = state.tile_present_queue.push(std::move(upload));
-            queued_direct = push_result == ClientTilePresentPushResult::Queued;
-            presentation_satisfied = push_result != ClientTilePresentPushResult::Rejected;
+            queued_direct                                 = push_result == ClientTilePresentPushResult::Queued;
+            presentation_satisfied                        = push_result != ClientTilePresentPushResult::Rejected;
             if (queued_direct)
             {
                 const uint64_t queue_depth = state.tile_present_queue.size();
@@ -362,8 +353,7 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
              * visual hole or advance generations without presentable pixels. */
             {
                 auto framebuffer_lock = lock_with_contention_sample(state.framebuffer_mutex, batch);
-                if (!blit_tile_xrgb8888(state, completed.tile_width,
-                                        completed.tile_bytes, dirty_rect)) [[unlikely]]
+                if (!blit_tile_xrgb8888(state, completed.tile_width, completed.tile_bytes, dirty_rect)) [[unlikely]]
                 {
                     reassembler.recycle_completed_tile_buffer(std::move(completed.tile_bytes));
                     state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
@@ -373,7 +363,7 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
             }
             reassembler.recycle_completed_tile_buffer(std::move(completed.tile_bytes));
 
-            auto dirty_lock = lock_with_contention_sample(state.dirty_rect_mutex, batch);
+            auto       dirty_lock      = lock_with_contention_sample(state.dirty_rect_mutex, batch);
             const bool dirty_was_empty = state.pending_dirty_tiles.dirty_tile_count() == 0;
             if (!state.pending_dirty_tiles.mark_rect(dirty_rect)) [[unlikely]]
             {
@@ -381,10 +371,9 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
                 state.stats.udp_invalid_dirty_grid.fetch_add(1, std::memory_order_relaxed);
                 return true;
             }
-            state.pending_dirty_rect_count.store(state.pending_dirty_tiles.dirty_tile_count(),
-                                                 std::memory_order_release);
+            state.pending_dirty_rect_count.store(state.pending_dirty_tiles.dirty_tile_count(), std::memory_order_release);
             state.pending_dirty_epoch = wd_client_stream_ownership_snapshot(&state.stream_ownership).epoch;
-            wake_render = wake_render || dirty_was_empty;
+            wake_render               = wake_render || dirty_was_empty;
         }
 
         {
@@ -418,10 +407,8 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
         }
     }
 
-    const bool has_assembly_sample =
-        completed.first_packet_ns != 0 && completed.completed_timestamp_ns >= completed.first_packet_ns;
-    const uint64_t assembly_ns =
-        has_assembly_sample ? completed.completed_timestamp_ns - completed.first_packet_ns : 0;
+    const bool     has_assembly_sample = completed.first_packet_ns != 0 && completed.completed_timestamp_ns >= completed.first_packet_ns;
+    const uint64_t assembly_ns         = has_assembly_sample ? completed.completed_timestamp_ns - completed.first_packet_ns : 0;
     batch.note_completed_tile(completed.compressed_size, completed.packet_count, has_assembly_sample, assembly_ns);
     if (wake_render)
     {
@@ -479,8 +466,7 @@ void publish_receive_stats_batch(ClientState& state, const ClientReceiveStatsBat
     }
     if (batch.tile_present_overflow_fallbacks != 0)
     {
-        state.stats.tile_present_overflow_fallbacks.fetch_add(batch.tile_present_overflow_fallbacks,
-                                                              std::memory_order_relaxed);
+        state.stats.tile_present_overflow_fallbacks.fetch_add(batch.tile_present_overflow_fallbacks, std::memory_order_relaxed);
     }
     if (batch.tile_present_queue_depth_max != 0)
     {
@@ -516,18 +502,20 @@ bool drain_udp(ClientState& state, TileReassembler& reassembler) {
 
     ClientReceiveStatsBatch stats_batch{};
     AsyncUdpDrainContext    ctx{&state, &reassembler, &stats_batch};
-    bool ok;
+    bool                    ok;
 #if WD_SECURITY_BACKEND_BUILT
-    if (state.session.secure) {
+    if (state.session.secure)
+    {
         auto receive = [](void* context, int fd, const sockaddr_in& source, uint8_t* wire, size_t size) {
-            auto& session = *static_cast<AsyncUdpDrainContext*>(context)->state;
-            const uint8_t* plain = nullptr;
-            size_t bytes = 0;
+            auto&          session = *static_cast<AsyncUdpDrainContext*>(context)->state;
+            const uint8_t* plain   = nullptr;
+            size_t         bytes   = 0;
             return !client_open_secure_tile(session, fd, source, wire, size, plain, bytes) ||
-                handle_async_udp_packet(context, plain, bytes);
+                   handle_async_udp_packet(context, plain, bytes);
         };
         ok = client_async_udp_receiver_drain_from(state.session.udp_receiver, &ctx, receive, WD_CLIENT_UDP_DRAIN_BATCH);
-    } else
+    }
+    else
 #endif
         ok = client_async_udp_receiver_drain(state.session.udp_receiver, &ctx, handle_async_udp_packet, WD_CLIENT_UDP_DRAIN_BATCH);
     publish_receive_stats_batch(state, stats_batch);
@@ -561,7 +549,6 @@ uint64_t client_udp_next_deadline_ns(ClientState& state, const TileReassembler& 
     }
     return deadline_ns;
 }
-
 
 } // namespace
 

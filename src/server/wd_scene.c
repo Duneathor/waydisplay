@@ -1,7 +1,7 @@
 #include "wd_scene_graph.h"
 #include "wd_scene_policy.h"
-#include "wd_xwayland_policy.h"
 #include "wd_server_internal.h"
+#include "wd_xwayland_policy.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -652,8 +652,7 @@ static void view_raise_with_parent(struct wd_view* view) {
     {
         struct wd_view* popup;
         wl_list_for_each(popup, &view->server->views, link) {
-            if (popup != view && popup->mapped && !popup->minimized && popup->scene_tree &&
-                view_is_xwayland_popup_of(popup, view))
+            if (popup != view && popup->mapped && !popup->minimized && popup->scene_tree && view_is_xwayland_popup_of(popup, view))
             {
                 wlr_scene_node_raise_to_top(&popup->scene_tree->node);
                 wd_server_mark_view_dirty(popup);
@@ -722,8 +721,8 @@ void wd_scene_focus_view(struct wd_view* view) {
     /* Repeated clicks inside an already focused X11 window must not raise
      * the parent above its separately mapped menus or resend activation. */
 #if WAYDISPLAY_ENABLE_XWAYLAND
-    if (view->xwayland_surface && server->focused_view == view && server->focused_surface == surface &&
-        server->seat && server->seat->keyboard_state.focused_surface == surface && view->activated)
+    if (view->xwayland_surface && server->focused_view == view && server->focused_surface == surface && server->seat &&
+        server->seat->keyboard_state.focused_surface == surface && view->activated)
     {
         return;
     }
@@ -2003,8 +2002,7 @@ static void view_apply_special_state(struct wd_view* view, bool maximized, bool 
         wd_scene_set_view_position(view);
         if (xdg_toplevel_can_configure(view))
         {
-            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_logical_width(view->server),
-                                      output_logical_height(view->server));
+            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_logical_width(view->server), output_logical_height(view->server));
         }
         view_mark_geometry_after_change(view);
     }

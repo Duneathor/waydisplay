@@ -24,9 +24,10 @@ struct wd_client_video_packet_expectation {
     uint32_t codec;
 };
 
-enum wd_client_video_packet_validation_result
-wd_client_video_packet_validate(const struct wd_video_frame_payload_header* header, uint32_t payload_size,
-                                const struct wd_client_video_packet_expectation* expected, bool* control_frame);
+enum wd_client_video_packet_validation_result wd_client_video_packet_validate(const struct wd_video_frame_payload_header*      header,
+                                                                              uint32_t                                         payload_size,
+                                                                              const struct wd_client_video_packet_expectation* expected,
+                                                                              bool* control_frame);
 
 #ifdef __cplusplus
 }

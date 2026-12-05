@@ -266,8 +266,7 @@ static void handle_cursor_shape_request(struct wl_listener* listener, void* data
 
     if (rejected)
     {
-        WD_LOG_DEBUG("rejected cursor-shape request: focus=%s serial=%s", has_focus ? "yes" : "no",
-                     serial_ok ? "valid" : "invalid");
+        WD_LOG_DEBUG("rejected cursor-shape request: focus=%s serial=%s", has_focus ? "yes" : "no", serial_ok ? "valid" : "invalid");
         return;
     }
 
@@ -301,8 +300,7 @@ static void handle_request_set_cursor(struct wl_listener* listener, void* data) 
 
     if (rejected)
     {
-        WD_LOG_DEBUG("rejected wl_pointer.set_cursor: focus=%s serial=%s", has_focus ? "yes" : "no",
-                     serial_ok ? "valid" : "invalid");
+        WD_LOG_DEBUG("rejected wl_pointer.set_cursor: focus=%s serial=%s", has_focus ? "yes" : "no", serial_ok ? "valid" : "invalid");
         return;
     }
 

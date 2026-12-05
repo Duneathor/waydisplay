@@ -1,8 +1,8 @@
 #pragma once
 
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -22,8 +22,8 @@ static inline bool wd_socket_cookie(int fd, uint64_t* out_cookie) {
     {
         return false;
     }
-    uint64_t cookie = 0;
-    socklen_t size = sizeof(cookie);
+    uint64_t  cookie = 0;
+    socklen_t size   = sizeof(cookie);
     if (getsockopt(fd, SOL_SOCKET, SO_COOKIE, &cookie, &size) != 0 || size != sizeof(cookie) || cookie == 0)
     {
         return false;
@@ -41,7 +41,7 @@ static inline void wd_socket_pin_reset(struct wd_socket_pin* pin) {
     {
         close(pin->io_fd);
     }
-    pin->io_fd = -1;
+    pin->io_fd  = -1;
     pin->cookie = 0;
 }
 
@@ -82,7 +82,7 @@ static inline bool wd_socket_pin_bind(struct wd_socket_pin* pin, int fd) {
     }
 
     wd_socket_pin_reset(pin);
-    pin->io_fd = duplicate;
+    pin->io_fd  = duplicate;
     pin->cookie = cookie;
     return true;
 }

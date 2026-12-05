@@ -1,7 +1,8 @@
 #pragma once
 
-#include <netinet/in.h>
 #include "waydisplay/wd_security_policy.h"
+
+#include <netinet/in.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -13,18 +14,18 @@ struct wd_server;
 
 struct wd_server_config {
     enum wd_security_policy security_policy;
-    uint16_t       tcp_port;
-    struct in_addr listen_address;
-    const char*    app_command;
-    double         output_scale;
-    uint32_t       display_width;
-    uint32_t       display_height;
-    uint16_t       tile_width;
-    uint16_t       tile_height;
-    bool           enable_xwayland;
-    bool           enable_xdg_dialog;
-    const char*    video_encoder_backend;
-    uint8_t        tile_compression_benchmark_mode;
+    uint16_t                tcp_port;
+    struct in_addr          listen_address;
+    const char*             app_command;
+    double                  output_scale;
+    uint32_t                display_width;
+    uint32_t                display_height;
+    uint16_t                tile_width;
+    uint16_t                tile_height;
+    bool                    enable_xwayland;
+    bool                    enable_xdg_dialog;
+    const char*             video_encoder_backend;
+    uint8_t                 tile_compression_benchmark_mode;
 };
 
 struct wd_server* wd_server_create(const struct wd_server_config* config);

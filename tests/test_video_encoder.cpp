@@ -123,8 +123,8 @@ bool test_invalid_api() {
     CHECK(wd_video_encoder_supported_codecs(encoder) == 0);
     CHECK(wd_video_encoder_choose_codec(encoder, WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265) == 0);
     wd_video_encoder_config off_config{};
-    off_config.codec = WD_VIDEO_CODEC_H264;
-    off_config.width = 64;
+    off_config.codec  = WD_VIDEO_CODEC_H264;
+    off_config.width  = 64;
     off_config.height = 64;
     CHECK(!wd_video_encoder_configure(encoder, &off_config));
     wd_video_encoder_destroy(encoder);
@@ -288,7 +288,10 @@ int main() {
 
     const uint32_t chosen = wd_video_encoder_choose_codec(encoder, compiled);
     const uint32_t expected_choice =
-        (supported & WD_VIDEO_CODEC_H265) != 0 ? WD_VIDEO_CODEC_H265 : ((supported & WD_VIDEO_CODEC_H264) != 0 ? WD_VIDEO_CODEC_H264 : ((supported & WD_VIDEO_CODEC_AV1) != 0 ? WD_VIDEO_CODEC_AV1 : 0));
+        (supported & WD_VIDEO_CODEC_H265) != 0
+            ? WD_VIDEO_CODEC_H265
+            : ((supported & WD_VIDEO_CODEC_H264) != 0 ? WD_VIDEO_CODEC_H264
+                                                      : ((supported & WD_VIDEO_CODEC_AV1) != 0 ? WD_VIDEO_CODEC_AV1 : 0));
     if (chosen != expected_choice)
     {
         std::fprintf(stderr, "unexpected codec choice: got=0x%x expected=0x%x\n", chosen, expected_choice);

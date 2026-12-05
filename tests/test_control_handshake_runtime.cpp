@@ -19,7 +19,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                    \
+            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                     \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -58,20 +58,20 @@ std::array<uint8_t, WD_TCP_HEADER_WIRE_SIZE> encode_header(uint16_t type, uint32
 
 wd_client_hello_payload valid_hello() {
     wd_client_hello_payload hello{};
-    hello.client_udp_port      = 6000;
+    hello.client_udp_port       = 6000;
     hello.requested_session_fps = 60;
-    hello.video_mode           = WD_VIDEO_MODE_OFF;
+    hello.video_mode            = WD_VIDEO_MODE_OFF;
     return hello;
 }
 
 void test_fragmented_hello() {
-    SocketPair pair;
+    SocketPair    pair;
     wd_tcp_reader reader{};
     wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
-    const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
-    const auto hello  = valid_hello();
+    const auto     header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
+    const auto     hello  = valid_hello();
     wd_tcp_message message{};
-    uint64_t now = 1000;
+    uint64_t       now = 1000;
 
     for (uint8_t byte : header)
     {
@@ -103,7 +103,7 @@ void test_fragmented_hello() {
 }
 
 void test_frame_lifetime_and_idle_timeout() {
-    SocketPair pair;
+    SocketPair    pair;
     wd_tcp_reader reader{};
     wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
     const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
@@ -131,30 +131,28 @@ bool stop_waiting(void*) {
 }
 
 void test_wait_for_message_deadline_and_cancellation() {
-    SocketPair pair;
+    SocketPair    pair;
     wd_tcp_reader reader{};
     wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
     wd_tcp_message message{};
 
-    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000ull, 1000000ull,
-                                         wd_now_ns(), 1, nullptr, nullptr, &message) == WD_TCP_READER_TIMED_OUT);
-    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000ull, 1000000ull,
-                                         wd_now_ns() + 1000000000ull, 1, stop_waiting, nullptr,
+    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000ull, 1000000ull, wd_now_ns(), 1, nullptr, nullptr, &message) ==
+          WD_TCP_READER_TIMED_OUT);
+    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000ull, 1000000ull, wd_now_ns() + 1000000000ull, 1, stop_waiting, nullptr,
                                          &message) == WD_TCP_READER_CANCELLED);
     wd_tcp_reader_destroy(&reader);
 
     wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
     const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
     CHECK(write(pair.fd[0], header.data(), 1) == 1);
-    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000000ull, 2000000ull,
-                                         wd_now_ns() + 1000000000ull, 1, nullptr, nullptr,
+    CHECK(wd_tcp_reader_wait_for_message(&reader, pair.fd[1], 1000000000ull, 2000000ull, wd_now_ns() + 1000000000ull, 1, nullptr, nullptr,
                                          &message) == WD_TCP_READER_TIMED_OUT);
     wd_tcp_reader_destroy(&reader);
 }
 
 void test_reader_failure_provenance() {
     {
-        SocketPair pair;
+        SocketPair    pair;
         wd_tcp_reader reader{};
         wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
         wd_tcp_message message{};
@@ -182,7 +180,7 @@ void test_reader_failure_provenance() {
         close(pipe_fds[1]);
     }
     {
-        SocketPair pair;
+        SocketPair    pair;
         wd_tcp_reader reader{};
         wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
         const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
@@ -203,7 +201,7 @@ void test_reader_failure_provenance() {
 
 void test_invalid_and_partial_frames() {
     {
-        SocketPair pair;
+        SocketPair    pair;
         wd_tcp_reader reader{};
         wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
         const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload), 0xdeadbeefu);
@@ -216,7 +214,7 @@ void test_invalid_and_partial_frames() {
         wd_tcp_reader_destroy(&reader);
     }
     {
-        SocketPair pair;
+        SocketPair    pair;
         wd_tcp_reader reader{};
         wd_tcp_reader_init(&reader, WD_TCP_MAX_PAYLOAD_SIZE);
         const auto header = encode_header(WD_MSG_CLIENT_HELLO, sizeof(wd_client_hello_payload));
@@ -240,17 +238,17 @@ wd_aux_channel_policy policy() {
     wd_aux_channel_policy value{};
     value.identity.session_id       = 7;
     value.identity.connection_token = UINT64_C(0x1122334455667788);
-    value.video_negotiated = true;
-    value.video_codecs     = WD_VIDEO_CODEC_H265;
-    value.video_transport  = WD_VIDEO_TRANSPORT_TCP;
-    value.audio_negotiated = true;
-    value.audio_codec      = WD_AUDIO_CODEC_OPUS;
-    value.audio_transport  = WD_AUDIO_TRANSPORT_TCP;
+    value.video_negotiated          = true;
+    value.video_codecs              = WD_VIDEO_CODEC_H265;
+    value.video_transport           = WD_VIDEO_TRANSPORT_TCP;
+    value.audio_negotiated          = true;
+    value.audio_codec               = WD_AUDIO_CODEC_OPUS;
+    value.audio_transport           = WD_AUDIO_TRANSPORT_TCP;
     return value;
 }
 
 void test_auxiliary_channel_binding() {
-    auto p = policy();
+    auto                           p = policy();
     wd_input_channel_hello_payload input{p.identity.session_id, p.identity.connection_token};
     CHECK(wd_aux_channel_validate_hello(WD_MSG_INPUT_CHANNEL_HELLO, &input, sizeof(input), &p) == WD_AUX_CHANNEL_INPUT);
     p.input_bound = true;
@@ -266,20 +264,16 @@ void test_auxiliary_channel_binding() {
     wd_input_channel_hello_payload stale_same_session{previous.identity.session_id, previous.identity.connection_token};
     CHECK(wd_aux_channel_validate_hello(WD_MSG_INPUT_CHANNEL_HELLO, &stale_same_session, sizeof(stale_same_session), &p) ==
           WD_AUX_CHANNEL_INVALID);
-    wd_input_channel_hello_payload stale_previous_session{static_cast<uint8_t>(p.identity.session_id - 1u),
-                                                           p.identity.connection_token};
+    wd_input_channel_hello_payload stale_previous_session{static_cast<uint8_t>(p.identity.session_id - 1u), p.identity.connection_token};
     CHECK(wd_aux_channel_validate_hello(WD_MSG_INPUT_CHANNEL_HELLO, &stale_previous_session, sizeof(stale_previous_session), &p) ==
           WD_AUX_CHANNEL_INVALID);
 
     wd_selection_channel_hello_payload selection{p.identity.session_id, p.identity.connection_token};
-    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
-          WD_AUX_CHANNEL_SELECTION);
+    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) == WD_AUX_CHANNEL_SELECTION);
     p.selection_bound = true;
-    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
-          WD_AUX_CHANNEL_INVALID);
+    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) == WD_AUX_CHANNEL_INVALID);
     p.selection_bound = false;
-    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) ==
-          WD_AUX_CHANNEL_SELECTION);
+    CHECK(wd_aux_channel_validate_hello(WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), &p) == WD_AUX_CHANNEL_SELECTION);
 
     wd_video_channel_hello_payload video{p.identity.session_id, p.identity.connection_token, WD_VIDEO_CODEC_H265, WD_VIDEO_TRANSPORT_TCP};
     CHECK(wd_aux_channel_validate_hello(WD_MSG_VIDEO_CHANNEL_HELLO, &video, sizeof(video), &p) == WD_AUX_CHANNEL_VIDEO);
@@ -302,16 +296,14 @@ void test_auxiliary_channel_binding() {
 
 void test_channel_dispatch_matrix() {
     const wd_protocol_channel channels[] = {WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_CHANNEL_SELECTION,
-                                             WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_CHANNEL_AUDIO};
+                                            WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_CHANNEL_AUDIO};
     for (const auto channel : channels)
     {
         const bool primary_allowed = wd_protocol_message_allowed(WD_MSG_PRIMARY_SET, channel, WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                  WD_PROTOCOL_SERVER_TO_CLIENT,
-                                                                  sizeof(wd_selection_payload_header));
+                                                                 WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(wd_selection_payload_header));
         CHECK(primary_allowed == (channel == WD_PROTOCOL_CHANNEL_SELECTION));
         const bool video_allowed = wd_protocol_message_allowed(WD_MSG_VIDEO_FRAME, channel, WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                WD_PROTOCOL_SERVER_TO_CLIENT,
-                                                                sizeof(wd_video_frame_payload_header));
+                                                               WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(wd_video_frame_payload_header));
         CHECK(video_allowed == (channel == WD_PROTOCOL_CHANNEL_VIDEO));
     }
 }

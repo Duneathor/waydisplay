@@ -16,8 +16,7 @@ uint8_t fuzz_byte(const uint8_t* data, size_t size, size_t index) {
     return size == 0 ? 0 : data[index % size];
 }
 
-void process_and_recycle(TileReassembler& reassembler, ClientState& state,
-                         const std::vector<uint8_t>& packet) {
+void process_and_recycle(TileReassembler& reassembler, ClientState& state, const std::vector<uint8_t>& packet) {
     CompletedTile completed = reassembler.process_udp_packet(state, packet.data(), packet.size());
     if (completed.valid)
     {
@@ -51,9 +50,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     for (uint8_t fragment_id : order)
     {
-        const auto packet = test::make_uncompressed_tile_fragment(
-            state, 0, 1, fragment_id, fuzz_byte(data, size, fragment_id),
-            fragment_id == 0 ? UINT64_C(1) : 0);
+        const auto packet = test::make_uncompressed_tile_fragment(state, 0, 1, fragment_id, fuzz_byte(data, size, fragment_id),
+                                                                  fragment_id == 0 ? UINT64_C(1) : 0);
         process_and_recycle(reassembler, state, packet);
     }
 
@@ -63,20 +61,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const size_t operation_count = std::min<size_t>(64, (size + 3u) / 4u);
     for (size_t operation = 0; operation < operation_count; ++operation)
     {
-        const size_t base = operation * 4u;
-        const uint16_t tile_id = static_cast<uint16_t>(
-            fuzz_byte(data, size, base) % std::max<uint16_t>(state.config.total_tiles, 1));
-        const uint64_t generation = UINT64_C(2) + fuzz_byte(data, size, base + 1u);
-        const uint8_t fragment_id = static_cast<uint8_t>(
-            fuzz_byte(data, size, base + 2u) % test::kStructuredFragmentCount);
-        const uint8_t control = fuzz_byte(data, size, base + 3u);
+        const size_t   base        = operation * 4u;
+        const uint16_t tile_id     = static_cast<uint16_t>(fuzz_byte(data, size, base) % std::max<uint16_t>(state.config.total_tiles, 1));
+        const uint64_t generation  = UINT64_C(2) + fuzz_byte(data, size, base + 1u);
+        const uint8_t  fragment_id = static_cast<uint8_t>(fuzz_byte(data, size, base + 2u) % test::kStructuredFragmentCount);
+        const uint8_t  control     = fuzz_byte(data, size, base + 3u);
 
-        auto packet = test::make_uncompressed_tile_fragment(
-            state, tile_id, generation, fragment_id, control);
+        auto packet = test::make_uncompressed_tile_fragment(state, tile_id, generation, fragment_id, control);
         if ((control & 1u) != 0 && !packet.empty())
         {
-            const size_t mutation_index =
-                static_cast<size_t>(fuzz_byte(data, size, base + 4u)) % packet.size();
+            const size_t mutation_index = static_cast<size_t>(fuzz_byte(data, size, base + 4u)) % packet.size();
             packet[mutation_index] ^= static_cast<uint8_t>(1u << (control & 7u));
         }
         process_and_recycle(reassembler, state, packet);

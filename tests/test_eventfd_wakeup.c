@@ -6,14 +6,14 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-#define CHECK(expr)                                                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(expr))                                                                                                   \
-        {                                                                                                              \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                         \
-            return 1;                                                                                                  \
-        }                                                                                                              \
+#define CHECK(expr)                                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(expr))                                                                                                                       \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                               \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
     } while (0)
 
 struct signal_context {
@@ -24,7 +24,7 @@ struct signal_context {
 
 static void* signal_main(void* data) {
     struct signal_context* context = data;
-    context->ok = true;
+    context->ok                    = true;
     for (uint32_t i = 0; i < context->count; ++i)
     {
         if (!wd_eventfd_signal(context->fd))
@@ -47,7 +47,7 @@ int main(void) {
     CHECK(pthread_mutex_unlock(&held_lock) == 0);
 
     enum { THREADS = 4, SIGNALS_PER_THREAD = 1000 };
-    pthread_t threads[THREADS];
+    pthread_t             threads[THREADS];
     struct signal_context contexts[THREADS];
     for (uint32_t i = 0; i < THREADS; ++i)
     {

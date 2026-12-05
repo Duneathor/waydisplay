@@ -23,11 +23,9 @@ int main() {
     const uint64_t playhead = 48000;
     require(wd_client_audio_video_sync_decide(1000000, playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT) == WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT,
             "a frame at the playhead should be presented");
-    require(wd_client_audio_video_sync_decide(1050000, playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT) ==
-                WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD,
+    require(wd_client_audio_video_sync_decide(1050000, playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT) == WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD,
             "an early frame should be held");
-    require(wd_client_audio_video_sync_decide(900000, playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT) ==
-                WD_CLIENT_AUDIO_VIDEO_SYNC_DROP,
+    require(wd_client_audio_video_sync_decide(900000, playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT) == WD_CLIENT_AUDIO_VIDEO_SYNC_DROP,
             "a late frame should be dropped");
     require(wd_client_audio_video_sync_decide(1000000, playhead, 0) == WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT,
             "zero sample rate should present without synchronization");
@@ -53,16 +51,14 @@ int main() {
     /* An encoder slower than the audio clock can supply one perpetually late
      * picture at a time. Always show that picture rather than dropping every
      * frame and falsely reporting a dead video pipeline. */
-    require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, 0),
-            "no decoded frame cannot be dropped");
+    require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, 0), "no decoded frame cannot be dropped");
     require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, 1),
             "the sole decoded frame must be presented even when audio is ahead");
     require(wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, 2),
             "a late frame may be dropped if a fresher decoded frame is queued");
     require(wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, 3),
             "catch-up can discard older frames while retaining a newest frame");
-    require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT, 2),
-            "an on-time frame must not be dropped");
+    require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT, 2), "an on-time frame must not be dropped");
     require(!wd_client_audio_video_sync_should_drop(WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD, 2),
             "a held frame must not be dropped by the late-frame policy");
 
@@ -70,28 +66,23 @@ int main() {
      * threshold was met.  A running playback FIFO must not grow unbounded. */
     const uint64_t max_audio_queue = client_audio_max_queued_samples(48000, 20);
     require(max_audio_queue == 5760, "default audio queue bound should be 120 ms");
-    require(client_audio_max_queued_samples(48000, 100) == 19200,
-            "explicitly larger latency targets need correspondingly larger bounds");
+    require(client_audio_max_queued_samples(48000, 100) == 19200, "explicitly larger latency targets need correspondingly larger bounds");
     require(client_audio_output_rebase_needed(100000, 960, max_audio_queue),
             "startup buffering must remain bounded if playback never starts");
-    require(!client_audio_output_rebase_needed(4800, 960, max_audio_queue),
-            "a queue exactly at the bound must remain intact");
-    require(client_audio_output_rebase_needed(4801, 960, max_audio_queue),
-            "an accumulating playback queue must be rebased");
+    require(!client_audio_output_rebase_needed(4800, 960, max_audio_queue), "a queue exactly at the bound must remain intact");
+    require(client_audio_output_rebase_needed(4801, 960, max_audio_queue), "an accumulating playback queue must be rebased");
     require(client_audio_output_rebase_needed(max_audio_queue + 1, 960, max_audio_queue),
             "an already excessive queue must be rebased without unsigned underflow");
-    require(!client_audio_output_rebase_needed(max_audio_queue, 0, max_audio_queue),
-            "an empty output packet must not trigger a rebase");
-    require(!client_audio_output_rebase_needed(100, 20, 0),
-            "zero capacity disables output rebasing");
+    require(!client_audio_output_rebase_needed(max_audio_queue, 0, max_audio_queue), "an empty output packet must not trigger a rebase");
+    require(!client_audio_output_rebase_needed(100, 20, 0), "zero capacity disables output rebasing");
 
     /* Simulate long-running audio transport with a slightly slower device.
      * The startup target alone cannot bound this drift: the queue grows by
      * ten samples each packet.  An output-only rebase discards stale PCM
      * without changing the next wire PTS or the Opus decoder's continuity. */
     uint64_t output_queue = 960;
-    uint64_t packet_pts = 48000;
-    uint64_t rebases = 0;
+    uint64_t packet_pts   = 48000;
+    uint64_t rebases      = 0;
     for (int packet = 0; packet < 1400; ++packet)
     {
         if (client_audio_output_rebase_needed(output_queue, 960, max_audio_queue))
@@ -111,8 +102,7 @@ int main() {
     output_queue = 960;
     for (int packet = 0; packet < 1400; ++packet)
     {
-        require(!client_audio_output_rebase_needed(output_queue, 960, max_audio_queue),
-                "stable audio must not rebase");
+        require(!client_audio_output_rebase_needed(output_queue, 960, max_audio_queue), "stable audio must not rebase");
         output_queue += 960;
         output_queue -= 960;
     }
@@ -130,18 +120,14 @@ int main() {
             "an impossible queued count must clamp without unsigned underflow");
 
     const auto sync_lead = wd_client_audio_video_sync_plan_compute(1016000, 48000, 48000);
-    require(sync_lead.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD,
-            "a frame 16 ms ahead should not appear as synchronized");
+    require(sync_lead.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD, "a frame 16 ms ahead should not appear as synchronized");
     const auto sync_edge = wd_client_audio_video_sync_plan_compute(1015000, 48000, 48000);
-    require(sync_edge.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT,
-            "a frame at the 15 ms lead edge is due");
+    require(sync_edge.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT, "a frame at the 15 ms lead edge is due");
     const auto sync_late = wd_client_audio_video_sync_plan_compute(969000, 48000, 48000);
-    require(sync_late.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_DROP,
-            "a video frame over 30 ms behind audio is late");
+    require(sync_late.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_DROP, "a video frame over 30 ms behind audio is late");
     require(wd_client_audio_video_sync_plan_compute(970000, 48000, 48000).decision == WD_CLIENT_AUDIO_VIDEO_SYNC_PRESENT,
             "the 30 ms late boundary is inclusive");
-    require(!wd_client_audio_video_sync_should_drop(sync_late.decision, 1),
-            "a slow video encoder must still show the sole late picture");
+    require(!wd_client_audio_video_sync_should_drop(sync_late.decision, 1), "a slow video encoder must still show the sole late picture");
 
     const uint64_t mixed = client_audio_frames_to_samples_fp(2880, 48000, 48000);
     require(client_audio_device_playhead(48000, 52800, mixed, 480) == 50400,

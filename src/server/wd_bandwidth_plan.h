@@ -24,13 +24,13 @@ struct wd_bandwidth_plan {
     uint64_t video_bytes_per_second;
 };
 
-uint64_t wd_bandwidth_audio_wire_bytes_per_second(uint32_t bitrate_bits_per_second);
-uint32_t wd_bandwidth_audio_select_bitrate(uint64_t link_bytes_per_second, uint32_t preferred_bitrate_bits_per_second,
-                                           uint32_t minimum_bitrate_bits_per_second);
-struct wd_bandwidth_plan wd_bandwidth_plan_build(uint64_t link_bytes_per_second, enum wd_bandwidth_mode mode,
-                                                  bool audio_enabled, uint32_t audio_bitrate_bits_per_second);
-uint64_t wd_bandwidth_plan_media_bytes(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
-bool     wd_bandwidth_plan_is_valid(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
+uint64_t                 wd_bandwidth_audio_wire_bytes_per_second(uint32_t bitrate_bits_per_second);
+uint32_t                 wd_bandwidth_audio_select_bitrate(uint64_t link_bytes_per_second, uint32_t preferred_bitrate_bits_per_second,
+                                                           uint32_t minimum_bitrate_bits_per_second);
+struct wd_bandwidth_plan wd_bandwidth_plan_build(uint64_t link_bytes_per_second, enum wd_bandwidth_mode mode, bool audio_enabled,
+                                                 uint32_t audio_bitrate_bits_per_second);
+uint64_t                 wd_bandwidth_plan_media_bytes(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
+bool                     wd_bandwidth_plan_is_valid(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
 
 struct wd_bandwidth_bucket {
     double   tokens;
@@ -38,8 +38,8 @@ struct wd_bandwidth_bucket {
 };
 
 void     wd_bandwidth_bucket_reset(struct wd_bandwidth_bucket* bucket);
-uint64_t wd_bandwidth_bucket_available(struct wd_bandwidth_bucket* bucket, uint64_t rate_bytes_per_second,
-                                       uint64_t burst_bytes, uint64_t now_ns);
+uint64_t wd_bandwidth_bucket_available(struct wd_bandwidth_bucket* bucket, uint64_t rate_bytes_per_second, uint64_t burst_bytes,
+                                       uint64_t now_ns);
 uint64_t wd_bandwidth_bucket_consume(struct wd_bandwidth_bucket* bucket, uint64_t bytes);
 void     wd_bandwidth_bucket_refund(struct wd_bandwidth_bucket* bucket, uint64_t bytes, uint64_t burst_bytes);
 

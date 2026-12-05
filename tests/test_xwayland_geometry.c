@@ -1,6 +1,5 @@
-#include "wd_xwayland_policy.h"
-
 #include "test_check.h"
+#include "wd_xwayland_policy.h"
 
 int main(void) {
     WD_TEST_CHECK(wd_xwayland_valid_dimension(1, 800) == 1);

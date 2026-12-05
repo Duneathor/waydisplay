@@ -4,15 +4,15 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 
 #define CHECK(condition)                                                                                                                   \
     do                                                                                                                                     \
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                    \
+            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                     \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -20,13 +20,13 @@
 namespace {
 
 struct Expected {
-    uint16_t type;
-    uint32_t channels;
-    uint32_t phases;
-    uint32_t directions;
+    uint16_t                 type;
+    uint32_t                 channels;
+    uint32_t                 phases;
+    uint32_t                 directions;
     wd_protocol_payload_kind kind;
-    uint32_t prefix;
-    uint32_t entry;
+    uint32_t                 prefix;
+    uint32_t                 entry;
 };
 
 constexpr std::array<Expected, 31> ExpectedMessages{{
@@ -38,8 +38,8 @@ constexpr std::array<Expected, 31> ExpectedMessages{{
      WD_PROTOCOL_PAYLOAD_REPEATED, sizeof(wd_tile_summary_payload_header), sizeof(wd_tile_generation_entry)},
     {WD_MSG_TILE_REPAIR_REQUEST, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_REPEATED, sizeof(wd_tile_repair_request_payload_header), sizeof(wd_tile_repair_entry)},
-    {WD_MSG_KEYBOARD_KEY, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
-     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_keyboard_event_payload), 0},
+    {WD_MSG_KEYBOARD_KEY, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED,
+     sizeof(wd_keyboard_event_payload), 0},
     {WD_MSG_POINTER_EVENT, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_pointer_event_payload), 0},
     {WD_MSG_MTU_PROBE_START, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT,
@@ -47,15 +47,13 @@ constexpr std::array<Expected, 31> ExpectedMessages{{
     {WD_MSG_MTU_PROBE_RESULT, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_mtu_probe_result_payload), 0},
     {WD_MSG_CLIPBOARD_SET, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL,
-     sizeof(wd_selection_payload_header), 0},
-    {WD_MSG_CLIPBOARD_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
+     WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_selection_payload_header), 0},
+    {WD_MSG_CLIPBOARD_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
     {WD_MSG_PRIMARY_SET, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL,
-     sizeof(wd_selection_payload_header), 0},
-    {WD_MSG_PRIMARY_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
+     WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_selection_payload_header), 0},
+    {WD_MSG_PRIMARY_REQUEST, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
     {WD_MSG_CURSOR_SHAPE, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_cursor_shape_payload), 0},
     {WD_MSG_DISPLAY_RESIZE, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
@@ -66,34 +64,34 @@ constexpr std::array<Expected, 31> ExpectedMessages{{
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_throughput_probe_result_payload), 0},
     {WD_MSG_INPUT_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_input_channel_hello_payload), 0},
-    {WD_MSG_SELECTION_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_selection_channel_hello_payload), 0},
+    {WD_MSG_SELECTION_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_selection_channel_hello_payload), 0},
     {WD_MSG_CLIENT_STATS, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_client_stats_payload), 0},
-    {WD_MSG_LINK_PROBE_PING, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
-     WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_link_probe_payload), 0},
+    {WD_MSG_LINK_PROBE_PING, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT,
+     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_link_probe_payload), 0},
     {WD_MSG_LINK_PROBE_PONG, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_link_probe_payload), 0},
-    {WD_MSG_VIDEO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_video_channel_hello_payload), 0},
+    {WD_MSG_VIDEO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_video_channel_hello_payload), 0},
     {WD_MSG_VIDEO_FRAME, WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
      WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_video_frame_payload_header), 0},
     {WD_MSG_CONFIG_APPLIED, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_config_applied_payload), 0},
-    {WD_MSG_AUDIO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_audio_channel_hello_payload), 0},
-    {WD_MSG_AUDIO_CONFIG, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
-     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_audio_config_payload), 0},
+    {WD_MSG_AUDIO_CHANNEL_HELLO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_audio_channel_hello_payload), 0},
+    {WD_MSG_AUDIO_CONFIG, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_FIXED,
+     sizeof(wd_audio_config_payload), 0},
     {WD_MSG_AUDIO_PACKET, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
      WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_audio_packet_payload_header), 0},
     {WD_MSG_VIDEO_FEEDBACK, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_video_feedback_payload), 0},
     {WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_launch_command_payload), 0},
-    {WD_MSG_CLIPBOARD_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
-    {WD_MSG_PRIMARY_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-     WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_pointer_event_payload), 0},
+    {WD_MSG_CLIPBOARD_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_EMPTY, 0, 0},
+    {WD_MSG_PRIMARY_PASTE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+     WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_pointer_event_payload), 0},
 }};
 
 void test_descriptor_completeness_and_sizes() {
@@ -150,9 +148,9 @@ void test_descriptor_completeness_and_sizes() {
 void test_every_descriptor_has_an_allowed_route() {
     constexpr wd_protocol_channel channels[] = {
         WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_CHANNEL_SELECTION,
-        WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE,
+        WD_PROTOCOL_CHANNEL_VIDEO,   WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE,
     };
-    constexpr wd_protocol_phase phases[] = {WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_PHASE_ESTABLISHED};
+    constexpr wd_protocol_phase     phases[]     = {WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_PHASE_ESTABLISHED};
     constexpr wd_protocol_direction directions[] = {WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_SERVER_TO_CLIENT};
 
     for (const auto& expected : ExpectedMessages)
@@ -166,8 +164,7 @@ void test_every_descriptor_has_an_allowed_route() {
             {
                 for (auto direction : directions)
                 {
-                    if (wd_protocol_message_allowed(expected.type, channel, phase, direction,
-                                                    descriptor->minimum_payload_size))
+                    if (wd_protocol_message_allowed(expected.type, channel, phase, direction, descriptor->minimum_payload_size))
                     {
                         ++allowed;
                         CHECK((expected.channels & channel) != 0);
@@ -184,39 +181,37 @@ void test_every_descriptor_has_an_allowed_route() {
 void test_runtime_routes_must_be_concrete() {
     CHECK(!wd_protocol_message_allowed(WD_MSG_SERVER_CONFIG,
                                        static_cast<wd_protocol_channel>(WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_VIDEO),
-                                       WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT,
-                                       sizeof(wd_server_config_payload)));
+                                       WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(wd_server_config_payload)));
     CHECK(!wd_protocol_message_allowed(WD_MSG_SERVER_CONFIG, WD_PROTOCOL_CHANNEL_CONTROL,
                                        static_cast<wd_protocol_phase>(WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED),
                                        WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(wd_server_config_payload)));
     CHECK(!wd_protocol_message_allowed(WD_MSG_SERVER_CONFIG, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
                                        static_cast<wd_protocol_direction>(WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT),
                                        sizeof(wd_server_config_payload)));
-    CHECK(wd_protocol_channel_max_payload(
-              static_cast<wd_protocol_channel>(WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_VIDEO),
-              WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT) == 0);
+    CHECK(wd_protocol_channel_max_payload(static_cast<wd_protocol_channel>(WD_PROTOCOL_CHANNEL_CONTROL | WD_PROTOCOL_CHANNEL_VIDEO),
+                                          WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT) == 0);
 }
 
 void test_launch_request_contract() {
     wd_launch_command_payload request{};
-    request.session_id = 1;
+    request.session_id       = 1;
     request.connection_token = 0x1234;
     CHECK(wd_launch_command_payload_valid(&request)); // empty command means default app
     CHECK(wd_launch_command_payload_matches(&request, 1, 0x1234));
     CHECK(!wd_launch_command_payload_matches(&request, 2, 0x1234));
     CHECK(!wd_launch_command_payload_matches(&request, 1, 0x1235));
-    CHECK(wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL,
-                                      WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER, sizeof(request)));
-    CHECK(!wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_INPUT,
-                                       WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER, sizeof(request)));
-    CHECK(!wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL,
-                                       WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(request)));
+    CHECK(wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                      WD_PROTOCOL_CLIENT_TO_SERVER, sizeof(request)));
+    CHECK(!wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                       WD_PROTOCOL_CLIENT_TO_SERVER, sizeof(request)));
+    CHECK(!wd_protocol_message_allowed(WD_MSG_LAUNCH_COMMAND, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                       WD_PROTOCOL_SERVER_TO_CLIENT, sizeof(request)));
     CHECK(!wd_protocol_payload_size_is_valid(WD_MSG_LAUNCH_COMMAND, sizeof(request) - 1));
     std::strcpy(request.command, "konsole --new-window");
     CHECK(wd_launch_command_payload_valid(&request));
     request.session_id = 0;
     CHECK(!wd_launch_command_payload_valid(&request));
-    request.session_id = 1;
+    request.session_id       = 1;
     request.connection_token = 0;
     CHECK(!wd_launch_command_payload_valid(&request));
     request.connection_token = 0x1234;
@@ -234,9 +229,9 @@ void test_launch_request_contract() {
 void test_channel_caps_cover_all_allowed_messages() {
     constexpr wd_protocol_channel channels[] = {
         WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_CHANNEL_SELECTION,
-        WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE,
+        WD_PROTOCOL_CHANNEL_VIDEO,   WD_PROTOCOL_CHANNEL_AUDIO, WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE,
     };
-    constexpr wd_protocol_phase phases[] = {WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_PHASE_ESTABLISHED};
+    constexpr wd_protocol_phase     phases[]     = {WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_PHASE_ESTABLISHED};
     constexpr wd_protocol_direction directions[] = {WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_SERVER_TO_CLIENT};
     for (auto channel : channels)
     {

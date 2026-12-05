@@ -75,8 +75,8 @@ void stress_resize_keeps_transport_identity() {
 }
 
 void stress_video_transition_invariants() {
-    std::mt19937          random(0x7a11e5u);
-    enum wd_client_video_phase         phase     = WD_CLIENT_VIDEO_PHASE_TILES;
+    std::mt19937                      random(0x7a11e5u);
+    enum wd_client_video_phase        phase     = WD_CLIENT_VIDEO_PHASE_TILES;
     struct wd_client_stream_ownership ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
 
     for (uint64_t iteration = 0; iteration < 100000; ++iteration)
@@ -105,9 +105,8 @@ void stress_video_transition_invariants() {
         phase = decision.next_phase;
         if (phase == WD_CLIENT_VIDEO_PHASE_VIDEO)
         {
-            const uint64_t epoch = wd_client_stream_ownership_begin_video_stream(&ownership);
-            const struct wd_client_content_ownership_snapshot snapshot =
-                wd_client_stream_ownership_snapshot(&ownership);
+            const uint64_t                                    epoch    = wd_client_stream_ownership_begin_video_stream(&ownership);
+            const struct wd_client_content_ownership_snapshot snapshot = wd_client_stream_ownership_snapshot(&ownership);
             require(snapshot.epoch == epoch && snapshot.owner == WD_CLIENT_CONTENT_OWNER_VIDEO &&
                         wd_client_stream_ownership_is_current(&ownership, snapshot.epoch, WD_CLIENT_CONTENT_OWNER_VIDEO),
                     "video ownership snapshot must remain current");

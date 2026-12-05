@@ -1,8 +1,8 @@
 #pragma once
 
+#include "client_state.hpp"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
-#include "client_state.hpp"
 
 #include <array>
 #include <cstddef>
@@ -38,7 +38,7 @@ struct CompletedTile {
 
 class TileReassembler {
   public:
-    explicit TileReassembler(size_t max_active_entries = WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES,
+    explicit TileReassembler(size_t max_active_entries       = WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES,
                              size_t max_active_payload_bytes = WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_PAYLOAD_BYTES);
 
     void reset();

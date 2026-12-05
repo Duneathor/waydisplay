@@ -6,14 +6,13 @@
 #include "client_telemetry.hpp"
 #include "content_order.hpp"
 #include "render_planning.hpp"
-#include "tile_render_policy.hpp"
-#include "tile_recovery_image.hpp"
-#include "tile_upload_epoch.hpp"
-#include "video_presentation_geometry.hpp"
-#include "sdl_input.hpp"
 #include "sdl_direct_tile_upload.hpp"
 #include "sdl_frame_texture.hpp"
-#include "window_render_policy.hpp"
+#include "sdl_input.hpp"
+#include "tile_recovery_image.hpp"
+#include "tile_render_policy.hpp"
+#include "tile_upload_epoch.hpp"
+#include "video_presentation_geometry.hpp"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_input.h"
 #include "waydisplay/wd_log.h"
@@ -21,6 +20,7 @@
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
+#include "window_render_policy.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -43,7 +43,7 @@ int                                  g_window_height = 1;
 SDL_FRect                            g_content_rect{0.0f, 0.0f, 1.0f, 1.0f};
 std::array<bool, SDL_SCANCODE_COUNT> g_forwarded_keys{};
 std::array<bool, 8>                  g_forwarded_pointer_buttons{};
-bool                                 g_suppress_paste_v_keyup = false;
+bool                                 g_suppress_paste_v_keyup           = false;
 bool                                 g_suppress_primary_paste_button_up = false;
 
 constexpr uint16_t WD_POINTER_MOD_ALT   = 1u << 0;
@@ -58,18 +58,21 @@ uint32_t update_audio_video_hold_duration(ClientState& state, bool holding) {
         state.stats.audio_video_sync_hold_current_ms.store(0, std::memory_order_relaxed);
         return 0;
     }
-    const uint64_t now_ns = wd_now_ns();
-    uint64_t start_ns = state.stats.audio_video_sync_hold_start_ns.load(std::memory_order_relaxed);
+    const uint64_t now_ns   = wd_now_ns();
+    uint64_t       start_ns = state.stats.audio_video_sync_hold_start_ns.load(std::memory_order_relaxed);
     if (start_ns == 0)
     {
         state.stats.audio_video_sync_hold_start_ns.compare_exchange_strong(start_ns, now_ns, std::memory_order_relaxed);
         start_ns = state.stats.audio_video_sync_hold_start_ns.load(std::memory_order_relaxed);
     }
-    const uint32_t current_ms = now_ns >= start_ns ? static_cast<uint32_t>(std::min<uint64_t>((now_ns - start_ns) / WD_NSEC_PER_MSEC, UINT32_MAX)) : 0;
+    const uint32_t current_ms =
+        now_ns >= start_ns ? static_cast<uint32_t>(std::min<uint64_t>((now_ns - start_ns) / WD_NSEC_PER_MSEC, UINT32_MAX)) : 0;
     state.stats.audio_video_sync_hold_current_ms.store(current_ms, std::memory_order_relaxed);
     uint32_t maximum = state.stats.audio_video_sync_hold_max_ms.load(std::memory_order_relaxed);
-    while (current_ms > maximum && !state.stats.audio_video_sync_hold_max_ms.compare_exchange_weak(maximum, current_ms, std::memory_order_relaxed,
-                                                                                                    std::memory_order_relaxed)) {}
+    while (current_ms > maximum && !state.stats.audio_video_sync_hold_max_ms.compare_exchange_weak(
+                                       maximum, current_ms, std::memory_order_relaxed, std::memory_order_relaxed))
+    {
+    }
     return current_ms;
 }
 
@@ -150,9 +153,9 @@ struct ContextMenu {
     bool        open    = false;
     bool        editing = false;
     std::string command;
-    int  x     = 0;
-    int  y     = 0;
-    int  hover = -1;
+    int         x     = 0;
+    int         y     = 0;
+    int         hover = -1;
 };
 
 const char* sdl_error_or_unknown() {
@@ -168,7 +171,6 @@ bool log_sdl_error(const char* action) {
 void log_sdl_warning(const char* action) {
     WD_LOG_WARN("%s failed: %s", action, sdl_error_or_unknown());
 }
-
 
 const std::array<ContextMenuItem, 7> CONTEXT_MENU_ITEMS{{
     {"COPY FROM REMOTE", ContextMenuAction::Disabled, false},
@@ -188,11 +190,11 @@ void close_context_menu(ContextMenu& menu) {
     menu.open    = false;
     menu.editing = false;
     menu.command.clear();
-    menu.hover   = -1;
+    menu.hover = -1;
 }
 
 void open_context_menu(ContextMenu& menu, float x, float y) {
-    menu.open  = true;
+    menu.open    = true;
     menu.editing = false;
     menu.command.clear();
     menu.x     = static_cast<int>(x);
@@ -518,8 +520,8 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
     const int height = menu.editing ? 106 : context_menu_height();
 
     SDL_FRect shadow{static_cast<float>(menu.x + WD_CLIENT_CONTEXT_MENU_SHADOW_OFFSET_PX),
-                     static_cast<float>(menu.y + WD_CLIENT_CONTEXT_MENU_SHADOW_OFFSET_PX),
-                     static_cast<float>(WD_CLIENT_CONTEXT_MENU_WIDTH), static_cast<float>(height)};
+                     static_cast<float>(menu.y + WD_CLIENT_CONTEXT_MENU_SHADOW_OFFSET_PX), static_cast<float>(WD_CLIENT_CONTEXT_MENU_WIDTH),
+                     static_cast<float>(height)};
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, WD_CLIENT_CONTEXT_MENU_SHADOW_ALPHA);
     SDL_RenderFillRect(renderer, &shadow);
 
@@ -529,14 +531,13 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
                            WD_CLIENT_CONTEXT_MENU_BG_ALPHA);
     SDL_RenderFillRect(renderer, &bg);
 
-    SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_BORDER_R, WD_CLIENT_CONTEXT_MENU_BORDER_G,
-                           WD_CLIENT_CONTEXT_MENU_BORDER_B, 255);
+    SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_BORDER_R, WD_CLIENT_CONTEXT_MENU_BORDER_G, WD_CLIENT_CONTEXT_MENU_BORDER_B,
+                           255);
     SDL_RenderRect(renderer, &bg);
 
     SDL_FRect inner{static_cast<float>(menu.x + 1), static_cast<float>(menu.y + 1), static_cast<float>(WD_CLIENT_CONTEXT_MENU_WIDTH - 2),
                     static_cast<float>(height - 2)};
-    SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_INNER_R, WD_CLIENT_CONTEXT_MENU_INNER_G,
-                           WD_CLIENT_CONTEXT_MENU_INNER_B, 255);
+    SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_INNER_R, WD_CLIENT_CONTEXT_MENU_INNER_G, WD_CLIENT_CONTEXT_MENU_INNER_B, 255);
     SDL_RenderRect(renderer, &inner);
 
     if (menu.editing)
@@ -568,8 +569,8 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
 
         if (i == menu.hover && CONTEXT_MENU_ITEMS[i].enabled)
         {
-            SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_HOVER_R, WD_CLIENT_CONTEXT_MENU_HOVER_G,
-                                   WD_CLIENT_CONTEXT_MENU_HOVER_B, 255);
+            SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_HOVER_R, WD_CLIENT_CONTEXT_MENU_HOVER_G, WD_CLIENT_CONTEXT_MENU_HOVER_B,
+                                   255);
             SDL_RenderFillRect(renderer, &item_rect);
         }
 
@@ -672,7 +673,7 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
         if (event.type == SDL_EVENT_TEXT_INPUT)
         {
             const size_t remaining = WD_LAUNCH_COMMAND_MAX_BYTES - 1u - menu.command.size();
-            const size_t bytes = std::strlen(event.text.text);
+            const size_t bytes     = std::strlen(event.text.text);
             if (bytes <= remaining)
             {
                 menu.command.append(event.text.text, bytes);
@@ -702,8 +703,7 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
                 do
                 {
                     menu.command.pop_back();
-                } while (!menu.command.empty() &&
-                         (static_cast<unsigned char>(menu.command.back()) & 0xc0u) == 0x80u);
+                } while (!menu.command.empty() && (static_cast<unsigned char>(menu.command.back()) & 0xc0u) == 0x80u);
             }
             out_frame_dirty = true;
             return true;
@@ -752,7 +752,7 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
 
             if (item.enabled && item.action == ContextMenuAction::LaunchApplication)
             {
-                menu.open = true;
+                menu.open    = true;
                 menu.editing = true;
                 menu.command.clear();
                 SDL_Rect area{menu.x + 8, menu.y + 34, WD_CLIENT_CONTEXT_MENU_WIDTH - 16, 16};
@@ -773,8 +773,8 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
         return true;
     }
 
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
-        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL || event.type == SDL_EVENT_KEY_DOWN ||
+        event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)
     {
         return true;
     }
@@ -983,13 +983,6 @@ void free_cached_cursors() {
      */
 }
 
-
-
-
-
-
-
-
 void collect_base_tile_ids_for_rects(const wd_server_config_payload& config, const std::vector<ClientDirtyRect>& rects,
                                      std::vector<uint16_t>& out_tile_ids) {
     out_tile_ids.clear();
@@ -1126,15 +1119,13 @@ void update_window_size(SDL_Window* window) {
 
     /* Pointer input is in logical window coordinates; do not use the physical
      * renderer destination here on a high-DPI monitor. */
-    const ClientVideoPresentationRect rect =
-        client_video_presentation_rect(width, height, g_client_config->width, g_client_config->height);
-    g_content_rect = SDL_FRect{static_cast<float>(rect.x), static_cast<float>(rect.y),
-                               static_cast<float>(rect.w), static_cast<float>(rect.h)};
+    const ClientVideoPresentationRect rect = client_video_presentation_rect(width, height, g_client_config->width, g_client_config->height);
+    g_content_rect =
+        SDL_FRect{static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.w), static_cast<float>(rect.h)};
 }
 
 SDL_Texture* create_frame_texture(SDL_Renderer* renderer, uint32_t width, uint32_t height) {
-    SDL_Texture* texture = waydisplay::create_opaque_frame_texture(renderer, static_cast<int>(width),
-                                                                   static_cast<int>(height));
+    SDL_Texture* texture = waydisplay::create_opaque_frame_texture(renderer, static_cast<int>(width), static_cast<int>(height));
 
     if (texture)
     {
@@ -1160,8 +1151,7 @@ SDL_Texture* create_video_texture(SDL_Renderer* renderer, uint32_t width, uint32
 }
 
 bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Renderer* renderer, SDL_Texture*& texture,
-                                 SDL_Texture*& video_texture, SDL_Texture*& active_texture,
-                                 SDL_Texture*& fallback_texture) {
+                                 SDL_Texture*& video_texture, SDL_Texture*& active_texture, SDL_Texture*& fallback_texture) {
     wd_server_config_payload config{};
     wd_server_config_payload current_config{};
 
@@ -1204,7 +1194,7 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
                 state.media_clock_id              = config.media_clock_id;
                 state.media_clock_local_origin_ns = wd_now_ns();
             }
-            state.config              = config;
+            state.config               = config;
             state.pending_config_valid = false;
         }
         if (!client_send_config_applied(state, config.session_id, config.config_epoch))
@@ -1222,9 +1212,9 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
                 change_flags);
 
     std::vector<uint32_t> new_framebuffer(static_cast<size_t>(config.width) * config.height, WD_CLIENT_FRAMEBUFFER_CLEAR_XRGB);
-    std::vector<uint64_t>                   new_received_generation(config.total_tiles, 0);
-    std::vector<uint64_t>                   new_presented_generation(config.total_tiles, 0);
-    std::vector<uint64_t>                   new_pending_present_generation(config.total_tiles, 0);
+    std::vector<uint64_t> new_received_generation(config.total_tiles, 0);
+    std::vector<uint64_t> new_presented_generation(config.total_tiles, 0);
+    std::vector<uint64_t> new_pending_present_generation(config.total_tiles, 0);
     std::vector<ClientPendingTileTelemetry> new_pending_tile_telemetry(config.total_tiles);
     std::vector<uint64_t>                   new_retx_queued_generation(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_last_requested_generation(config.total_tiles, 0);
@@ -1234,9 +1224,8 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
     std::vector<uint64_t>                   new_retx_summary_pending_generation(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_summary_pending_since_ns(config.total_tiles, 0);
     std::vector<uint32_t>                   new_retx_summary_pending_position(config.total_tiles, UINT32_MAX);
-    std::vector<uint8_t> new_udp_recv_buffer(
-        WD_UDP_TILE_HEADER_MAX_SIZE + config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
-    ClientDirtyTileGrid                     new_dirty_tiles;
+    std::vector<uint8_t> new_udp_recv_buffer(WD_UDP_TILE_HEADER_MAX_SIZE + config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
+    ClientDirtyTileGrid  new_dirty_tiles;
     if (!configure_client_dirty_tile_grid(new_dirty_tiles, config.width, config.height, config.tile_width, config.tile_height))
     {
         WD_LOG_ERROR("failed to configure client dirty tile grid");
@@ -1275,8 +1264,8 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
             state.session.running.store(false, std::memory_order_relaxed);
             return false;
         }
-        std::scoped_lock reconfigure_state_lock(state.config_mutex, state.framebuffer_mutex, state.dirty_rect_mutex,
-                                                  state.generation_mutex, state.retx_mutex);
+        std::scoped_lock reconfigure_state_lock(state.config_mutex, state.framebuffer_mutex, state.dirty_rect_mutex, state.generation_mutex,
+                                                state.retx_mutex);
 
         if (state.media_clock_id != config.media_clock_id)
         {
@@ -1286,9 +1275,9 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
         state.config               = config;
         state.pending_config_valid = false;
         state.framebuffer          = std::move(new_framebuffer);
-        state.pending_dirty_tiles = std::move(new_dirty_tiles);
+        state.pending_dirty_tiles  = std::move(new_dirty_tiles);
         state.pending_dirty_rect_count.store(0, std::memory_order_release);
-        state.pending_dirty_epoch        = 0;
+        state.pending_dirty_epoch = 0;
         {
             std::lock_guard<std::mutex> upload_lock(state.tile_present_mutex);
             state.tile_present_queue.clear();
@@ -1443,7 +1432,6 @@ void record_texture_call_cost(ClientState& state, ClientTextureUploadCostModel& 
     state.stats.sdl_texture_model_pixel_cost_q16.store(costs.pixel_cost_q16, std::memory_order_relaxed);
 }
 
-
 void record_framebuffer_snapshot_stats(ClientState& state, ClientTextureUploadCostModel& costs, uint64_t started_ns, uint64_t pixels) {
     const uint64_t elapsed_ns = wd_now_ns() - started_ns;
     observe_framebuffer_snapshot(costs, elapsed_ns, pixels);
@@ -1536,9 +1524,9 @@ enum class VideoTextureUploadResult : uint8_t {
 
 VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Texture* texture, uint32_t frame_width, uint32_t frame_height,
                                                       ClientVideoFrameBuffer& frame, VideoPresentInfo& present_info) {
-    const uint64_t started_ns        = wd_now_ns();
-    uint64_t       frame_epoch       = 0;
-    bool           dropped_for_audio = false;
+    const uint64_t started_ns          = wd_now_ns();
+    uint64_t       frame_epoch         = 0;
+    bool           dropped_for_audio   = false;
     uint64_t       video_content_epoch = 0;
     {
         /* Content transitions take remote_content_mutex before the dirty/video
@@ -1574,14 +1562,13 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
                 return VideoTextureUploadResult::Failed;
             }
 
-            uint64_t audio_playhead_samples = 0;
-            uint32_t audio_startup_hold_ms   = 0;
-            bool     audio_startup_timed_out = false;
-            const bool audio_waiting = client_audio_playback_video_gate(state.session.audio_playback, wd_now_ns(),
-                                                                         &audio_startup_hold_ms, &audio_startup_timed_out);
+            uint64_t   audio_playhead_samples  = 0;
+            uint32_t   audio_startup_hold_ms   = 0;
+            bool       audio_startup_timed_out = false;
+            const bool audio_waiting = client_audio_playback_video_gate(state.session.audio_playback, wd_now_ns(), &audio_startup_hold_ms,
+                                                                        &audio_startup_timed_out);
             state.stats.audio_video_startup_hold_ms.store(audio_waiting ? audio_startup_hold_ms : 0, std::memory_order_relaxed);
-            state.stats.audio_playback_state.store(client_audio_playback_state(state.session.audio_playback),
-                                                   std::memory_order_relaxed);
+            state.stats.audio_playback_state.store(client_audio_playback_state(state.session.audio_playback), std::memory_order_relaxed);
             if (audio_startup_timed_out)
             {
                 state.stats.audio_video_startup_timeouts.fetch_add(1, std::memory_order_relaxed);
@@ -1612,8 +1599,7 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
                  * be late as well and the server never sees presentation
                  * progress. Only catch up by dropping when a replacement is
                  * already decoded and ready in the same queue. */
-                if (wd_client_audio_video_sync_should_drop(
-                        sync.decision, static_cast<uint32_t>(state.video_present_queue.size())))
+                if (wd_client_audio_video_sync_should_drop(sync.decision, static_cast<uint32_t>(state.video_present_queue.size())))
                 {
                     ClientQueuedVideoFrame dropped = state.video_present_queue.pop_front();
                     state.video_present_queue.recycle(std::move(dropped.buffer));
@@ -1642,9 +1628,9 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
             ClientQueuedVideoFrame selected = state.video_present_queue.pop_front();
             std::swap(frame, selected.buffer);
             state.video_present_queue.recycle(std::move(selected.buffer));
-            present_info.frame_id = selected.frame_id;
-            present_info.pts_usec = selected.pts_usec;
-            frame_epoch           = selected.epoch;
+            present_info.frame_id      = selected.frame_id;
+            present_info.pts_usec      = selected.pts_usec;
+            frame_epoch                = selected.epoch;
             present_info.epoch         = frame_epoch;
             present_info.content_epoch = video_content_epoch;
             state.pending_video_frame_dirty.store(!state.video_present_queue.empty(), std::memory_order_release);
@@ -1670,8 +1656,7 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
     if (!SDL_UpdateYUVTexture(texture, nullptr, y, static_cast<int>(frame.y_pitch), u, static_cast<int>(frame.uv_pitch), v,
                               static_cast<int>(frame.uv_pitch)))
     {
-        WD_LOG_WARN("video texture upload failed: frame=%llu reason=%s",
-                    (unsigned long long)present_info.frame_id, SDL_GetError());
+        WD_LOG_WARN("video texture upload failed: frame=%llu reason=%s", (unsigned long long)present_info.frame_id, SDL_GetError());
         return VideoTextureUploadResult::Failed;
     }
 
@@ -1853,7 +1838,7 @@ void release_forwarded_keyboard_keys(ClientState& state) {
         g_forwarded_keys[i] = false;
     }
 
-    g_suppress_paste_v_keyup = false;
+    g_suppress_paste_v_keyup           = false;
     g_suppress_primary_paste_button_up = false;
 }
 
@@ -1901,7 +1886,7 @@ void release_forwarded_input_state(ClientState& state) {
 void reset_forwarded_input_state() {
     g_forwarded_keys.fill(false);
     g_forwarded_pointer_buttons.fill(false);
-    g_suppress_paste_v_keyup = false;
+    g_suppress_paste_v_keyup           = false;
     g_suppress_primary_paste_button_up = false;
 }
 
@@ -1922,9 +1907,9 @@ void update_render_feedback_visibility(ClientState& state, SDL_Window* window) {
 void handle_sdl_event(ClientState& state, const SDL_Event& event) {
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
     {
-        const bool focused = client_window_focus_after_event(
-            state.render_feedback_focused.load(std::memory_order_relaxed),
-            event.type == SDL_EVENT_WINDOW_FOCUS_LOST ? ClientWindowFocusChange::Lost : ClientWindowFocusChange::Gained);
+        const bool focused = client_window_focus_after_event(state.render_feedback_focused.load(std::memory_order_relaxed),
+                                                             event.type == SDL_EVENT_WINDOW_FOCUS_LOST ? ClientWindowFocusChange::Lost
+                                                                                                       : ClientWindowFocusChange::Gained);
         state.render_feedback_focused.store(focused, std::memory_order_relaxed);
         WD_LOG_DEBUG("SDL window focus: %s visible=%s", focused ? "focused" : "unfocused",
                      state.render_feedback_visible.load(std::memory_order_relaxed) ? "yes" : "no");
@@ -2035,7 +2020,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
             return;
         }
 
-        const bool pressed = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        const bool pressed   = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         bool&      forwarded = g_forwarded_pointer_buttons[button_slot];
 
         if (linux_button == WD_INPUT_BUTTON_MIDDLE)
@@ -2167,36 +2152,34 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
 
     /* SDL's window size is logical; the renderer destination is in output
      * pixels. Recalculate on presentation, including high-DPI display moves. */
-    int output_width = g_window_width;
+    int output_width  = g_window_width;
     int output_height = g_window_height;
     if (!SDL_GetRenderOutputSize(renderer, &output_width, &output_height))
     {
         log_sdl_warning("SDL_GetRenderOutputSize");
-        output_width = g_window_width;
+        output_width  = g_window_width;
         output_height = g_window_height;
     }
     const ClientVideoPresentationRect rect = client_video_presentation_rect(
-        output_width, output_height, g_client_config ? g_client_config->width : 0,
-        g_client_config ? g_client_config->height : 0);
-    const SDL_FRect render_rect{static_cast<float>(rect.x), static_cast<float>(rect.y),
-                                static_cast<float>(rect.w), static_cast<float>(rect.h)};
+        output_width, output_height, g_client_config ? g_client_config->width : 0, g_client_config ? g_client_config->height : 0);
+    const SDL_FRect render_rect{static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.w),
+                                static_cast<float>(rect.h)};
     /* Log only geometry changes: confirm physical 1:1 versus genuine scaling
      * without emitting a message for every frame. */
-    static int      logged_output_width = 0;
+    static int      logged_output_width  = 0;
     static int      logged_output_height = 0;
-    static uint32_t logged_source_width = 0;
+    static uint32_t logged_source_width  = 0;
     static uint32_t logged_source_height = 0;
-    const uint32_t source_width = g_client_config ? g_client_config->width : 0;
-    const uint32_t source_height = g_client_config ? g_client_config->height : 0;
-    if (output_width != logged_output_width || output_height != logged_output_height ||
-        source_width != logged_source_width || source_height != logged_source_height)
+    const uint32_t  source_width         = g_client_config ? g_client_config->width : 0;
+    const uint32_t  source_height        = g_client_config ? g_client_config->height : 0;
+    if (output_width != logged_output_width || output_height != logged_output_height || source_width != logged_source_width ||
+        source_height != logged_source_height)
     {
-        WD_LOG_DEBUG("SDL presentation geometry: source=%ux%u output=%dx%d destination=%d,%d %dx%d pixel_exact=%s",
-                     source_width, source_height, output_width, output_height, rect.x, rect.y, rect.w, rect.h,
-                     rect.pixel_exact ? "yes" : "no");
-        logged_output_width = output_width;
+        WD_LOG_DEBUG("SDL presentation geometry: source=%ux%u output=%dx%d destination=%d,%d %dx%d pixel_exact=%s", source_width,
+                     source_height, output_width, output_height, rect.x, rect.y, rect.w, rect.h, rect.pixel_exact ? "yes" : "no");
+        logged_output_width  = output_width;
         logged_output_height = output_height;
-        logged_source_width = source_width;
+        logged_source_width  = source_width;
         logged_source_height = source_height;
     }
     if (!SDL_RenderTexture(renderer, texture, nullptr, &render_rect))
@@ -2212,7 +2195,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         return log_sdl_error("SDL_RenderPresent");
     }
 
-    const uint64_t present_ns = wd_now_ns();
+    const uint64_t present_ns         = wd_now_ns();
     const uint64_t present_elapsed_ns = present_ns - present_started_ns;
     state.stats.sdl_render_frames.fetch_add(1, std::memory_order_relaxed);
     if (remote_texture_updated)
@@ -2240,8 +2223,8 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         uint64_t present_audio_playhead = 0;
         if (client_audio_playback_playhead_samples(state.session.audio_playback, &present_audio_playhead))
         {
-            const auto actual_sync = wd_client_audio_video_sync_plan_compute(
-                video_present.pts_usec, present_audio_playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT);
+            const auto actual_sync =
+                wd_client_audio_video_sync_plan_compute(video_present.pts_usec, present_audio_playhead, WD_AUDIO_SAMPLE_RATE_DEFAULT);
             state.stats.audio_video_present_delta_samples.store(actual_sync.delta_samples, std::memory_order_relaxed);
             state.stats.audio_video_present_delta_count.fetch_add(1, std::memory_order_relaxed);
         }
@@ -2273,8 +2256,8 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         if (take_input_timestamp(state, sequence, input_timestamp_ns) && present_ns >= input_timestamp_ns)
         {
             if (state.stream_config.performance_trace)
-                wd_log_status("perf-present: sequence=%llu presented_ns=%llu",
-                    static_cast<unsigned long long>(sequence), static_cast<unsigned long long>(present_ns));
+                wd_log_status("perf-present: sequence=%llu presented_ns=%llu", static_cast<unsigned long long>(sequence),
+                              static_cast<unsigned long long>(present_ns));
             state.stats.input_sequence_present_latency_samples.fetch_add(1, std::memory_order_relaxed);
             state.stats.input_sequence_present_latency_sum_ns.fetch_add(present_ns - input_timestamp_ns, std::memory_order_relaxed);
         }
@@ -2312,8 +2295,7 @@ int run_sdl_viewer(ClientState& state) {
     }
     update_window_size(window);
     update_render_feedback_visibility(state, window);
-    state.render_feedback_focused.store((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0,
-                                        std::memory_order_relaxed);
+    state.render_feedback_focused.store((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0, std::memory_order_relaxed);
 
     const char* renderer_driver = "vulkan";
     WD_LOG_INFO("SDL renderer vsync: %s", state.stream_config.disable_vsync ? "disabled" : "enabled");
@@ -2352,9 +2334,9 @@ int run_sdl_viewer(ClientState& state) {
         return 1;
     }
 
-    SDL_Texture* texture        = create_frame_texture(renderer, state.config.width, state.config.height);
-    SDL_Texture* video_texture  = create_video_texture(renderer, state.config.width, state.config.height);
-    SDL_Texture* active_texture = texture;
+    SDL_Texture* texture          = create_frame_texture(renderer, state.config.width, state.config.height);
+    SDL_Texture* video_texture    = create_video_texture(renderer, state.config.width, state.config.height);
+    SDL_Texture* active_texture   = texture;
     SDL_Texture* fallback_texture = nullptr;
 
     if (!texture || !video_texture)
@@ -2423,8 +2405,7 @@ int run_sdl_viewer(ClientState& state) {
         apply_pending_cursor_shape(state);
         drain_remote_selection_updates(state);
 
-        if (apply_pending_server_config(state, window, renderer, texture, video_texture, active_texture,
-                                        fallback_texture))
+        if (apply_pending_server_config(state, window, renderer, texture, video_texture, active_texture, fallback_texture))
         {
             last_requested_width      = state.config.width;
             last_requested_height     = state.config.height;
@@ -2529,9 +2510,8 @@ int run_sdl_viewer(ClientState& state) {
                 pending_resize_height   = 0;
                 pending_resize_since_ns = 0;
 
-                WD_LOG_INFO("display resize requested: source=sdl-window size=%ux%u debounce_ms=%u",
-                            (unsigned)last_requested_width, (unsigned)last_requested_height,
-                            (unsigned)(WD_CLIENT_RESIZE_DEBOUNCE_NS / 1000000ull));
+                WD_LOG_INFO("display resize requested: source=sdl-window size=%ux%u debounce_ms=%u", (unsigned)last_requested_width,
+                            (unsigned)last_requested_height, (unsigned)(WD_CLIENT_RESIZE_DEBOUNCE_NS / 1000000ull));
                 if (!client_send_display_resize(state, last_requested_width, last_requested_height))
                 {
                     WD_LOG_ERROR("failed to send display resize request");
@@ -2545,9 +2525,8 @@ int run_sdl_viewer(ClientState& state) {
         uint32_t   video_hold_wait_ms     = 0;
 
         const bool video_frame_pending  = state.pending_video_frame_dirty.load(std::memory_order_acquire);
-        const bool remote_dirty_pending = video_frame_pending ||
-                                         state.pending_dirty_rect_count.load(std::memory_order_acquire) != 0 ||
-                                         state.pending_tile_upload_count.load(std::memory_order_acquire) != 0;
+        const bool remote_dirty_pending = video_frame_pending || state.pending_dirty_rect_count.load(std::memory_order_acquire) != 0 ||
+                                          state.pending_tile_upload_count.load(std::memory_order_acquire) != 0;
         if (local_frame_dirty || remote_dirty_pending)
         {
             const uint64_t present_check_ns = wd_now_ns();
@@ -2557,15 +2536,15 @@ int run_sdl_viewer(ClientState& state) {
 
         if (local_frame_dirty || remote_frame_dirty)
         {
-            const uint32_t frame_width  = state.config.width;
-            const uint32_t frame_height = state.config.height;
-            SDL_Texture*  active_texture_before_upload = active_texture;
+            const uint32_t frame_width                  = state.config.width;
+            const uint32_t frame_height                 = state.config.height;
+            SDL_Texture*   active_texture_before_upload = active_texture;
 
             VideoPresentInfo video_present;
             tile_generation_updates.clear();
             struct wd_client_content_ownership_snapshot uploaded_ownership{};
-            bool                           content_texture_updated = false;
-            bool                           upload_has_ownership    = false;
+            bool                                        content_texture_updated = false;
+            bool                                        upload_has_ownership    = false;
             if (texture_needs_full_upload || remote_frame_dirty)
             {
                 dirty_rects.clear();
@@ -2610,15 +2589,15 @@ int run_sdl_viewer(ClientState& state) {
                     }
                     const struct wd_client_content_ownership_snapshot ownership =
                         wd_client_stream_ownership_snapshot(&state.stream_ownership);
-                    const bool stale_video_needs_tile_restore      = video_result_stale && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES;
-                    bool       pending_surface_tile_ready          = true;
+                    const bool stale_video_needs_tile_restore = video_result_stale && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES;
+                    bool       pending_surface_tile_ready     = true;
                     if (fallback_texture && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES)
                     {
                         std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
                         pending_surface_tile_ready = client_tile_frame_complete(state.received_generation);
                     }
-                    const bool allow_tile_upload = pending_surface_tile_ready &&
-                                                   (!video_result_stale || ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES);
+                    const bool allow_tile_upload =
+                        pending_surface_tile_ready && (!video_result_stale || ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES);
 
                     bool direct_tile_updated = false;
                     direct_tile_uploads.clear();
@@ -2630,9 +2609,7 @@ int run_sdl_viewer(ClientState& state) {
                             state.tile_present_queue.drain(direct_tile_uploads);
                             state.pending_tile_upload_count.store(0, std::memory_order_release);
                         }
-                        const bool direct_upload_ok =
-                            upload_completed_tiles_direct(state, texture, direct_tile_uploads,
-                                                          direct_tile_rects);
+                        const bool direct_upload_ok = upload_completed_tiles_direct(state, texture, direct_tile_uploads, direct_tile_rects);
                         recycle_direct_tile_upload_buffers(state, direct_tile_uploads);
                         if (!direct_upload_ok)
                         {
@@ -2643,13 +2620,11 @@ int run_sdl_viewer(ClientState& state) {
                         direct_tile_updated = !direct_tile_rects.empty();
                         if (direct_tile_updated)
                         {
-                            uploaded_ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);
+                            uploaded_ownership   = wd_client_stream_ownership_snapshot(&state.stream_ownership);
                             upload_has_ownership = true;
                             std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
                             collect_base_tile_ids_for_rects(state.config, direct_tile_rects, dirty_tile_ids);
-                            claim_pending_tile_generations(state.pending_present_generation,
-                                                           state.presented_generation,
-                                                           dirty_tile_ids,
+                            claim_pending_tile_generations(state.pending_present_generation, state.presented_generation, dirty_tile_ids,
                                                            tile_generation_updates);
                         }
                     }
@@ -2664,12 +2639,10 @@ int run_sdl_viewer(ClientState& state) {
                         upload_has_ownership     = true;
                     }
 
-                    const uint64_t source_dirty_rect_count = dirty_rects.size();
+                    const uint64_t                        source_dirty_rect_count = dirty_rects.size();
                     const ClientRemoteTilePresentDecision tile_present_decision =
-                        client_remote_tile_present_decide(remote_frame_dirty, direct_tile_updated,
-                                                          texture_needs_full_upload,
-                                                          stale_video_needs_tile_restore,
-                                                          source_dirty_rect_count);
+                        client_remote_tile_present_decide(remote_frame_dirty, direct_tile_updated, texture_needs_full_upload,
+                                                          stale_video_needs_tile_restore, source_dirty_rect_count);
                     if (tile_present_decision.count_empty_remote_wakeup)
                     {
                         state.stats.sdl_empty_remote_wakeups.fetch_add(1, std::memory_order_relaxed);
@@ -2761,7 +2734,7 @@ int run_sdl_viewer(ClientState& state) {
             if (content_texture_updated && upload_has_ownership &&
                 !wd_client_stream_ownership_is_current(&state.stream_ownership, uploaded_ownership.epoch, uploaded_ownership.owner))
             {
-                upload_stale                                 = true;
+                upload_stale                                              = true;
                 const struct wd_client_content_ownership_snapshot current = wd_client_stream_ownership_snapshot(&state.stream_ownership);
                 if (!tile_generation_updates.empty() && current.owner == WD_CLIENT_CONTENT_OWNER_TILES)
                 {

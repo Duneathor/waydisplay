@@ -17,7 +17,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                        \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                          \
             return false;                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -28,7 +28,7 @@ struct release_probe {
 
 struct completion_probe {
     unsigned calls;
-    bool success;
+    bool     success;
 };
 
 static void release_external(void* user_data, uint8_t* data, size_t size) {
@@ -66,9 +66,9 @@ static bool configure_receiver(int* fd, struct sockaddr_in* address) {
     *fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(*fd >= 0);
     memset(address, 0, sizeof(*address));
-    address->sin_family = AF_INET;
+    address->sin_family      = AF_INET;
     address->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address->sin_port = 0;
+    address->sin_port        = 0;
     CHECK(bind(*fd, (const struct sockaddr*)address, sizeof(*address)) == 0);
     socklen_t length = sizeof(*address);
     CHECK(getsockname(*fd, (struct sockaddr*)address, &length) == 0);
@@ -85,27 +85,26 @@ static bool test_owned_udp_slice(void) {
     }
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
-    int rx = -1;
+    int                rx = -1;
     struct sockaddr_in destination;
     CHECK(configure_receiver(&rx, &destination));
 
-    const uint8_t header[] = {0x57, 0x44, 0x10, 0x20, 0x30, 0x40, 0x50};
-    struct release_probe release = {0};
+    const uint8_t           header[]   = {0x57, 0x44, 0x10, 0x20, 0x30, 0x40, 0x50};
+    struct release_probe    release    = {0};
     struct completion_probe completion = {0};
-    struct wd_buffer* owner = make_owner(300, &release);
+    struct wd_buffer*       owner      = make_owner(300, &release);
     CHECK(owner != NULL);
 
-    const size_t offset = 17;
+    const size_t   offset       = 17;
     const uint32_t payload_size = 211;
-    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, header, sizeof(header),
-                                         owner, offset, payload_size, complete, &completion) ==
-          WD_ASYNC_UDP_SEND_QUEUED);
+    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, header, sizeof(header), owner, offset, payload_size, complete,
+                                         &completion) == WD_ASYNC_UDP_SEND_QUEUED);
     wd_buffer_release(owner);
     CHECK(release.calls == 0);
     CHECK(wd_async_udp_sender_flush(sender));
 
-    uint8_t received[sizeof(header) + 211] = {0};
-    const ssize_t received_size = recv(rx, received, sizeof(received), 0);
+    uint8_t       received[sizeof(header) + 211] = {0};
+    const ssize_t received_size                  = recv(rx, received, sizeof(received), 0);
     CHECK(received_size == (ssize_t)sizeof(received));
     CHECK(memcmp(received, header, sizeof(header)) == 0);
     for (size_t i = 0; i < payload_size; ++i)
@@ -138,16 +137,16 @@ static bool test_invalid_slice_keeps_caller_owner(void) {
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     struct sockaddr_in destination = {0};
-    destination.sin_family = AF_INET;
-    destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    destination.sin_port = htons(9);
+    destination.sin_family         = AF_INET;
+    destination.sin_addr.s_addr    = htonl(INADDR_LOOPBACK);
+    destination.sin_port           = htons(9);
 
     struct release_probe release = {0};
-    struct wd_buffer* owner = make_owner(32, &release);
+    struct wd_buffer*    owner   = make_owner(32, &release);
     CHECK(owner != NULL);
     const uint8_t header[4] = {1, 2, 3, 4};
-    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, header, sizeof(header),
-                                         owner, 20, 20, NULL, NULL) == WD_ASYNC_UDP_SEND_FAILED);
+    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, header, sizeof(header), owner, 20, 20, NULL, NULL) ==
+          WD_ASYNC_UDP_SEND_FAILED);
     CHECK(release.calls == 0);
     wd_buffer_release(owner);
     CHECK(release.calls == 1);
@@ -158,7 +157,8 @@ static bool test_invalid_slice_keeps_caller_owner(void) {
 }
 
 static enum wd_async_udp_send_status fill_payload(void* user_data, uint8_t* output, size_t capacity, size_t* bytes) {
-    if (capacity < 4) return WD_ASYNC_UDP_SEND_FAILED;
+    if (capacity < 4)
+        return WD_ASYNC_UDP_SEND_FAILED;
     memset(output, *(const uint8_t*)user_data, 4);
     *bytes = 4;
     return WD_ASYNC_UDP_SEND_QUEUED;
@@ -169,14 +169,14 @@ static bool test_generated_payload_and_abort(void) {
     CHECK(wd_async_udp_sender_create(&sender, 8));
     const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
-    int rx = -1;
+    int                rx = -1;
     struct sockaddr_in destination;
     CHECK(configure_receiver(&rx, &destination));
 
-    uint8_t value = 13;
-    struct completion_probe sent = {0};
-    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value,
-                                             complete, &sent) == WD_ASYNC_UDP_SEND_QUEUED);
+    uint8_t                 value = 13;
+    struct completion_probe sent  = {0};
+    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value, complete, &sent) ==
+          WD_ASYNC_UDP_SEND_QUEUED);
     value = 42;
     CHECK(wd_async_udp_sender_flush(sender));
     uint8_t received[16];
@@ -190,8 +190,8 @@ static bool test_generated_payload_and_abort(void) {
     CHECK(sent.calls == 1 && sent.success);
 
     struct completion_probe cancelled = {0};
-    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value,
-                                             complete, &cancelled) == WD_ASYNC_UDP_SEND_QUEUED);
+    CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 16, fill_payload, &value, complete, &cancelled) ==
+          WD_ASYNC_UDP_SEND_QUEUED);
     wd_async_udp_sender_abort(sender);
     CHECK(cancelled.calls == 1 && !cancelled.success);
     CHECK(recv(rx, received, sizeof(received), MSG_DONTWAIT) == -1 && errno == EAGAIN);

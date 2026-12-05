@@ -1,14 +1,13 @@
-#include "wd_stream_pipeline_internal.h"
-
-#include "waydisplay/wd_media_clock.h"
-#include "waydisplay/wd_time.h"
-#include "wd_async_tcp.h"
-#include "wd_video_encoder.h"
-#include "wd_video_transition.h"
 #include "video_encode_pacing.h"
 #include "video_encoder_clock.h"
 #include "video_gpu_capture_runtime_policy.h"
 #include "video_snapshot_admission.h"
+#include "waydisplay/wd_media_clock.h"
+#include "waydisplay/wd_time.h"
+#include "wd_async_tcp.h"
+#include "wd_stream_pipeline_internal.h"
+#include "wd_video_encoder.h"
+#include "wd_video_transition.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -55,7 +54,7 @@ struct wd_video_worker_job {
     uint64_t                       published_ns;
     uint64_t                       pts_usec;
     int                            video_tcp_fd;
-    uint64_t secure_video;
+    uint64_t                       secure_video;
     bool                           request_keyframe;
     bool                           first_video_entry;
 };
@@ -82,16 +81,14 @@ static bool wd_stream_video_job_current_locked(const struct wd_server* server, c
     const struct wd_net_state* net = &server->net;
     return wd_net_run_state_is_running(&net->run_state) && net->video_worker_epoch == job->epoch &&
            net->session_id == job->config.session_id && net->connection_token == job->config.connection_token &&
-           net->content_epoch == job->source_content_epoch && net->video_tcp_fd == job->video_tcp_fd && net->secure_video == job->secure_video &&
-           wd_net_video_ready(net) && net->video_stream_negotiated &&
-           net->video_tx &&
+           net->content_epoch == job->source_content_epoch && net->video_tcp_fd == job->video_tcp_fd &&
+           net->secure_video == job->secure_video && wd_net_video_ready(net) && net->video_stream_negotiated && net->video_tx &&
            (net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_READY || net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE ||
             net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING);
 }
 
 static void wd_stream_video_worker_process(struct wd_video_worker* worker, struct wd_video_worker_job* job) {
-    if (!worker || !worker->server || !job ||
-        (!job->pixels && !wd_frame_valid(&job->frame)))
+    if (!worker || !worker->server || !job || (!job->pixels && !wd_frame_valid(&job->frame)))
     {
         return;
     }
@@ -144,8 +141,7 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     struct wd_video_encoder_packet packet;
     memset(&packet, 0, sizeof(packet));
 
-    const bool                           gpu_input =
-        wd_frame_valid(&job->frame) && job->frame.storage == WD_FRAME_STORAGE_DRM_PRIME;
+    const bool                           gpu_input       = wd_frame_valid(&job->frame) && job->frame.storage == WD_FRAME_STORAGE_DRM_PRIME;
     const uint64_t                       encode_start_ns = wd_now_ns();
     bool                                 encoded         = false;
     bool                                 no_output       = false;
@@ -160,25 +156,23 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     if (wd_video_encoder_configure(net->video_encoder, &job->config) &&
         (!job->request_keyframe || wd_video_encoder_request_keyframe(net->video_encoder)))
     {
-        encoded = wd_frame_valid(&job->frame)
-                      ? wd_video_encoder_encode_frame(net->video_encoder, &job->frame, &packet)
-                      : wd_video_encoder_encode_xrgb8888(net->video_encoder, &input, &packet);
+        encoded   = wd_frame_valid(&job->frame) ? wd_video_encoder_encode_frame(net->video_encoder, &job->frame, &packet)
+                                                : wd_video_encoder_encode_xrgb8888(net->video_encoder, &input, &packet);
         no_output = encoded && (!packet.data || packet.header.data_size == 0);
-        software_av1 = job->config.codec == WD_VIDEO_CODEC_AV1 &&
-                       strcmp(wd_video_encoder_backend_name(net->video_encoder), "libaom-av1") == 0;
+        software_av1 =
+            job->config.codec == WD_VIDEO_CODEC_AV1 && strcmp(wd_video_encoder_backend_name(net->video_encoder), "libaom-av1") == 0;
         if (encoded && !no_output)
         {
             header                  = packet.header;
             header.session_id       = job->config.session_id;
             header.connection_token = job->config.connection_token;
-            entry_plan =
-                wd_video_entry_plan_make(job->source_content_epoch, job->first_video_entry && job->request_keyframe,
-                                         (header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0);
-            header.content_epoch = entry_plan.frame_content_epoch;
-            header.codec         = job->config.codec;
-            header.pts_usec      = input.pts_usec;
-            header.width         = job->config.width;
-            header.height        = job->config.height;
+            entry_plan              = wd_video_entry_plan_make(job->source_content_epoch, job->first_video_entry && job->request_keyframe,
+                                                               (header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0);
+            header.content_epoch    = entry_plan.frame_content_epoch;
+            header.codec            = job->config.codec;
+            header.pts_usec         = input.pts_usec;
+            header.width            = job->config.width;
+            header.height           = job->config.height;
             if (header.coded_width == 0)
             {
                 header.coded_width = header.width;
@@ -256,11 +250,10 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
         return;
     }
 
-    if (software_av1 && net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE &&
-        (header.flags & WD_VIDEO_FRAME_KEYFRAME) == 0 && encode_ns != 0)
+    if (software_av1 && net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE && (header.flags & WD_VIDEO_FRAME_KEYFRAME) == 0 &&
+        encode_ns != 0)
     {
-        net->stream_policy.video_encode_ewma_ns = wd_video_encode_pacing_ewma(
-            net->stream_policy.video_encode_ewma_ns, encode_ns);
+        net->stream_policy.video_encode_ewma_ns = wd_video_encode_pacing_ewma(net->stream_policy.video_encode_ewma_ns, encode_ns);
         if (net->stream_policy.video_encode_pacing_samples < WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES)
         {
             net->stream_policy.video_encode_pacing_samples++;
@@ -302,9 +295,8 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
 
     /* Async TCP retains the encoded owner for the entire send. Only the small
      * video payload header is copied into sender-owned inline storage. */
-    const bool queued = wd_async_tcp_send_owned_message(
-        net->video_tx, net->video_tcp_fd, WD_MSG_VIDEO_FRAME, &header, sizeof(header),
-        packet.buffer, 0, header.data_size);
+    const bool queued = wd_async_tcp_send_owned_message(net->video_tx, net->video_tcp_fd, WD_MSG_VIDEO_FRAME, &header, sizeof(header),
+                                                        packet.buffer, 0, header.data_size);
     wd_video_encoder_packet_release(&packet);
 
     if (!queued)
@@ -322,10 +314,8 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     }
     net->stats.video_tcp_bytes_tx += payload_size;
 
-    if (net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING &&
-        (header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0 &&
-        wd_video_recovery_track_keyframe(&net->stream_policy.video_recovery_keyframe_queued,
-                                         &net->stream_policy.video_recovery_keyframe_id,
+    if (net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING && (header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0 &&
+        wd_video_recovery_track_keyframe(&net->stream_policy.video_recovery_keyframe_queued, &net->stream_policy.video_recovery_keyframe_id,
                                          &net->stream_policy.video_recovery_wait_seconds, header.frame_id))
     {
         WD_LOG_INFO("video recovery keyframe queued: frame=%llu attempt=%u/%u", (unsigned long long)header.frame_id,
@@ -340,21 +330,19 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
          * next job must not interpret that bookkeeping advance as an encoder
          * configuration change and produce a second frame-1 keyframe. */
         pthread_mutex_lock(&net->video_encoder_lock);
-        const bool adopted = wd_video_encoder_adopt_content_epoch(
-            net->video_encoder, job->config.session_id, job->config.connection_token,
-            entry_plan.source_content_epoch, entry_plan.frame_content_epoch);
+        const bool adopted = wd_video_encoder_adopt_content_epoch(net->video_encoder, job->config.session_id, job->config.connection_token,
+                                                                  entry_plan.source_content_epoch, entry_plan.frame_content_epoch);
         pthread_mutex_unlock(&net->video_encoder_lock);
         if (!adopted)
         {
             WD_LOG_WARN("video encoder epoch adoption failed: old=%llu new=%llu; next frame will reconfigure",
-                        (unsigned long long)entry_plan.source_content_epoch,
-                        (unsigned long long)entry_plan.frame_content_epoch);
+                        (unsigned long long)entry_plan.source_content_epoch, (unsigned long long)entry_plan.frame_content_epoch);
         }
         net->content_epoch                       = entry_plan.frame_content_epoch;
         net->input_correlation_inflight_sequence = 0;
         WD_LOG_INFO("stream content epoch: epoch=%llu reason=first video keyframe queued", (unsigned long long)net->content_epoch);
-        wd_stream_policy_set_mode_locked(&net->stream_policy, WD_STREAM_MODE_VIDEO_ACTIVE, WD_VIDEO_RECOVERY_NONE, "video keyframe queued", 0.0, 0.0, 0.0, true,
-                                         true);
+        wd_stream_policy_set_mode_locked(&net->stream_policy, WD_STREAM_MODE_VIDEO_ACTIVE, WD_VIDEO_RECOVERY_NONE, "video keyframe queued",
+                                         0.0, 0.0, 0.0, true, true);
     }
 
     pthread_mutex_unlock(&net->lock);
@@ -580,8 +568,8 @@ void wd_stream_video_reset_locked(struct wd_server* server, const char* reason, 
     wd_video_encoder_reset(net->video_encoder);
     const bool encoder_available = wd_video_encoder_available(net->video_encoder);
     pthread_mutex_unlock(&net->video_encoder_lock);
-    net->stream_policy.video_candidate_seconds  = 0;
-    net->stream_policy.tile_recovery_seconds    = 0;
+    net->stream_policy.video_candidate_seconds = 0;
+    net->stream_policy.tile_recovery_seconds   = 0;
     if (resize)
     {
         net->stream_policy.video_decode_ewma_ns  = 0;
@@ -594,8 +582,7 @@ void wd_stream_video_reset_locked(struct wd_server* server, const char* reason, 
     }
 
     const enum wd_stream_mode previous_mode = net->stream_policy.stream_mode;
-    const bool previous_mode_selected_video = previous_mode == WD_STREAM_MODE_VIDEO_READY ||
-                                              previous_mode == WD_STREAM_MODE_VIDEO_ACTIVE ||
+    const bool previous_mode_selected_video = previous_mode == WD_STREAM_MODE_VIDEO_READY || previous_mode == WD_STREAM_MODE_VIDEO_ACTIVE ||
                                               previous_mode == WD_STREAM_MODE_VIDEO_RECOVERING;
     if (resize && net->client_connected &&
         (previous_mode_selected_video ||
@@ -622,29 +609,26 @@ void wd_stream_video_reset_locked(struct wd_server* server, const char* reason, 
              * though the enum state is unchanged. Restart the transition for
              * the new framebuffer generation instead of letting set_mode's
              * same-state guard retain the old epoch/barrier. */
-            const uint64_t previous_recovery_epoch = net->stream_policy.tile_recovery_content_epoch;
-            const uint64_t previous_recovery_generation = net->stream_policy.tile_recovery_framebuffer_generation;
-            net->stream_policy.tile_refresh_pending = true;
-            net->stream_policy.tile_recovery_refresh_started = false;
-            net->stream_policy.tile_recovery_refresh_sent = false;
-            net->stream_policy.tile_recovery_wait_seconds = 0;
-            net->stream_policy.tile_recovery_content_epoch = 0;
+            const uint64_t previous_recovery_epoch                  = net->stream_policy.tile_recovery_content_epoch;
+            const uint64_t previous_recovery_generation             = net->stream_policy.tile_recovery_framebuffer_generation;
+            net->stream_policy.tile_refresh_pending                 = true;
+            net->stream_policy.tile_recovery_refresh_started        = false;
+            net->stream_policy.tile_recovery_refresh_sent           = false;
+            net->stream_policy.tile_recovery_wait_seconds           = 0;
+            net->stream_policy.tile_recovery_content_epoch          = 0;
             net->stream_policy.tile_recovery_framebuffer_generation = 0;
-            net->stream_policy.tile_recovery_live_damage_deferred = false;
+            net->stream_policy.tile_recovery_live_damage_deferred   = false;
             WD_LOG_DEBUG("planned tile recovery restart: old_epoch=%llu old_framebuffer_generation=%llu "
                          "new_epoch=%llu new_framebuffer_generation=%llu resume_video=%s resume_from=%s",
-                         (unsigned long long)previous_recovery_epoch,
-                         (unsigned long long)previous_recovery_generation,
-                         (unsigned long long)net->content_epoch,
-                         (unsigned long long)server->framebuffer_generation,
+                         (unsigned long long)previous_recovery_epoch, (unsigned long long)previous_recovery_generation,
+                         (unsigned long long)net->content_epoch, (unsigned long long)server->framebuffer_generation,
                          net->stream_policy.planned_recovery_resume_video ? "yes" : "no",
                          wd_stream_mode_name((enum wd_stream_mode)net->stream_policy.planned_recovery_source_mode));
         }
         wd_stream_policy_set_mode_locked(&net->stream_policy, net->client_connected ? WD_STREAM_MODE_TILE_RECOVERY : WD_STREAM_MODE_TILES,
                                          net->client_connected ? (resize ? WD_VIDEO_RECOVERY_PLANNED : WD_VIDEO_RECOVERY_FAILURE)
                                                                : WD_VIDEO_RECOVERY_NONE,
-                                         reason ? reason : "video reset", 0.0, 0.0, 0.0, wd_net_video_ready(net),
-                                         encoder_available);
+                                         reason ? reason : "video reset", 0.0, 0.0, 0.0, wd_net_video_ready(net), encoder_available);
     }
     else if (reason)
     {
@@ -659,17 +643,13 @@ bool wd_stream_video_gpu_capture_needed(struct wd_server* server) {
         return false;
     }
 
-    struct wd_net_state* net = &server->net;
-    const uint64_t now_ns = wd_now_ns();
+    struct wd_net_state* net    = &server->net;
+    const uint64_t       now_ns = wd_now_ns();
 
     pthread_mutex_lock(&net->lock);
-    const bool transport_ready =
-        wd_stream_mode_video_owns_display(net->stream_policy.stream_mode) &&
-        net->video_worker && net->video_stream_negotiated &&
-        wd_net_video_ready(net) && net->video_tx;
-    const bool backoff_active =
-        transport_ready &&
-        wd_video_gpu_capture_backoff_active(now_ns, net->video_gpu_capture_backoff_until_ns);
+    const bool transport_ready = wd_stream_mode_video_owns_display(net->stream_policy.stream_mode) && net->video_worker &&
+                                 net->video_stream_negotiated && wd_net_video_ready(net) && net->video_tx;
+    const bool backoff_active  = transport_ready && wd_video_gpu_capture_backoff_active(now_ns, net->video_gpu_capture_backoff_until_ns);
     if (backoff_active)
     {
         net->stats.video_gpu_backoff_frames++;
@@ -714,19 +694,22 @@ bool wd_stream_video_snapshot_needed(struct wd_server* server) {
     /* Negotiation/worker setup is the cached capability decision. Runtime
      * encoder failures are handled by the worker/reset path; probing mutable
      * backend state here would race the encoder worker and add per-frame work. */
-    const bool available = net->video_worker && net->video_stream_negotiated && wd_net_video_ready(net) && net->video_tx;
-    bool pending_send = false;
+    const bool available    = net->video_worker && net->video_stream_negotiated && wd_net_video_ready(net) && net->video_tx;
+    bool       pending_send = false;
     if (available)
     {
         wd_async_tcp_sender_reap(net->video_tx);
         pending_send = wd_async_tcp_sender_has_message_type(net->video_tx, WD_MSG_VIDEO_FRAME);
     }
-    const enum wd_video_snapshot_decision decision =
-        wd_video_snapshot_preflight_decide(available, pending_send);
+    const enum wd_video_snapshot_decision decision = wd_video_snapshot_preflight_decide(available, pending_send);
     switch (decision)
     {
-    case WD_VIDEO_SNAPSHOT_ACCEPT: net->stats.video_snapshot_preflight_accepted++; break;
-    case WD_VIDEO_SNAPSHOT_UNAVAILABLE: net->stats.video_snapshot_unavailable++; break;
+    case WD_VIDEO_SNAPSHOT_ACCEPT:
+        net->stats.video_snapshot_preflight_accepted++;
+        break;
+    case WD_VIDEO_SNAPSHOT_UNAVAILABLE:
+        net->stats.video_snapshot_unavailable++;
+        break;
     case WD_VIDEO_SNAPSHOT_PENDING_SEND:
         net->stats.video_snapshot_pending_send++;
         net->stats.video_keyframe_skipped_pending++;
@@ -737,10 +720,8 @@ bool wd_stream_video_snapshot_needed(struct wd_server* server) {
     return needed;
 }
 
-bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint64_t now_ns,
-                                                  struct wd_stream_video_snapshot* snapshot) {
-    if (!server || !snapshot || !snapshot->ready ||
-        (!snapshot->pixels && !wd_frame_valid(&snapshot->gpu_frame)))
+bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint64_t now_ns, struct wd_stream_video_snapshot* snapshot) {
+    if (!server || !snapshot || !snapshot->ready || (!snapshot->pixels && !wd_frame_valid(&snapshot->gpu_frame)))
     {
         return false;
     }
@@ -748,8 +729,7 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     struct wd_net_state*    net    = &server->net;
     struct wd_video_worker* worker = net->video_worker;
     if (!worker ||
-        (net->stream_policy.stream_mode != WD_STREAM_MODE_VIDEO_READY &&
-         net->stream_policy.stream_mode != WD_STREAM_MODE_VIDEO_ACTIVE &&
+        (net->stream_policy.stream_mode != WD_STREAM_MODE_VIDEO_READY && net->stream_policy.stream_mode != WD_STREAM_MODE_VIDEO_ACTIVE &&
          net->stream_policy.stream_mode != WD_STREAM_MODE_VIDEO_RECOVERING) ||
         !net->video_stream_negotiated || !wd_net_video_ready(net) || !net->video_tx)
     {
@@ -772,17 +752,15 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
         return false;
     }
 
-    const size_t pixel_count = (size_t)width * (size_t)height;
-    const bool gpu_snapshot = wd_frame_valid(&snapshot->gpu_frame);
-    if (!gpu_snapshot &&
-        ((height != 0 && pixel_count / height != width) || pixel_count > SIZE_MAX / sizeof(uint32_t) ||
-         snapshot->pixel_count != pixel_count || snapshot->pixel_capacity < pixel_count))
+    const size_t pixel_count  = (size_t)width * (size_t)height;
+    const bool   gpu_snapshot = wd_frame_valid(&snapshot->gpu_frame);
+    if (!gpu_snapshot && ((height != 0 && pixel_count / height != width) || pixel_count > SIZE_MAX / sizeof(uint32_t) ||
+                          snapshot->pixel_count != pixel_count || snapshot->pixel_capacity < pixel_count))
     {
         net->stats.video_encode_failed++;
         return false;
     }
-    if (gpu_snapshot &&
-        (snapshot->gpu_frame.width != width || snapshot->gpu_frame.height != height))
+    if (gpu_snapshot && (snapshot->gpu_frame.width != width || snapshot->gpu_frame.height != height))
     {
         net->stats.video_encode_failed++;
         return false;
@@ -790,20 +768,20 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
 
     struct wd_video_encoder_config config;
     memset(&config, 0, sizeof(config));
-    config.session_id             = net->session_id;
-    config.connection_token       = net->connection_token;
-    config.content_epoch          = net->content_epoch;
-    config.width                  = (uint16_t)width;
-    config.height                 = (uint16_t)height;
+    config.session_id       = net->session_id;
+    config.connection_token = net->connection_token;
+    config.content_epoch    = net->content_epoch;
+    config.width            = (uint16_t)width;
+    config.height           = (uint16_t)height;
     /* Keep the codec context/GOP clock stable while adaptive capture FPS varies.
      * A new session, epoch, resolution, codec or bitrate still reconfigures. */
     config.target_fps             = wd_video_encoder_nominal_fps(net->stream_policy.requested_session_fps);
     config.bitrate_kib_per_second = wd_stream_video_bitrate_kib_locked(&net->stream_policy);
     config.codec                  = net->video_codecs != 0 ? net->video_codecs : WD_VIDEO_CODEC_H265;
 
-    const bool request_keyframe = net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_READY ||
-                                  (net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING &&
-                                   !net->stream_policy.video_recovery_keyframe_queued);
+    const bool request_keyframe =
+        net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_READY ||
+        (net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING && !net->stream_policy.video_recovery_keyframe_queued);
 
     pthread_mutex_lock(&worker->lock);
     if (worker->stop)
@@ -821,8 +799,8 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     }
     else
     {
-        uint32_t*    spare_pixels   = worker->pending_job.pixels;
-        const size_t spare_capacity = worker->pending_job.pixel_capacity;
+        uint32_t*    spare_pixels          = worker->pending_job.pixels;
+        const size_t spare_capacity        = worker->pending_job.pixel_capacity;
         worker->pending_job.pixels         = snapshot->pixels;
         worker->pending_job.pixel_capacity = snapshot->pixel_capacity;
         snapshot->pixels                   = spare_pixels;
@@ -836,14 +814,14 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     worker->pending_job.source_content_epoch = net->content_epoch;
     worker->pending_job.published_ns         = now_ns;
     worker->pending_job.pts_usec             = wd_media_ns_to_usec(now_ns, net->media_clock_start_ns);
-    worker->pending_job.secure_video = net->secure_video;
+    worker->pending_job.secure_video         = net->secure_video;
     worker->pending_job.video_tcp_fd         = net->video_tcp_fd;
     worker->pending_job.request_keyframe     = request_keyframe;
     /* Recovery also requests keyframes, but only initial video entry may
      * reserve the next content epoch. Otherwise the client advances to an
      * epoch that the server never commits and discards all later frames. */
-    worker->pending_job.first_video_entry    = net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_READY;
-    worker->pending                          = true;
+    worker->pending_job.first_video_entry = net->stream_policy.stream_mode == WD_STREAM_MODE_VIDEO_READY;
+    worker->pending                       = true;
     pthread_cond_signal(&worker->cond);
     pthread_mutex_unlock(&worker->lock);
 

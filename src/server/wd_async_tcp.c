@@ -2,15 +2,15 @@
 
 #include "waydisplay/wd_async_tcp_policy.h"
 #include "waydisplay/wd_config.h"
-#include "waydisplay/wd_log.h"
 #include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_io_uring.h"
-#include "waydisplay/wd_uring_perf.h"
+#include "waydisplay/wd_log.h"
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_protocol_codec.h"
 #include "waydisplay/wd_protocol_dispatch.h"
 #include "waydisplay/wd_socket_pin.h"
 #include "waydisplay/wd_tcp_transport.h"
+#include "waydisplay/wd_uring_perf.h"
 
 #include <errno.h>
 #include <liburing.h>
@@ -62,10 +62,10 @@ struct wd_async_tcp_message {
 struct wd_async_tcp_sender {
     struct io_uring ring;
     WD_UP_OWNER
-    bool            ring_ready;
-    uint64_t secure_generation, secure_accepted;
-    bool secure_failed;
-    int secure_wake_fd;
+    bool                 ring_ready;
+    uint64_t             secure_generation, secure_accepted;
+    bool                 secure_failed;
+    int                  secure_wake_fd;
     struct wd_socket_pin socket_pin;
 
     struct wd_async_tcp_message* pending_head;
@@ -94,8 +94,7 @@ static bool wd_async_tcp_sender_available(const struct wd_async_tcp_sender* send
     return sender && (sender->ring_ready || sender->syscall_fallback || (sender->secure_generation && !sender->secure_failed));
 }
 
-static void wd_async_tcp_record_transport_failure(struct wd_async_tcp_sender* sender,
-                                                  const struct wd_async_tcp_message* msg, int result) {
+static void wd_async_tcp_record_transport_failure(struct wd_async_tcp_sender* sender, const struct wd_async_tcp_message* msg, int result) {
     if (!sender)
     {
         return;
@@ -171,20 +170,17 @@ static void wd_async_tcp_pending_remove(struct wd_async_tcp_sender* sender, stru
     msg->prev = NULL;
 }
 
-static int wd_async_tcp_syscall_send_once(struct wd_async_tcp_sender* sender,
-                                          struct wd_async_tcp_message* msg) {
+static int wd_async_tcp_syscall_send_once(struct wd_async_tcp_sender* sender, struct wd_async_tcp_message* msg) {
     if (!sender || !msg || sender->socket_pin.io_fd < 0 || msg->bytes_sent >= msg->total_size)
     {
         return -EINVAL;
     }
 
-    struct iovec iov[2];
-    const void* payload = msg->payload_size ?
-        wd_buffer_const_data(msg->payload_owner) + msg->payload_offset : NULL;
-    const unsigned count = wd_tcp_frame_iov(msg->bytes, msg->inline_size, payload,
-                                            msg->payload_size, msg->bytes_sent, iov);
+    struct iovec                  iov[2];
+    const void*                   payload = msg->payload_size ? wd_buffer_const_data(msg->payload_owner) + msg->payload_offset : NULL;
+    const unsigned                count = wd_tcp_frame_iov(msg->bytes, msg->inline_size, payload, msg->payload_size, msg->bytes_sent, iov);
     const struct wd_tcp_transport transport = wd_tcp_transport_socket(sender->socket_pin.io_fd);
-    const ssize_t result = wd_tcp_transport_writev_some(&transport, iov, count);
+    const ssize_t                 result    = wd_tcp_transport_writev_some(&transport, iov, count);
     if (result < 0)
     {
         return (int)result;
@@ -206,15 +202,14 @@ static bool wd_async_tcp_progress_syscall_fallback(struct wd_async_tcp_sender* s
      * server loop after the ring has fallen back to nonblocking syscalls. */
     for (uint32_t i = 0; sender->pending_head && i < 16; ++i)
     {
-        struct wd_async_tcp_message* msg = sender->pending_head;
-        const int result = wd_async_tcp_syscall_send_once(sender, msg);
+        struct wd_async_tcp_message* msg    = sender->pending_head;
+        const int                    result = wd_async_tcp_syscall_send_once(sender, msg);
         if (result == -EINTR || result == -EAGAIN)
         {
             return true;
         }
 
-        const enum wd_async_tcp_send_progress progress =
-            wd_async_tcp_advance(msg->total_size, &msg->bytes_sent, result);
+        const enum wd_async_tcp_send_progress progress = wd_async_tcp_advance(msg->total_size, &msg->bytes_sent, result);
         if (progress == WD_ASYNC_TCP_SEND_FAILED)
         {
             sender->failed++;
@@ -251,7 +246,7 @@ static enum wd_async_tcp_submit_progress wd_async_tcp_flush_submit(struct wd_asy
         *out_result = rc;
     }
     const enum wd_async_tcp_submit_progress progress = wd_async_tcp_submit_result(rc);
-    sender->submit_retry_pending = progress == WD_ASYNC_TCP_SUBMIT_RETRY;
+    sender->submit_retry_pending                     = progress == WD_ASYNC_TCP_SUBMIT_RETRY;
     return progress;
 }
 
@@ -261,7 +256,7 @@ static void wd_async_tcp_retire_ring(struct wd_async_tcp_sender* sender) {
         return;
     }
     WD_UP_EXIT(sender, "wd_async_tcp");
-    sender->ring_ready = false;
+    sender->ring_ready           = false;
     sender->submit_retry_pending = false;
 }
 
@@ -274,8 +269,8 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
     struct io_uring_sqe* sqe = WD_UP_GET(sender);
     if (!sqe)
     {
-        WD_LOG_WARN("server io_uring TCP SQ unavailable for fd=%d message_type=%u; switching to nonblocking syscall fallback",
-                    msg->fd, msg->message_type);
+        WD_LOG_WARN("server io_uring TCP SQ unavailable for fd=%d message_type=%u; switching to nonblocking syscall fallback", msg->fd,
+                    msg->message_type);
         wd_async_tcp_retire_ring(sender);
         sender->syscall_fallback = true;
         return true;
@@ -293,11 +288,9 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
          * On a genuine partial kernel send, bytes_sent is advanced by the CQE
          * result and this iovec is rebuilt from that global byte offset.
          */
-        const void* payload = msg->payload_size ?
-            wd_buffer_const_data(msg->payload_owner) + msg->payload_offset : NULL;
-        const unsigned iov_count = wd_tcp_frame_iov(msg->bytes, msg->inline_size, payload,
-                                                    msg->payload_size, msg->bytes_sent,
-                                                    msg->submit_iov);
+        const void*    payload = msg->payload_size ? wd_buffer_const_data(msg->payload_owner) + msg->payload_offset : NULL;
+        const unsigned iov_count =
+            wd_tcp_frame_iov(msg->bytes, msg->inline_size, payload, msg->payload_size, msg->bytes_sent, msg->submit_iov);
         if (iov_count == 0)
         {
             return false;
@@ -334,7 +327,7 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
         sender->inflight_interval_max = sender->inflight;
     }
 
-    int submit_result = 0;
+    int                                     submit_result   = 0;
     const enum wd_async_tcp_submit_progress submit_progress = wd_async_tcp_flush_submit(sender, &submit_result);
     if (submit_progress == WD_ASYNC_TCP_SUBMIT_FAILED)
     {
@@ -428,20 +421,19 @@ static struct wd_async_tcp_message* wd_async_tcp_message_create(int fd, uint16_t
     return msg;
 }
 
-struct wd_async_tcp_message* wd_async_tcp_prepare_message(uint16_t message_type, uint32_t payload_size,
-                                                          void** out_payload) {
+struct wd_async_tcp_message* wd_async_tcp_prepare_message(uint16_t message_type, uint32_t payload_size, void** out_payload) {
     if (!out_payload)
     {
         return NULL;
     }
-    *out_payload = NULL;
+    *out_payload                = NULL;
     const uint64_t total_size64 = (uint64_t)WD_TCP_HEADER_WIRE_SIZE + payload_size;
     if (total_size64 > SIZE_MAX - sizeof(struct wd_async_tcp_message))
     {
         return NULL;
     }
-    const size_t total_size = (size_t)total_size64;
-    struct wd_async_tcp_message* msg = calloc(1, sizeof(*msg) + total_size);
+    const size_t                 total_size = (size_t)total_size64;
+    struct wd_async_tcp_message* msg        = calloc(1, sizeof(*msg) + total_size);
     if (!msg)
     {
         return NULL;
@@ -461,8 +453,7 @@ void wd_async_tcp_discard_prepared_message(struct wd_async_tcp_message* msg) {
 /* The allocated bytes are already in their final io_uring-owned storage.
  * Validate the populated payload before encoding the TCP header and handing
  * the message to the normal completion/cancellation queue. */
-bool wd_async_tcp_send_prepared_message(struct wd_async_tcp_sender* sender, int fd,
-                                        struct wd_async_tcp_message* msg) {
+bool wd_async_tcp_send_prepared_message(struct wd_async_tcp_sender* sender, int fd, struct wd_async_tcp_message* msg) {
     if (!msg)
     {
         return false;
@@ -481,8 +472,8 @@ bool wd_async_tcp_send_prepared_message(struct wd_async_tcp_sender* sender, int 
         return false;
     }
     const uint32_t payload_size = (uint32_t)(msg->total_size - WD_TCP_HEADER_WIRE_SIZE);
-    const void* payload = msg->bytes + WD_TCP_HEADER_WIRE_SIZE;
-    uint32_t wire_size = 0;
+    const void*    payload      = msg->bytes + WD_TCP_HEADER_WIRE_SIZE;
+    uint32_t       wire_size    = 0;
     if (!wd_protocol_payload_wire_size(msg->message_type, payload, payload_size, &wire_size) || wire_size != payload_size)
     {
         sender->failed++;
@@ -515,10 +506,10 @@ bool wd_async_tcp_send_prepared_message(struct wd_async_tcp_sender* sender, int 
     return true;
 }
 
-static struct wd_async_tcp_message* wd_async_tcp_owned_message_create(
-    int fd, uint16_t message_type, const void* prefix, uint32_t prefix_size,
-    struct wd_buffer* payload, size_t payload_offset, uint32_t payload_size,
-    wd_async_tcp_complete_fn complete, void* user_data) {
+static struct wd_async_tcp_message* wd_async_tcp_owned_message_create(int fd, uint16_t message_type, const void* prefix,
+                                                                      uint32_t prefix_size, struct wd_buffer* payload,
+                                                                      size_t payload_offset, uint32_t payload_size,
+                                                                      wd_async_tcp_complete_fn complete, void* user_data) {
     if ((prefix_size != 0 && !prefix) || (payload_size != 0 && !payload) ||
         (payload && !wd_buffer_range_valid(payload, payload_offset, payload_size)))
     {
@@ -526,14 +517,12 @@ static struct wd_async_tcp_message* wd_async_tcp_owned_message_create(
     }
 
     const uint64_t wire_payload_size64 = (uint64_t)prefix_size + (uint64_t)payload_size;
-    if (wire_payload_size64 > UINT32_MAX ||
-        !wd_protocol_payload_size_is_valid(message_type, (uint32_t)wire_payload_size64))
+    if (wire_payload_size64 > UINT32_MAX || !wd_protocol_payload_size_is_valid(message_type, (uint32_t)wire_payload_size64))
     {
         return NULL;
     }
     const size_t inline_size = WD_TCP_HEADER_WIRE_SIZE + (size_t)prefix_size;
-    if (inline_size > SIZE_MAX - sizeof(struct wd_async_tcp_message) ||
-        inline_size > SIZE_MAX - (size_t)payload_size)
+    if (inline_size > SIZE_MAX - sizeof(struct wd_async_tcp_message) || inline_size > SIZE_MAX - (size_t)payload_size)
     {
         return NULL;
     }
@@ -574,9 +563,8 @@ static struct wd_async_tcp_message* wd_async_tcp_owned_message_create(
     return msg;
 }
 
-bool wd_async_tcp_send_owned_message_ex(struct wd_async_tcp_sender* sender, int fd, uint16_t message_type,
-                                        const void* prefix, uint32_t prefix_size, struct wd_buffer* payload,
-                                        size_t payload_offset, uint32_t payload_size,
+bool wd_async_tcp_send_owned_message_ex(struct wd_async_tcp_sender* sender, int fd, uint16_t message_type, const void* prefix,
+                                        uint32_t prefix_size, struct wd_buffer* payload, size_t payload_offset, uint32_t payload_size,
                                         wd_async_tcp_complete_fn complete, void* user_data) {
     if (!wd_async_tcp_sender_available(sender) || (sender->secure_generation ? fd != -1 : fd < 0))
     {
@@ -589,9 +577,8 @@ bool wd_async_tcp_send_owned_message_ex(struct wd_async_tcp_sender* sender, int 
         return false;
     }
 
-    struct wd_async_tcp_message* msg =
-        wd_async_tcp_owned_message_create(fd, message_type, prefix, prefix_size, payload,
-                                          payload_offset, payload_size, complete, user_data);
+    struct wd_async_tcp_message* msg = wd_async_tcp_owned_message_create(fd, message_type, prefix, prefix_size, payload, payload_offset,
+                                                                         payload_size, complete, user_data);
     if (!msg)
     {
         sender->failed++;
@@ -617,11 +604,10 @@ bool wd_async_tcp_send_owned_message_ex(struct wd_async_tcp_sender* sender, int 
     return true;
 }
 
-bool wd_async_tcp_send_owned_message(struct wd_async_tcp_sender* sender, int fd, uint16_t message_type,
-                                     const void* prefix, uint32_t prefix_size, struct wd_buffer* payload,
-                                     size_t payload_offset, uint32_t payload_size) {
-    return wd_async_tcp_send_owned_message_ex(sender, fd, message_type, prefix, prefix_size, payload,
-                                              payload_offset, payload_size, NULL, NULL);
+bool wd_async_tcp_send_owned_message(struct wd_async_tcp_sender* sender, int fd, uint16_t message_type, const void* prefix,
+                                     uint32_t prefix_size, struct wd_buffer* payload, size_t payload_offset, uint32_t payload_size) {
+    return wd_async_tcp_send_owned_message_ex(sender, fd, message_type, prefix, prefix_size, payload, payload_offset, payload_size, NULL,
+                                              NULL);
 }
 
 bool wd_async_tcp_sender_create(struct wd_async_tcp_sender** out_sender, uint32_t entries) {
@@ -650,8 +636,7 @@ bool wd_async_tcp_sender_create(struct wd_async_tcp_sender** out_sender, uint32_
         return false;
     }
     if (!wd_io_uring_require_operations(&sender->ring,
-                                        WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_SENDMSG |
-                                            WD_IO_URING_OPERATION_ASYNC_CANCEL,
+                                        WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_SENDMSG | WD_IO_URING_OPERATION_ASYNC_CANCEL,
                                         "server TCP sender"))
     {
         WD_UP_EXIT(sender, "wd_async_tcp");
@@ -685,7 +670,7 @@ void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
 
     if (sender->submit_retry_pending)
     {
-        int submit_result = 0;
+        int                                     submit_result   = 0;
         const enum wd_async_tcp_submit_progress submit_progress = wd_async_tcp_flush_submit(sender, &submit_result);
         if (submit_progress == WD_ASYNC_TCP_SUBMIT_RETRY)
         {
@@ -695,14 +680,13 @@ void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
         {
             struct wd_async_tcp_message* pending_msg = sender->pending_head;
             WD_LOG_WARN("server io_uring TCP resubmit failed: result=%d fd=%d message_type=%u; switching to nonblocking syscall fallback",
-                        submit_result, pending_msg ? pending_msg->fd : -1,
-                        pending_msg ? pending_msg->message_type : 0);
+                        submit_result, pending_msg ? pending_msg->fd : -1, pending_msg ? pending_msg->message_type : 0);
             wd_async_tcp_retire_ring(sender);
             if (pending_msg)
             {
                 pending_msg->submitted = false;
             }
-            sender->inflight = 0;
+            sender->inflight         = 0;
             sender->syscall_fallback = true;
             (void)wd_async_tcp_progress_syscall_fallback(sender);
             return;
@@ -721,14 +705,14 @@ void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
             continue;
         }
 
-        struct wd_async_tcp_message* msg = cqe_data;
+        struct wd_async_tcp_message* msg            = cqe_data;
         size_t                       submitted_size = 0;
         WD_UP_COMPLETE(sender, msg, cqe);
 
         if (msg && msg->submitted)
         {
-            submitted_size  = msg->submitted_size;
-            msg->submitted = false;
+            submitted_size      = msg->submitted_size;
+            msg->submitted      = false;
             msg->submitted_size = 0;
             if (sender->inflight > 0)
             {
@@ -740,8 +724,8 @@ void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
         {
             if (!sender->syscall_fallback)
             {
-                WD_LOG_WARN("io_uring TCP send result=%d for fd=%d message_type=%u; validating with nonblocking syscall fallback",
-                            cqe->res, msg->fd, msg->message_type);
+                WD_LOG_WARN("io_uring TCP send result=%d for fd=%d message_type=%u; validating with nonblocking syscall fallback", cqe->res,
+                            msg->fd, msg->message_type);
             }
             sender->syscall_fallback = true;
             WD_UP_SEEN(sender, cqe);
@@ -909,8 +893,7 @@ uint32_t wd_async_tcp_sender_drop_message_type(struct wd_async_tcp_sender* sende
     while (msg)
     {
         struct wd_async_tcp_message* next = msg->next;
-        if (msg->message_type == message_type &&
-            wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
+        if (msg->message_type == message_type && wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
         {
             wd_async_tcp_pending_remove(sender, msg);
             wd_async_tcp_complete_message(msg, false);
@@ -996,7 +979,7 @@ uint64_t wd_async_tcp_sender_take_inflight_max(struct wd_async_tcp_sender* sende
     {
         return 0;
     }
-    const uint64_t value = sender->inflight_interval_max;
+    const uint64_t value          = sender->inflight_interval_max;
     sender->inflight_interval_max = sender->inflight;
     return value;
 }
@@ -1145,7 +1128,8 @@ bool wd_async_tcp_sender_ring_active(const struct wd_async_tcp_sender* sender) {
 
 void wd_async_tcp_sender_perf_snapshot(const struct wd_async_tcp_sender* sender, bool begin) {
 #if WD_URING_PERF_ENABLED
-    if (sender) {
+    if (sender)
+    {
         struct wd_uring_perf snapshot = sender->perf;
         wd_uring_perf_report(&snapshot, begin ? "server_tcp_begin" : "server_tcp_end");
     }
@@ -1157,30 +1141,42 @@ void wd_async_tcp_sender_perf_snapshot(const struct wd_async_tcp_sender* sender,
 
 /* No descriptor is ever installed on a secure queue owner. */
 bool wd_async_tcp_sender_create_secure(struct wd_async_tcp_sender** out, uint64_t generation) {
-    if (!out) return false;
+    if (!out)
+        return false;
     *out = NULL;
-    if (!generation) return false;
+    if (!generation)
+        return false;
     struct wd_async_tcp_sender* s = calloc(1, sizeof(*s));
-    if (!s) return false;
-    s->socket_pin = (struct wd_socket_pin)WD_SOCKET_PIN_INITIALIZER;
+    if (!s)
+        return false;
+    s->socket_pin        = (struct wd_socket_pin)WD_SOCKET_PIN_INITIALIZER;
     s->secure_generation = generation;
-    s->secure_wake_fd = -1;
+    s->secure_wake_fd    = -1;
     s->max_pending_bytes = WD_ASYNC_TCP_DEFAULT_MAX_PENDING_BYTES;
-    *out = s;
+    *out                 = s;
     return true;
 }
 void wd_async_tcp_sender_set_secure_wake(struct wd_async_tcp_sender* s, int fd) {
-    if (s && s->secure_generation) s->secure_wake_fd = fd;
+    if (s && s->secure_generation)
+        s->secure_wake_fd = fd;
 }
 
 static int wd_async_tcp_sender_secure_result(struct wd_async_tcp_sender* s, struct wd_async_tcp_message* msg, int rc) {
-    if (rc == -EAGAIN) return 0;
-    if (rc) { s->secure_failed = true; return rc < 0 ? rc : -EPROTO; }
+    if (rc == -EAGAIN)
+        return 0;
+    if (rc)
+    {
+        s->secure_failed = true;
+        return rc < 0 ? rc : -EPROTO;
+    }
     ++s->secure_accepted;
-    if (msg->complete || msg->message_type == WD_MSG_VIDEO_FRAME ||
-        msg->message_type == WD_MSG_AUDIO_PACKET || msg->message_type == WD_MSG_AUDIO_CONFIG) {
+    if (msg->complete || msg->message_type == WD_MSG_VIDEO_FRAME || msg->message_type == WD_MSG_AUDIO_PACKET ||
+        msg->message_type == WD_MSG_AUDIO_CONFIG)
+    {
         msg->submitted = true;
-    } else {
+    }
+    else
+    {
         wd_async_tcp_pending_remove(s, msg);
         wd_async_tcp_message_destroy(msg);
     }
@@ -1188,43 +1184,50 @@ static int wd_async_tcp_sender_secure_result(struct wd_async_tcp_sender* s, stru
 }
 
 void wd_async_tcp_sender_secure_finish(struct wd_async_tcp_sender* s, uint64_t generation) {
-    if (!s || !generation || s->secure_generation != generation || !s->pending_head || !s->pending_head->submitted) return;
+    if (!s || !generation || s->secure_generation != generation || !s->pending_head || !s->pending_head->submitted)
+        return;
     struct wd_async_tcp_message* msg = s->pending_head;
     wd_async_tcp_pending_remove(s, msg);
     wd_async_tcp_complete_message(msg, true);
     wd_async_tcp_message_destroy(msg);
 }
 
-int wd_async_tcp_sender_drain_secure(struct wd_async_tcp_sender* s, uint64_t generation,
-                                    wd_tcp_queue_sink_fn sink, void* context, uint64_t now) {
-    if (!s || !sink || !generation || s->secure_generation != generation) return -ESTALE;
-    if (s->secure_failed) return -EPIPE;
+int wd_async_tcp_sender_drain_secure(struct wd_async_tcp_sender* s, uint64_t generation, wd_tcp_queue_sink_fn sink, void* context,
+                                     uint64_t now) {
+    if (!s || !sink || !generation || s->secure_generation != generation)
+        return -ESTALE;
+    if (s->secure_failed)
+        return -EPIPE;
     struct wd_async_tcp_message* msg = s->pending_head;
-    if (!msg || msg->submitted) return 0;
+    if (!msg || msg->submitted)
+        return 0;
     struct wd_buffer* frame = wd_buffer_alloc(msg->total_size);
-    if (!frame) return -ENOMEM;
+    if (!frame)
+        return -ENOMEM;
     memcpy(wd_buffer_data(frame), msg->bytes, msg->inline_size);
     if (msg->payload_size)
-        memcpy(wd_buffer_data(frame)+msg->inline_size,
-               wd_buffer_const_data(msg->payload_owner)+msg->payload_offset, msg->payload_size);
+        memcpy(wd_buffer_data(frame) + msg->inline_size, wd_buffer_const_data(msg->payload_owner) + msg->payload_offset, msg->payload_size);
     int rc = sink(context, generation, frame, now);
     wd_buffer_release(frame);
     return wd_async_tcp_sender_secure_result(s, msg, rc);
 }
 
-int wd_async_tcp_sender_drain_secure_video(struct wd_async_tcp_sender* s, uint64_t generation,
-    wd_tcp_video_sink_fn sink, void* context, uint64_t now) {
-    if (!s || !sink || !generation || s->secure_generation != generation) return -ESTALE;
-    if (s->secure_failed) return -EPIPE;
+int wd_async_tcp_sender_drain_secure_video(struct wd_async_tcp_sender* s, uint64_t generation, wd_tcp_video_sink_fn sink, void* context,
+                                           uint64_t now) {
+    if (!s || !sink || !generation || s->secure_generation != generation)
+        return -ESTALE;
+    if (s->secure_failed)
+        return -EPIPE;
     struct wd_async_tcp_message* msg = s->pending_head;
-    if (!msg || msg->submitted) return 0;
+    if (!msg || msg->submitted)
+        return 0;
     struct wd_video_frame_payload_header header;
     if (msg->message_type != WD_MSG_VIDEO_FRAME || msg->inline_size != WD_TCP_HEADER_WIRE_SIZE + sizeof(header))
         return -EPROTO;
     memcpy(&header, msg->bytes + WD_TCP_HEADER_WIRE_SIZE, sizeof(header));
-    if (header.data_size != msg->payload_size) return -EPROTO;
-    return wd_async_tcp_sender_secure_result(s, msg,
-        sink(context, &header, msg->payload_owner, msg->payload_offset, now));
+    if (header.data_size != msg->payload_size)
+        return -EPROTO;
+    return wd_async_tcp_sender_secure_result(s, msg, sink(context, &header, msg->payload_owner, msg->payload_offset, now));
 }
 bool wd_async_tcp_sender_is_secure(const struct wd_async_tcp_sender* sender) {
     return sender && sender->secure_generation != 0;

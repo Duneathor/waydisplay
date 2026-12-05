@@ -38,12 +38,12 @@ void fill_pattern(std::vector<uint32_t>& pixels, uint32_t frame_number) {
 
 bool encode_hardware_codec(wd_video_encoder* encoder, uint32_t codec) {
     wd_video_encoder_config config{};
-    config.session_id             = 5;
-    config.connection_token       = UINT64_C(0x5051525354555657);
-    config.content_epoch          = 8;
-    config.width                  = kWidth;
-    config.height                 = kHeight;
-    config.target_fps             = 30;
+    config.session_id       = 5;
+    config.connection_token = UINT64_C(0x5051525354555657);
+    config.content_epoch    = 8;
+    config.width            = kWidth;
+    config.height           = kHeight;
+    config.target_fps       = 30;
     /* Keep the hardware fixture inside the same portable rate-control
      * envelope used by capability discovery. The purpose of this test is the
      * VAAPI encode path, not a driver's maximum bitrate at 256x256. */
@@ -53,8 +53,8 @@ bool encode_hardware_codec(wd_video_encoder* encoder, uint32_t codec) {
     CHECK(std::strstr(wd_video_encoder_backend_name(encoder), "vaapi") != nullptr);
 
     std::vector<uint32_t> pixels(static_cast<size_t>(kWidth) * kHeight);
-    bool                  produced_packet = false;
-    bool produced_interframe = false;
+    bool                  produced_packet     = false;
+    bool                  produced_interframe = false;
     for (uint32_t frame_number = 0; frame_number < 16; ++frame_number)
     {
         fill_pattern(pixels, frame_number);
@@ -77,8 +77,7 @@ bool encode_hardware_codec(wd_video_encoder* encoder, uint32_t codec) {
         if (codec != WD_VIDEO_CODEC_AV1)
         {
             CHECK(packet.header.data_size >= 4);
-            CHECK(packet.data[0] == 0 && packet.data[1] == 0 &&
-                  (packet.data[2] == 1 || (packet.data[2] == 0 && packet.data[3] == 1)));
+            CHECK(packet.data[0] == 0 && packet.data[1] == 0 && (packet.data[2] == 1 || (packet.data[2] == 0 && packet.data[3] == 1)));
         }
         CHECK(packet.header.codec == codec);
         CHECK(packet.header.width == kWidth);

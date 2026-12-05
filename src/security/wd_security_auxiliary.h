@@ -1,8 +1,8 @@
 #pragma once
+#include "waydisplay/wd_net.h"
+#include "wd_security_binding.h"
 #include "wd_security_telemetry.h"
 
-#include "wd_security_binding.h"
-#include "waydisplay/wd_net.h"
 #include <poll.h>
 
 #ifdef __cplusplus
@@ -24,17 +24,16 @@ enum wd_security_auxiliary_state {
     WD_SECURITY_AUX_READY,
     WD_SECURITY_AUX_CLOSED,
 };
-int wd_security_auxiliary_accept(struct wd_security_auxiliary** out, int fd,
-    const struct wd_security_tls_server* profile, struct wd_security_keys* keys,
-    uint8_t session_id, uint64_t connection_token, uint64_t now_ns);
+int wd_security_auxiliary_accept(struct wd_security_auxiliary** out, int fd, const struct wd_security_tls_server* profile,
+                                 struct wd_security_keys* keys, uint8_t session_id, uint64_t connection_token, uint64_t now_ns);
 struct wd_security_socket;
 /* Take a TLS-routed server socket, retaining the verified ALPN and pending
  * ciphertext. The channel must still bind to the supplied control keys. */
-int wd_security_auxiliary_adopt(struct wd_security_auxiliary** out, struct wd_security_socket* socket,
-    struct wd_security_keys* keys, const struct wd_server_config_payload* config);
-int wd_security_auxiliary_connect(struct wd_security_auxiliary** out, int fd,
-    enum wd_security_channel_class channel, const struct wd_security_pin* pin,
-    struct wd_security_keys* keys, uint8_t session_id, uint64_t connection_token, uint64_t now_ns);
+int wd_security_auxiliary_adopt(struct wd_security_auxiliary** out, struct wd_security_socket* socket, struct wd_security_keys* keys,
+                                const struct wd_server_config_payload* config);
+int wd_security_auxiliary_connect(struct wd_security_auxiliary** out, int fd, enum wd_security_channel_class channel,
+                                  const struct wd_security_pin* pin, struct wd_security_keys* keys, uint8_t session_id,
+                                  uint64_t connection_token, uint64_t now_ns);
 /* Set the single codec from authenticated SERVER_CONFIG before servicing
  * a video candidate (both endpoints). Server candidates may have unknown ALPN
  * at construction; zero/unset never authorizes video. Immutable thereafter. */
@@ -42,15 +41,15 @@ int wd_security_auxiliary_set_video_codec(struct wd_security_auxiliary* a, uint3
 /* Install immutable negotiated audio parameters from authenticated SERVER_CONFIG
  * before servicing an audio candidate. Both endpoints must supply the same
  * parameters; a zero/unset codec cannot authorize audio. */
-int wd_security_auxiliary_set_audio_config(struct wd_security_auxiliary* a, const struct wd_server_config_payload* config);
+int  wd_security_auxiliary_set_audio_config(struct wd_security_auxiliary* a, const struct wd_server_config_payload* config);
 void wd_security_auxiliary_close(struct wd_security_auxiliary* a);
 void wd_security_auxiliary_destroy(struct wd_security_auxiliary* a);
 enum wd_security_auxiliary_state wd_security_auxiliary_state(const struct wd_security_auxiliary* a);
-enum wd_security_channel_class wd_security_auxiliary_channel(const struct wd_security_auxiliary* a);
-uint64_t wd_security_auxiliary_instance(const struct wd_security_auxiliary* a);
-int wd_security_auxiliary_fd(const struct wd_security_auxiliary* a);
-short wd_security_auxiliary_events(const struct wd_security_auxiliary* a);
-uint64_t wd_security_auxiliary_deadline_ns(const struct wd_security_auxiliary* a);
+enum wd_security_channel_class   wd_security_auxiliary_channel(const struct wd_security_auxiliary* a);
+uint64_t                         wd_security_auxiliary_instance(const struct wd_security_auxiliary* a);
+int                              wd_security_auxiliary_fd(const struct wd_security_auxiliary* a);
+short                            wd_security_auxiliary_events(const struct wd_security_auxiliary* a);
+uint64_t                         wd_security_auxiliary_deadline_ns(const struct wd_security_auxiliary* a);
 /* 1 = validated application frame, caller owns message; 2 = progress;
  * 0 = wait; negative = terminal, socket closed. Service fairly on I/O,
  * deadlines, admission, control state/policy changes and producer wakes.
@@ -68,8 +67,8 @@ int wd_security_auxiliary_queue(struct wd_security_auxiliary* a, struct wd_buffe
 /* Video fast path: copies only the fixed prefix, retains the immutable encoded
  * buffer range until TLS consumes it. EOS/resize use NULL packet and offset 0.
  * Same single outbound slot as queue(). Producer retains its own reference. */
-int wd_security_auxiliary_queue_video(struct wd_security_auxiliary* a,
-    const struct wd_video_frame_payload_header* header, struct wd_buffer* packet, size_t offset, uint64_t now_ns);
+int wd_security_auxiliary_queue_video(struct wd_security_auxiliary* a, const struct wd_video_frame_payload_header* header,
+                                      struct wd_buffer* packet, size_t offset, uint64_t now_ns);
 /* 1 = cancelled unstarted frame (caller must rearm keyframe recovery as needed),
  * 0 = no queued work, -EBUSY = committed TLS bytes or outstanding write retry;
  * finish in order or retire entire channel, never discard an encrypted suffix.
@@ -79,8 +78,8 @@ int wd_security_auxiliary_cancel_video(struct wd_security_auxiliary* a);
  * Cancel only an unstarted audio data packet, never AUDIO_CONFIG or EOS. Same retry and
  * committed-byte rules as video. On cancellation the producer must preserve
  * sequence gaps and rearm its existing discontinuity/encoder reset policy. */
-int wd_security_auxiliary_cancel_audio(struct wd_security_auxiliary* a);
-int wd_security_auxiliary_queued(const struct wd_security_auxiliary* a);
+int    wd_security_auxiliary_cancel_audio(struct wd_security_auxiliary* a);
+int    wd_security_auxiliary_queued(const struct wd_security_auxiliary* a);
 size_t wd_security_auxiliary_pending_ciphertext(const struct wd_security_auxiliary* a);
 /* Registry ownership check, not channel authorization. */
 int wd_security_auxiliary_belongs(const struct wd_security_auxiliary* a, const struct wd_security_keys* keys);

@@ -11,12 +11,12 @@ enum class ClientAudioStartupGatePhase : uint8_t {
 };
 
 struct ClientAudioStartupGateState {
-    ClientAudioStartupGatePhase phase = ClientAudioStartupGatePhase::Idle;
+    ClientAudioStartupGatePhase phase           = ClientAudioStartupGatePhase::Idle;
     uint64_t                    wait_started_ns = 0;
 };
 
 inline void client_audio_startup_gate_reset(ClientAudioStartupGateState& state) {
-    state.phase = ClientAudioStartupGatePhase::Idle;
+    state.phase           = ClientAudioStartupGatePhase::Idle;
     state.wait_started_ns = 0;
 }
 
@@ -25,12 +25,12 @@ inline void client_audio_startup_gate_begin_buffering(ClientAudioStartupGateStat
     {
         return;
     }
-    state.phase = ClientAudioStartupGatePhase::Waiting;
+    state.phase           = ClientAudioStartupGatePhase::Waiting;
     state.wait_started_ns = now_ns;
 }
 
 inline void client_audio_startup_gate_release(ClientAudioStartupGateState& state) {
-    state.phase = ClientAudioStartupGatePhase::Released;
+    state.phase           = ClientAudioStartupGatePhase::Released;
     state.wait_started_ns = 0;
 }
 

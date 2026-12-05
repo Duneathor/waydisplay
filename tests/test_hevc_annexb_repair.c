@@ -8,9 +8,9 @@
 #include <string.h>
 
 int main(void) {
-    uint8_t single[] = {0, 0, 3, 0, 1, 0x46, 0x01, 0x30, 0x10, 0x20};
+    uint8_t       single[]          = {0, 0, 3, 0, 1, 0x46, 0x01, 0x30, 0x10, 0x20};
     const uint8_t single_expected[] = {0, 0, 0, 1, 0x46, 0x01, 0x30, 0x10, 0x20};
-    size_t size = sizeof(single);
+    size_t        size              = sizeof(single);
     assert(wd_hevc_annexb_repair_vaapi(single, &size) == 1);
     assert(size == sizeof(single_expected));
     assert(memcmp(single, single_expected, size) == 0);
@@ -20,8 +20,7 @@ int main(void) {
      * 00 00 03 00 01 sequence can be legitimate RBSP emulation-prevention
      * data. Fail closed without changing the packet. */
     uint8_t ambiguous[] = {
-        0, 0, 3, 0, 1, 0x46, 0x01, 0x30,
-        0, 0, 3, 0, 1, 0x02, 0x01, 0xd0,
+        0, 0, 3, 0, 1, 0x46, 0x01, 0x30, 0, 0, 3, 0, 1, 0x02, 0x01, 0xd0,
     };
     uint8_t ambiguous_before[sizeof(ambiguous)];
     memcpy(ambiguous_before, ambiguous, sizeof(ambiguous));
@@ -39,12 +38,12 @@ int main(void) {
     assert(memcmp(valid, valid_before, sizeof(valid)) == 0);
 
     uint8_t invalid_nal[] = {0, 0, 3, 0, 1, 0x80, 0x01};
-    size = sizeof(invalid_nal);
+    size                  = sizeof(invalid_nal);
     assert(wd_hevc_annexb_repair_vaapi(invalid_nal, &size) == -1);
     assert(size == sizeof(invalid_nal));
 
     uint8_t short_packet[] = {0, 0, 3, 0, 1};
-    size = sizeof(short_packet);
+    size                   = sizeof(short_packet);
     assert(wd_hevc_annexb_repair_vaapi(short_packet, &size) == -1);
     return 0;
 }

@@ -1,32 +1,30 @@
-#include "wd_stream_pipeline_internal.h"
-
+#include "waydisplay/wd_time.h"
 #include "wd_server_compositor.h"
 #include "wd_server_net.h"
-
-#include "waydisplay/wd_time.h"
+#include "wd_stream_pipeline_internal.h"
 
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
 struct wd_stream_frame_worker {
-    struct wd_server* server;
-    pthread_t         thread;
-    pthread_mutex_t   lock;
-    pthread_cond_t    cond;
-    bool              thread_started;
-    bool              running;
-    bool              active;
-    bool              frame_pending;
-    bool              service_pending;
-    bool*             damage_tiles;
-    bool*             changed_tiles;
-    uint32_t          damage_capacity;
+    struct wd_server*               server;
+    pthread_t                       thread;
+    pthread_mutex_t                 lock;
+    pthread_cond_t                  cond;
+    bool                            thread_started;
+    bool                            running;
+    bool                            active;
+    bool                            frame_pending;
+    bool                            service_pending;
+    bool*                           damage_tiles;
+    bool*                           changed_tiles;
+    uint32_t                        damage_capacity;
     struct wd_stream_video_snapshot video_snapshot;
     struct wd_frame                 captured_video_frame;
     bool                            cpu_framebuffer_refreshed;
     bool                            damage_all_tiles;
-    uint32_t          damage_tile_count;
+    uint32_t                        damage_tile_count;
 };
 
 static bool worker_resize_damage_snapshot(struct wd_stream_frame_worker* worker, uint32_t tile_count) {
@@ -76,14 +74,14 @@ static void* stream_frame_worker_main(void* data) {
             break;
         }
 
-        const bool process_frame = worker->frame_pending;
-        worker->frame_pending    = false;
-        worker->service_pending  = false;
-        worker->active           = true;
+        const bool process_frame            = worker->frame_pending;
+        worker->frame_pending               = false;
+        worker->service_pending             = false;
+        worker->active                      = true;
         struct wd_stream_damage_view damage = {
-            .tiles      = worker->damage_tiles,
-            .all_tiles  = worker->damage_all_tiles,
-            .tile_count = worker->server->total_base_tiles,
+            .tiles            = worker->damage_tiles,
+            .all_tiles        = worker->damage_all_tiles,
+            .tile_count       = worker->server->total_base_tiles,
             .dirty_tile_count = worker->damage_tile_count,
         };
         pthread_mutex_unlock(&worker->lock);
@@ -176,7 +174,7 @@ bool wd_stream_frame_worker_init(struct wd_server* server) {
     {
         return false;
     }
-    worker->server = server;
+    worker->server  = server;
     worker->running = true;
 
     if (pthread_mutex_init(&worker->lock, NULL) != 0)
@@ -202,8 +200,8 @@ bool wd_stream_frame_worker_init(struct wd_server* server) {
         return false;
     }
 
-    worker->thread_started       = true;
-    server->stream_frame_worker  = worker;
+    worker->thread_started      = true;
+    server->stream_frame_worker = worker;
     return true;
 }
 
@@ -259,8 +257,7 @@ bool wd_stream_frame_worker_submit(struct wd_server* server) {
 
     struct wd_stream_frame_worker* worker = server->stream_frame_worker;
     pthread_mutex_lock(&worker->lock);
-    if (!worker->running || worker->active || worker->frame_pending ||
-        !worker_resize_damage_snapshot(worker, server->total_base_tiles))
+    if (!worker->running || worker->active || worker->frame_pending || !worker_resize_damage_snapshot(worker, server->total_base_tiles))
     {
         pthread_mutex_unlock(&worker->lock);
         return false;
@@ -268,8 +265,7 @@ bool wd_stream_frame_worker_submit(struct wd_server* server) {
 
     if (server->damage_tiles && server->total_base_tiles != 0)
     {
-        memcpy(worker->damage_tiles, server->damage_tiles,
-               (size_t)server->total_base_tiles * sizeof(*server->damage_tiles));
+        memcpy(worker->damage_tiles, server->damage_tiles, (size_t)server->total_base_tiles * sizeof(*server->damage_tiles));
     }
     worker->damage_all_tiles  = server->damage_all_tiles;
     worker->damage_tile_count = server->damage_tile_count;
@@ -277,8 +273,8 @@ bool wd_stream_frame_worker_submit(struct wd_server* server) {
     worker->captured_video_frame = server->captured_video_frame;
     wd_frame_init(&server->captured_video_frame);
     worker->cpu_framebuffer_refreshed = server->framebuffer_refreshed_by_render;
-    worker->frame_pending     = true;
-    worker->service_pending   = false;
+    worker->frame_pending             = true;
+    worker->service_pending           = false;
 
     wd_server_clear_scene_damage(server);
     pthread_cond_signal(&worker->cond);

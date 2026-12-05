@@ -1,9 +1,9 @@
 #include "client_cli.hpp"
-#include <charconv>
 
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
 
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -230,9 +230,9 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     options.tcp_port              = WD_DEFAULT_TCP_PORT;
     options.client_udp_port       = WD_CLIENT_DEFAULT_UDP_PORT;
     options.requested_session_fps = WD_CLIENT_DEFAULT_SESSION_FPS;
-    options.video_mode           = WD_VIDEO_MODE_AUTO;
-    options.video_codec_mask     = WD_VIDEO_CODEC_H265;
-    options.video_decoder_mode   = WD_CLIENT_VIDEO_DECODER_AUTO;
+    options.video_mode            = WD_VIDEO_MODE_AUTO;
+    options.video_codec_mask      = WD_VIDEO_CODEC_H265;
+    options.video_decoder_mode    = WD_CLIENT_VIDEO_DECODER_AUTO;
 
     if (!argv || argc <= 0 || !argv[0])
     {
@@ -245,8 +245,8 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     }
     /* One required address, followed by optional positional TCP and UDP ports.
      * Options can follow the address or an explicitly provided port. */
-    unsigned positionals = 0;
-    bool security_explicit = false;
+    unsigned positionals       = 0;
+    bool     security_explicit = false;
     for (int i = 1; i < argc; ++i)
     {
         const char* argument = argv[i];
@@ -279,8 +279,8 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
                 set_error(error_message, "invalid or repeated --password-fd");
                 return ClientCliParseResult::Error;
             }
-            const char* end = argv[i] + std::strlen(argv[i]);
-            auto result = std::from_chars(argv[i], end, options.security_password_fd);
+            const char* end    = argv[i] + std::strlen(argv[i]);
+            auto        result = std::from_chars(argv[i], end, options.security_password_fd);
             if (result.ec != std::errc{} || result.ptr != end || options.security_password_fd < 0)
             {
                 set_error(error_message, "invalid --password-fd descriptor");

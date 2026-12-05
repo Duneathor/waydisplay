@@ -1,24 +1,25 @@
 #define _GNU_SOURCE
 
+#include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_input.h"
 #include "waydisplay/wd_media_clock.h"
 #include "waydisplay/wd_net.h"
-#include "waydisplay/wd_tcp_connect.h"
 #include "waydisplay/wd_protocol_dispatch.h"
+#include "waydisplay/wd_tcp_connect.h"
 #include "waydisplay/wd_time.h"
 #include "wd_async_tcp.h"
 #include "wd_async_udp.h"
 #include "wd_audio_stream.h"
-#include "wd_connection_identity.h"
-#include "wd_connection_admission.h"
-#include "wd_dirty_region_scheduler.h"
 #include "wd_channel_binding.h"
+#include "wd_connection_admission.h"
+#include "wd_connection_identity.h"
+#include "wd_dirty_region_scheduler.h"
 #include "wd_server_internal.h"
 #include "wd_video_encoder.h"
-#include "waydisplay/wd_eventfd.h"
 #if WD_SECURITY_BACKEND_BUILT
-#include "wd_secure_admission.h"
 #include "../security/wd_security_probe.h"
+#include "wd_secure_admission.h"
+
 #include <sys/eventfd.h>
 #endif
 
@@ -125,11 +126,9 @@ static void wd_log_tcp_channel_endpoint(const char* channel, int fd) {
     WD_LOG_INFO("%s TCP channel connected local=%s remote=%s", channel, local, remote);
 }
 
-
-static void wd_log_tcp_reader_failure(const char* channel, int fd, enum wd_tcp_reader_status status,
-                                      const struct wd_tcp_reader* reader) {
+static void wd_log_tcp_reader_failure(const char* channel, int fd, enum wd_tcp_reader_status status, const struct wd_tcp_reader* reader) {
     struct wd_tcp_reader_failure failure;
-    int                          socket_error = 0;
+    int                          socket_error      = 0;
     socklen_t                    socket_error_size = sizeof(socket_error);
     char                         local[64];
     char                         remote[64];
@@ -146,9 +145,8 @@ static void wd_log_tcp_reader_failure(const char* channel, int fd, enum wd_tcp_r
                 "header=%zu/%u payload=%u/%u message=%s(%u)",
                 channel ? channel : "unknown", wd_tcp_reader_status_name(status), (unsigned)status,
                 wd_tcp_reader_failure_stage_name(failure.stage), failure.sys_errno,
-                failure.sys_errno ? strerror(failure.sys_errno) : "none", socket_error,
-                socket_error ? strerror(socket_error) : "none", fd, local, remote, failure.header_received,
-                (unsigned)WD_TCP_HEADER_WIRE_SIZE, failure.payload_received, failure.payload_size,
+                failure.sys_errno ? strerror(failure.sys_errno) : "none", socket_error, socket_error ? strerror(socket_error) : "none", fd,
+                local, remote, failure.header_received, (unsigned)WD_TCP_HEADER_WIRE_SIZE, failure.payload_received, failure.payload_size,
                 failure.header_decoded ? wd_protocol_message_name(failure.message_type) : "undecoded", failure.message_type);
 }
 
@@ -158,32 +156,25 @@ static bool wd_server_negotiation_should_continue(void* user_data) {
 }
 
 static bool wd_server_negotiation_active(struct wd_server* server, uint64_t absolute_deadline_ns) {
-    return wd_server_negotiation_should_continue(server) &&
-           (absolute_deadline_ns == 0 || wd_now_ns() < absolute_deadline_ns);
+    return wd_server_negotiation_should_continue(server) && (absolute_deadline_ns == 0 || wd_now_ns() < absolute_deadline_ns);
 }
 
-static enum wd_tcp_reader_status wd_wait_server_negotiation_message(struct wd_server* server, int tcp_fd,
-                                                                    struct wd_tcp_reader* reader,
-                                                                    uint64_t absolute_deadline_ns,
-                                                                    struct wd_tcp_message* message) {
-    return wd_tcp_reader_wait_for_message(reader, tcp_fd,
-                                          (uint64_t)WD_TCP_HANDSHAKE_TIMEOUT_MS * WD_NSEC_PER_MSEC,
-                                          WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS,
-                                          absolute_deadline_ns, WD_TCP_NEGOTIATION_POLL_SLICE_MS,
+static enum wd_tcp_reader_status wd_wait_server_negotiation_message(struct wd_server* server, int tcp_fd, struct wd_tcp_reader* reader,
+                                                                    uint64_t absolute_deadline_ns, struct wd_tcp_message* message) {
+    return wd_tcp_reader_wait_for_message(reader, tcp_fd, (uint64_t)WD_TCP_HANDSHAKE_TIMEOUT_MS * WD_NSEC_PER_MSEC,
+                                          WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS, absolute_deadline_ns, WD_TCP_NEGOTIATION_POLL_SLICE_MS,
                                           wd_server_negotiation_should_continue, server, message);
 }
 
 struct wd_initial_admission {
-    int fd;
-    struct sockaddr_in peer;
+    int                            fd;
+    struct sockaddr_in             peer;
     struct wd_client_hello_payload hello;
 };
 
-static bool wd_admit_client_hello(void* context, int fd, const struct sockaddr_in* peer,
-                                  const struct wd_tcp_message* message) {
+static bool wd_admit_client_hello(void* context, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message) {
     struct wd_initial_admission* initial = context;
-    if (initial->fd >= 0 || message->message_type != WD_MSG_CLIENT_HELLO ||
-        message->payload_size != sizeof(initial->hello) ||
+    if (initial->fd >= 0 || message->message_type != WD_MSG_CLIENT_HELLO || message->payload_size != sizeof(initial->hello) ||
         !wd_protocol_message_allowed(message->message_type, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
                                      WD_PROTOCOL_CLIENT_TO_SERVER, message->payload_size))
     {
@@ -195,8 +186,8 @@ static bool wd_admit_client_hello(void* context, int fd, const struct sockaddr_i
     {
         return false;
     }
-    initial->fd = fd;
-    initial->peer = *peer;
+    initial->fd    = fd;
+    initial->peer  = *peer;
     initial->hello = hello;
     return true;
 }
@@ -208,8 +199,7 @@ static bool wd_receive_client_negotiation_message(struct wd_server* server, int 
         return false;
     }
     memset(message, 0, sizeof(*message));
-    const enum wd_tcp_reader_status status =
-        wd_wait_server_negotiation_message(server, tcp_fd, reader, absolute_deadline_ns, message);
+    const enum wd_tcp_reader_status status = wd_wait_server_negotiation_message(server, tcp_fd, reader, absolute_deadline_ns, message);
     if (status != WD_TCP_READER_MESSAGE)
     {
         WD_LOG_WARN("control negotiation receive ended status=%d", (int)status);
@@ -253,14 +243,14 @@ static void wd_net_set_link_profile_defaults(struct wd_net_state* net) {
         return;
     }
 
-    net->link_rtt_ns                  = WD_LINK_RTT_DEFAULT_NS;
-    net->link_jitter_ns               = 0;
-    net->summary_retransmit_grace_ns  = WD_LINK_SUMMARY_GRACE_DEFAULT_NS;
-    net->retransmit_request_interval_ns      = WD_LINK_RETRANSMIT_REQUEST_INTERVAL_DEFAULT_NS;
-    net->retransmit_inflight_grace_ns = WD_LINK_RETRANSMIT_INFLIGHT_DEFAULT_NS;
-    net->tile_reassembly_timeout_ns   = WD_LINK_TILE_REASSEMBLY_DEFAULT_NS;
-    net->active_summary_interval_ns   = WD_LINK_ACTIVE_SUMMARY_INTERVAL_DEFAULT_NS;
-    net->clean_summary_interval_ns    = WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
+    net->link_rtt_ns                    = WD_LINK_RTT_DEFAULT_NS;
+    net->link_jitter_ns                 = 0;
+    net->summary_retransmit_grace_ns    = WD_LINK_SUMMARY_GRACE_DEFAULT_NS;
+    net->retransmit_request_interval_ns = WD_LINK_RETRANSMIT_REQUEST_INTERVAL_DEFAULT_NS;
+    net->retransmit_inflight_grace_ns   = WD_LINK_RETRANSMIT_INFLIGHT_DEFAULT_NS;
+    net->tile_reassembly_timeout_ns     = WD_LINK_TILE_REASSEMBLY_DEFAULT_NS;
+    net->active_summary_interval_ns     = WD_LINK_ACTIVE_SUMMARY_INTERVAL_DEFAULT_NS;
+    net->clean_summary_interval_ns      = WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
 }
 
 struct wd_negotiation_snapshot {
@@ -467,8 +457,7 @@ bool wd_net_wait_until_ready(struct wd_server* server) {
     return ready;
 }
 
-static bool wd_server_create_session_tcp_senders(struct wd_async_tcp_sender** out_control_tx,
-                                                 struct wd_async_tcp_sender** out_selection_tx,
+static bool wd_server_create_session_tcp_senders(struct wd_async_tcp_sender** out_control_tx, struct wd_async_tcp_sender** out_selection_tx,
                                                  struct wd_async_tcp_sender** out_video_tx) {
     struct wd_async_tcp_sender* control_tx   = NULL;
     struct wd_async_tcp_sender* selection_tx = NULL;
@@ -505,8 +494,7 @@ static bool wd_server_rotate_session_tcp_senders(struct wd_server* server) {
     struct wd_async_tcp_sender* replacement_control_tx   = NULL;
     struct wd_async_tcp_sender* replacement_selection_tx = NULL;
     struct wd_async_tcp_sender* replacement_video_tx     = NULL;
-    if (!server || !wd_server_create_session_tcp_senders(&replacement_control_tx, &replacement_selection_tx,
-                                                          &replacement_video_tx))
+    if (!server || !wd_server_create_session_tcp_senders(&replacement_control_tx, &replacement_selection_tx, &replacement_video_tx))
     {
         return false;
     }
@@ -516,24 +504,24 @@ static bool wd_server_rotate_session_tcp_senders(struct wd_server* server) {
     struct wd_async_tcp_sender* retired_control_tx   = net->control_tx;
     struct wd_async_tcp_sender* retired_selection_tx = net->selection_tx;
     struct wd_async_tcp_sender* retired_video_tx     = net->video_tx;
-    net->control_tx   = replacement_control_tx;
-    net->selection_tx = replacement_selection_tx;
-    net->video_tx     = replacement_video_tx;
+    net->control_tx                                  = replacement_control_tx;
+    net->selection_tx                                = replacement_selection_tx;
+    net->video_tx                                    = replacement_video_tx;
 
     /* Sender counters are local to the io_uring instance. A fresh session
      * must never compare a new sender against counters sampled from the
      * retired connection. */
-    net->control_tx_transport_failed_seen     = 0;
-    net->control_tx_queued_seen               = 0;
-    net->control_tx_completed_seen            = 0;
-    net->control_tx_partial_seen              = 0;
-    net->control_tx_overflow_seen             = 0;
-    net->selection_tx_transport_failed_seen   = 0;
-    net->selection_tx_queued_seen             = 0;
-    net->selection_tx_completed_seen          = 0;
-    net->selection_tx_partial_seen            = 0;
-    net->selection_tx_overflow_seen           = 0;
-    net->video_tx_transport_failed_seen       = 0;
+    net->control_tx_transport_failed_seen   = 0;
+    net->control_tx_queued_seen             = 0;
+    net->control_tx_completed_seen          = 0;
+    net->control_tx_partial_seen            = 0;
+    net->control_tx_overflow_seen           = 0;
+    net->selection_tx_transport_failed_seen = 0;
+    net->selection_tx_queued_seen           = 0;
+    net->selection_tx_completed_seen        = 0;
+    net->selection_tx_partial_seen          = 0;
+    net->selection_tx_overflow_seen         = 0;
+    net->video_tx_transport_failed_seen     = 0;
 
     /* Sender completion callbacks run under net->lock during normal reaping.
      * Preserve that contract while retiring the old session: callbacks may
@@ -563,7 +551,7 @@ static bool wd_server_rotate_selection_tcp_sender(struct wd_server* server) {
     struct wd_net_state* net = &server->net;
     pthread_mutex_lock(&net->lock);
     struct wd_async_tcp_sender* retired_selection_tx = net->selection_tx;
-    net->selection_tx = replacement_selection_tx;
+    net->selection_tx                                = replacement_selection_tx;
 
     /* Selection-channel recovery creates a new transport lifetime inside the
      * same display session. The sender's counters and socket pin are tied to
@@ -585,24 +573,29 @@ static bool wd_server_rotate_selection_tcp_sender(struct wd_server* server) {
 }
 
 static bool wd_net_init_transport(struct wd_net_state* net, enum wd_security_policy policy) {
-    if (policy == WD_SECURITY_POLICY_OFF) {
+    if (policy == WD_SECURITY_POLICY_OFF)
+    {
         return wd_server_create_session_tcp_senders(&net->control_tx, &net->selection_tx, &net->video_tx) &&
-            wd_async_udp_sender_create(&net->udp_tx, WD_SERVER_UDP_TX_RING_ENTRIES);
+               wd_async_udp_sender_create(&net->udp_tx, WD_SERVER_UDP_TX_RING_ENTRIES);
     }
 #if WD_SECURITY_BACKEND_BUILT
-    if (policy == WD_SECURITY_POLICY_REQUIRED) {
+    if (policy == WD_SECURITY_POLICY_REQUIRED)
+    {
         int rc = wd_security_runtime_server_create(&net->security);
-        if (rc) {
+        if (rc)
+        {
             WD_LOG_ERROR("could not load the server identity and password verifier: %s", strerror(-rc));
             return false;
         }
         rc = wd_security_session_registry_create(&net->secure_registry, NULL, NULL);
-        if (rc) {
+        if (rc)
+        {
             WD_LOG_ERROR("could not initialize the secure server session registry: %s", strerror(-rc));
             return false;
         }
         net->secure_wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-        if (net->secure_wake_fd < 0) {
+        if (net->secure_wake_fd < 0)
+        {
             WD_LOG_ERROR("could not create the secure server wake eventfd: %s", strerror(errno));
             return false;
         }
@@ -621,8 +614,7 @@ static void wd_net_destroy_security(struct wd_net_state* net) {
 #endif
 }
 
-bool wd_net_init(struct wd_server* server, uint16_t tcp_port, struct in_addr listen_address,
-    enum wd_security_policy security_policy) {
+bool wd_net_init(struct wd_server* server, uint16_t tcp_port, struct in_addr listen_address, enum wd_security_policy security_policy) {
     struct wd_net_state* net = &server->net;
 
     memset(net, 0, sizeof(*net));
@@ -700,7 +692,7 @@ bool wd_net_init(struct wd_server* server, uint16_t tcp_port, struct in_addr lis
     net->retransmit_requested_generation = calloc(server->total_tiles, sizeof(*net->retransmit_requested_generation));
     net->summary_dirty_tiles             = calloc(server->total_tiles, sizeof(*net->summary_dirty_tiles));
     net->summary_dirty_queue             = calloc(server->total_tiles, sizeof(*net->summary_dirty_queue));
-    const bool async_transport_ready = wd_net_init_transport(net, security_policy);
+    const bool async_transport_ready     = wd_net_init_transport(net, security_policy);
     if (!wd_video_encoder_create(&net->video_encoder, server->video_encoder_backend))
     {
         net->video_encoder = NULL;
@@ -886,9 +878,9 @@ void wd_net_destroy(struct wd_server* server) {
     net->summary_dirty_count = 0;
 
     free(net->clipboard_text);
-    net->clipboard_text         = NULL;
-    net->clipboard_text_size    = 0;
-    net->clipboard_text_pending = false;
+    net->clipboard_text          = NULL;
+    net->clipboard_text_size     = 0;
+    net->clipboard_text_pending  = false;
     net->clipboard_paste_pending = false;
 
     free(net->primary_text);
@@ -1072,8 +1064,7 @@ static uint16_t run_udp_mtu_probe(struct wd_server* server, int tcp_fd, const st
 
     uint16_t result = WD_UDP_PAYLOAD_TARGET;
 
-    if (message.message_type == WD_MSG_MTU_PROBE_RESULT &&
-        message.payload_size == sizeof(struct wd_mtu_probe_result_payload))
+    if (message.message_type == WD_MSG_MTU_PROBE_RESULT && message.payload_size == sizeof(struct wd_mtu_probe_result_payload))
     {
         struct wd_mtu_probe_result_payload probe_result;
         memcpy(&probe_result, message.payload, sizeof(probe_result));
@@ -1219,8 +1210,7 @@ static uint64_t run_udp_throughput_probe(struct wd_server* server, int tcp_fd, c
     uint64_t safe_link_rate   = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
     uint32_t packets_received = 0;
 
-    if (message.message_type == WD_MSG_THROUGHPUT_PROBE_RESULT &&
-        message.payload_size == sizeof(struct wd_throughput_probe_result_payload))
+    if (message.message_type == WD_MSG_THROUGHPUT_PROBE_RESULT && message.payload_size == sizeof(struct wd_throughput_probe_result_payload))
     {
         struct wd_throughput_probe_result_payload result;
         memcpy(&result, message.payload, sizeof(result));
@@ -1248,8 +1238,7 @@ static uint64_t run_udp_throughput_probe(struct wd_server* server, int tcp_fd, c
     wd_tcp_message_release(&message);
 
     WD_LOG_INFO("safe link budget selected by throughput probe: %llu KiB/s sent=%u recv=%u safety=%u%%",
-                (unsigned long long)(safe_link_rate / 1024ull), packets_sent, packets_received,
-                WD_UDP_THROUGHPUT_SAFETY_PERCENT);
+                (unsigned long long)(safe_link_rate / 1024ull), packets_sent, packets_received, WD_UDP_THROUGHPUT_SAFETY_PERCENT);
 
     return safe_link_rate;
 }
@@ -1315,8 +1304,7 @@ static void run_tcp_link_probe(struct wd_server* server, int tcp_fd, struct wd_t
         clean_summary_interval_ns  = net->clean_summary_interval_ns;
         pthread_mutex_unlock(&net->lock);
         WD_LOG_INFO("TCP link RTT probe unavailable; using conservative defaults rtt=%u ms summary_delta=%llu/%llu ms",
-                    (unsigned)(WD_LINK_RTT_DEFAULT_NS / 1000000ull),
-                    (unsigned long long)(active_summary_interval_ns / 1000000ull),
+                    (unsigned)(WD_LINK_RTT_DEFAULT_NS / 1000000ull), (unsigned long long)(active_summary_interval_ns / 1000000ull),
                     (unsigned long long)(clean_summary_interval_ns / 1000000ull));
         return;
     }
@@ -1341,34 +1329,33 @@ static void run_tcp_link_probe(struct wd_server* server, int tcp_fd, struct wd_t
     /* Use the average, not the minimum, and include half the sample spread so
      * very fast LAN measurements do not collapse timers to overly aggressive
      * values while high-latency/jittery links get more slack. */
-    uint64_t jitter_ns = (max_ns > min_ns) ? (max_ns - min_ns) / WD_LINK_PROBE_JITTER_SPREAD_DIVISOR : 0;
-    uint64_t link_rtt_ns = 0;
-    uint64_t link_jitter_ns = 0;
-    uint64_t summary_retransmit_grace_ns = 0;
+    uint64_t jitter_ns                      = (max_ns > min_ns) ? (max_ns - min_ns) / WD_LINK_PROBE_JITTER_SPREAD_DIVISOR : 0;
+    uint64_t link_rtt_ns                    = 0;
+    uint64_t link_jitter_ns                 = 0;
+    uint64_t summary_retransmit_grace_ns    = 0;
     uint64_t retransmit_request_interval_ns = 0;
-    uint64_t tile_reassembly_timeout_ns = 0;
-    uint64_t active_summary_interval_ns = 0;
-    uint64_t clean_summary_interval_ns = 0;
+    uint64_t tile_reassembly_timeout_ns     = 0;
+    uint64_t active_summary_interval_ns     = 0;
+    uint64_t clean_summary_interval_ns      = 0;
     pthread_mutex_lock(&net->lock);
     wd_net_derive_link_profile(net, avg_ns, jitter_ns);
     wd_net_update_summary_cadence_for_budget(server);
-    link_rtt_ns = net->link_rtt_ns;
-    link_jitter_ns = net->link_jitter_ns;
-    summary_retransmit_grace_ns = net->summary_retransmit_grace_ns;
+    link_rtt_ns                    = net->link_rtt_ns;
+    link_jitter_ns                 = net->link_jitter_ns;
+    summary_retransmit_grace_ns    = net->summary_retransmit_grace_ns;
     retransmit_request_interval_ns = net->retransmit_request_interval_ns;
-    tile_reassembly_timeout_ns = net->tile_reassembly_timeout_ns;
-    active_summary_interval_ns = net->active_summary_interval_ns;
-    clean_summary_interval_ns = net->clean_summary_interval_ns;
+    tile_reassembly_timeout_ns     = net->tile_reassembly_timeout_ns;
+    active_summary_interval_ns     = net->active_summary_interval_ns;
+    clean_summary_interval_ns      = net->clean_summary_interval_ns;
     pthread_mutex_unlock(&net->lock);
 
-    WD_LOG_INFO("TCP link profile rtt=%llu ms jitter=%llu ms summary_grace=%llu ms request_interval=%llu ms reassembly=%llu ms "
-                "summary_delta=%llu/%llu ms samples=%u",
-                (unsigned long long)(link_rtt_ns / 1000000ull), (unsigned long long)(link_jitter_ns / 1000000ull),
-                (unsigned long long)(summary_retransmit_grace_ns / 1000000ull),
-                (unsigned long long)(retransmit_request_interval_ns / 1000000ull),
-                (unsigned long long)(tile_reassembly_timeout_ns / 1000000ull),
-                (unsigned long long)(active_summary_interval_ns / 1000000ull),
-                (unsigned long long)(clean_summary_interval_ns / 1000000ull), sample_count);
+    WD_LOG_INFO(
+        "TCP link profile rtt=%llu ms jitter=%llu ms summary_grace=%llu ms request_interval=%llu ms reassembly=%llu ms "
+        "summary_delta=%llu/%llu ms samples=%u",
+        (unsigned long long)(link_rtt_ns / 1000000ull), (unsigned long long)(link_jitter_ns / 1000000ull),
+        (unsigned long long)(summary_retransmit_grace_ns / 1000000ull), (unsigned long long)(retransmit_request_interval_ns / 1000000ull),
+        (unsigned long long)(tile_reassembly_timeout_ns / 1000000ull), (unsigned long long)(active_summary_interval_ns / 1000000ull),
+        (unsigned long long)(clean_summary_interval_ns / 1000000ull), sample_count);
 }
 
 static void wd_server_fill_config(struct wd_server* server, uint8_t session_id, uint16_t udp_payload_target,
@@ -1416,13 +1403,13 @@ static void wd_server_fill_config(struct wd_server* server, uint8_t session_id, 
         cfg->audio_target_latency_ms = server->net.audio_target_latency_ms;
         cfg->audio_bitrate           = server->net.audio_bitrate;
     }
-    cfg->link_rtt_ms                  = wd_ns_to_ms_ceil_u16(server->net.link_rtt_ns);
-    cfg->summary_retransmit_grace_ms  = wd_ns_to_ms_ceil_u16(server->net.summary_retransmit_grace_ns);
-    cfg->retransmit_request_interval_ms      = wd_ns_to_ms_ceil_u16(server->net.retransmit_request_interval_ns);
-    cfg->retransmit_inflight_grace_ms = wd_ns_to_ms_ceil_u16(server->net.retransmit_inflight_grace_ns);
-    cfg->tile_reassembly_timeout_ms   = wd_ns_to_ms_ceil_u16(server->net.tile_reassembly_timeout_ns);
-    cfg->active_summary_interval_ms   = wd_ns_to_ms_ceil_u16(server->net.active_summary_interval_ns);
-    cfg->clean_summary_interval_ms    = wd_ns_to_ms_ceil_u16(server->net.clean_summary_interval_ns);
+    cfg->link_rtt_ms                    = wd_ns_to_ms_ceil_u16(server->net.link_rtt_ns);
+    cfg->summary_retransmit_grace_ms    = wd_ns_to_ms_ceil_u16(server->net.summary_retransmit_grace_ns);
+    cfg->retransmit_request_interval_ms = wd_ns_to_ms_ceil_u16(server->net.retransmit_request_interval_ns);
+    cfg->retransmit_inflight_grace_ms   = wd_ns_to_ms_ceil_u16(server->net.retransmit_inflight_grace_ns);
+    cfg->tile_reassembly_timeout_ms     = wd_ns_to_ms_ceil_u16(server->net.tile_reassembly_timeout_ns);
+    cfg->active_summary_interval_ms     = wd_ns_to_ms_ceil_u16(server->net.active_summary_interval_ns);
+    cfg->clean_summary_interval_ms      = wd_ns_to_ms_ceil_u16(server->net.clean_summary_interval_ns);
 }
 
 static bool wd_server_queue_current_config_locked(struct wd_server* server, bool secure) {
@@ -1432,8 +1419,7 @@ static bool wd_server_queue_current_config_locked(struct wd_server* server, bool
     }
 
     struct wd_net_state* net = &server->net;
-    if (!net->client_connected || net->session_id == 0 || !net->control_tx ||
-        secure != wd_async_tcp_sender_is_secure(net->control_tx) ||
+    if (!net->client_connected || net->session_id == 0 || !net->control_tx || secure != wd_async_tcp_sender_is_secure(net->control_tx) ||
         (secure ? net->tcp_fd != -1 : net->tcp_fd < 0))
     {
         return false;
@@ -1455,10 +1441,13 @@ static bool wd_server_queue_current_config_locked(struct wd_server* server, bool
         net->stats.tcp_async_send_failed++;
         WD_LOG_ERROR("failed to queue server config on control channel; closing session");
         /* Secure callers retire the generation on failure, outside net->lock. */
-        if (secure) {
+        if (secure)
+        {
             net->secure_transport_failed = true;
             (void)wd_eventfd_signal(net->secure_wake_fd);
-        } else {
+        }
+        else
+        {
             (void)shutdown(net->tcp_fd, SHUT_RDWR);
         }
     }
@@ -1548,11 +1537,11 @@ static bool wd_accept_client_hello(struct wd_server* server, struct wd_initial_a
     initial->fd = -1;
     while (wd_server_negotiation_should_continue(server) && initial->fd < 0)
     {
-        struct pollfd pfds[1 + WD_NET_PENDING_CONNECTIONS];
-        const uint64_t now_ns = wd_now_ns();
-        const nfds_t count = wd_admission_pollfds(&pool, server->net.listen_fd, now_ns, pfds);
-        const int timeout_ms = wd_admission_timeout_ms(&pool, now_ns, -1);
-        const int rc = poll(pfds, count, timeout_ms);
+        struct pollfd  pfds[1 + WD_NET_PENDING_CONNECTIONS];
+        const uint64_t now_ns     = wd_now_ns();
+        const nfds_t   count      = wd_admission_pollfds(&pool, server->net.listen_fd, now_ns, pfds);
+        const int      timeout_ms = wd_admission_timeout_ms(&pool, now_ns, -1);
+        const int      rc         = poll(pfds, count, timeout_ms);
         if (rc < 0 && errno == EINTR)
         {
             continue;
@@ -1574,43 +1563,42 @@ static bool wd_accept_client_hello(struct wd_server* server, struct wd_initial_a
 }
 
 struct wd_aux_admission {
-    struct wd_server* server;
+    struct wd_server*                     server;
     const struct wd_aux_channel_identity* identity;
-    int* input_tcp_fd;
-    int* selection_tcp_fd;
-    int* video_tcp_fd;
-    int* audio_tcp_fd;
+    int*                                  input_tcp_fd;
+    int*                                  selection_tcp_fd;
+    int*                                  video_tcp_fd;
+    int*                                  audio_tcp_fd;
 };
 
-static bool wd_admit_aux_channel(void* context, int fd, const struct sockaddr_in* peer,
-                                 const struct wd_tcp_message* message) {
+static bool wd_admit_aux_channel(void* context, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message) {
     (void)peer;
-    struct wd_aux_admission* aux = context;
-    struct wd_net_state* net = &aux->server->net;
-    const struct wd_aux_channel_identity* identity = aux->identity;
-    int* input_tcp_fd = aux->input_tcp_fd;
-    int* selection_tcp_fd = aux->selection_tcp_fd;
-    int* video_tcp_fd = aux->video_tcp_fd;
-    int* audio_tcp_fd = aux->audio_tcp_fd;
-    const uint16_t type = message->message_type;
-    const uint32_t payload_size = message->payload_size;
-    const uint8_t* payload = message->payload;
+    struct wd_aux_admission*              aux              = context;
+    struct wd_net_state*                  net              = &aux->server->net;
+    const struct wd_aux_channel_identity* identity         = aux->identity;
+    int*                                  input_tcp_fd     = aux->input_tcp_fd;
+    int*                                  selection_tcp_fd = aux->selection_tcp_fd;
+    int*                                  video_tcp_fd     = aux->video_tcp_fd;
+    int*                                  audio_tcp_fd     = aux->audio_tcp_fd;
+    const uint16_t                        type             = message->message_type;
+    const uint32_t                        payload_size     = message->payload_size;
+    const uint8_t*                        payload          = message->payload;
 
     const struct wd_aux_channel_policy policy = {
-        .identity           = *identity,
-        .input_bound        = *input_tcp_fd >= 0,
-        .selection_bound    = *selection_tcp_fd >= 0,
-        .video_bound        = video_tcp_fd && *video_tcp_fd >= 0,
-        .audio_bound        = audio_tcp_fd && *audio_tcp_fd >= 0,
-        .video_negotiated   = net->video_stream_negotiated,
-        .video_codecs       = net->video_codecs,
-        .video_transport    = net->video_transport,
-        .audio_negotiated   = net->audio_stream_negotiated,
-        .audio_codec        = net->audio_codec,
-        .audio_transport    = net->audio_transport,
+        .identity         = *identity,
+        .input_bound      = *input_tcp_fd >= 0,
+        .selection_bound  = *selection_tcp_fd >= 0,
+        .video_bound      = video_tcp_fd && *video_tcp_fd >= 0,
+        .audio_bound      = audio_tcp_fd && *audio_tcp_fd >= 0,
+        .video_negotiated = net->video_stream_negotiated,
+        .video_codecs     = net->video_codecs,
+        .video_transport  = net->video_transport,
+        .audio_negotiated = net->audio_stream_negotiated,
+        .audio_codec      = net->audio_codec,
+        .audio_transport  = net->audio_transport,
     };
-    const enum wd_aux_channel_kind kind = wd_aux_channel_validate_hello(type, payload, payload_size, &policy);
-    bool accepted = false;
+    const enum wd_aux_channel_kind kind     = wd_aux_channel_validate_hello(type, payload, payload_size, &policy);
+    bool                           accepted = false;
     switch (kind)
     {
     case WD_AUX_CHANNEL_INPUT:
@@ -1652,13 +1640,12 @@ static bool wd_admit_aux_channel(void* context, int fd, const struct sockaddr_in
 }
 
 static uint32_t wd_aux_admission_max_payload(void) {
-    return wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-                                           WD_PROTOCOL_CLIENT_TO_SERVER);
+    return wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER);
 }
 
-static bool wd_accept_required_aux_channels(struct wd_server* server, struct wd_connection_admission* pool,
-                                            struct wd_aux_admission* aux, int control_fd, uint16_t rtt_ms) {
-    const uint64_t timeout_ns = wd_tcp_aux_accept_timeout_ns(rtt_ms);
+static bool wd_accept_required_aux_channels(struct wd_server* server, struct wd_connection_admission* pool, struct wd_aux_admission* aux,
+                                            int control_fd, uint16_t rtt_ms) {
+    const uint64_t timeout_ns  = wd_tcp_aux_accept_timeout_ns(rtt_ms);
     const uint64_t deadline_ns = wd_now_ns() + timeout_ns;
     WD_LOG_DEBUG("waiting for required auxiliary channels rtt=%u ms deadline=%llu ms", (unsigned)rtt_ms,
                  (unsigned long long)(timeout_ns / WD_NSEC_PER_MSEC));
@@ -1671,11 +1658,11 @@ static bool wd_accept_required_aux_channels(struct wd_server* server, struct wd_
         }
         const uint64_t remaining_ns = deadline_ns - now_ns;
         const uint64_t remaining_ms = remaining_ns / WD_NSEC_PER_MSEC + (remaining_ns % WD_NSEC_PER_MSEC != 0);
-        struct pollfd pfds[2 + WD_NET_PENDING_CONNECTIONS];
-        pfds[0] = (struct pollfd){.fd = control_fd, .events = POLLRDHUP};
-        const nfds_t count = 1 + wd_admission_pollfds(pool, server->net.listen_fd, now_ns, pfds + 1);
-        const int timeout_ms = wd_admission_timeout_ms(pool, now_ns, remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms);
-        const int rc = poll(pfds, count, timeout_ms);
+        struct pollfd  pfds[2 + WD_NET_PENDING_CONNECTIONS];
+        pfds[0]                 = (struct pollfd){.fd = control_fd, .events = POLLRDHUP};
+        const nfds_t count      = 1 + wd_admission_pollfds(pool, server->net.listen_fd, now_ns, pfds + 1);
+        const int    timeout_ms = wd_admission_timeout_ms(pool, now_ns, remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms);
+        const int    rc         = poll(pfds, count, timeout_ms);
         if (rc < 0 && errno == EINTR)
         {
             continue;
@@ -1723,18 +1710,18 @@ static int wd_tcp_reader_poll_timeout_ms(const struct wd_tcp_reader* const* read
     return timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms;
 }
 
-bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_server_config_payload* cfg,
-    uint16_t selected_udp_payload, const struct wd_tcp_message* message,
-    wd_server_control_config_fn publish_config_locked) {
-    if (!server || !cfg || !message || !publish_config_locked) return false;
-    struct wd_net_state* net = &server->net;
-    const uint16_t type         = message->message_type;
+bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_server_config_payload* cfg, uint16_t selected_udp_payload,
+                                            const struct wd_tcp_message* message, wd_server_control_config_fn publish_config_locked) {
+    if (!server || !cfg || !message || !publish_config_locked)
+        return false;
+    struct wd_net_state* net  = &server->net;
+    const uint16_t       type = message->message_type;
     /* Borrowed message storage; the transport owner releases it. */
-    const uint8_t* const payload       = message->payload;
-    const uint32_t payload_size  = message->payload_size;
+    const uint8_t* const payload      = message->payload;
+    const uint32_t       payload_size = message->payload_size;
 
-    if (!wd_protocol_message_allowed(type, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
-                                     WD_PROTOCOL_CLIENT_TO_SERVER, payload_size))
+    if (!wd_protocol_message_allowed(type, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
+                                     payload_size))
     {
         WD_LOG_WARN("rejected control message=%s(%u) size=%u", wd_protocol_message_name(type), type, payload_size);
         return false;
@@ -1807,8 +1794,7 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
         memcpy(&applied, payload, sizeof(applied));
 
         pthread_mutex_lock(&net->lock);
-        if (net->config_update_pending &&
-            wd_config_applied_matches(&applied, net->session_id, net->connection_token, net->config_epoch))
+        if (net->config_update_pending && wd_config_applied_matches(&applied, net->session_id, net->connection_token, net->config_epoch))
         {
             const uint64_t now_ns      = wd_now_ns();
             net->config_update_pending = false;
@@ -1843,36 +1829,32 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
         memcpy(&feedback, payload, sizeof(feedback));
         pthread_mutex_lock(&net->lock);
         if (net->video_feedback_negotiated && feedback.session_id == cfg->session_id &&
-            feedback.connection_token == cfg->connection_token && feedback.content_epoch == net->content_epoch &&
-            feedback.sequence != 0 && feedback.sequence > net->stream_policy.video_feedback_sequence &&
-            feedback.flags != 0 && (feedback.flags & ~WD_VIDEO_FEEDBACK_FLAG_MASK) == 0 &&
-            feedback.decoder_phase <= WD_VIDEO_DECODER_PHASE_RECOVERING)
+            feedback.connection_token == cfg->connection_token && feedback.content_epoch == net->content_epoch && feedback.sequence != 0 &&
+            feedback.sequence > net->stream_policy.video_feedback_sequence && feedback.flags != 0 &&
+            (feedback.flags & ~WD_VIDEO_FEEDBACK_FLAG_MASK) == 0 && feedback.decoder_phase <= WD_VIDEO_DECODER_PHASE_RECOVERING)
         {
-            net->stream_policy.video_feedback_pending                  = true;
-            net->stream_policy.video_feedback_flags                   |= feedback.flags;
-            net->stream_policy.video_feedback_sequence                 = feedback.sequence;
-            net->stream_policy.video_feedback_last_frame_id_rx         = feedback.last_frame_id_rx;
-            net->stream_policy.video_feedback_last_frame_id_decoded    = feedback.last_frame_id_decoded;
-            net->stream_policy.video_feedback_last_frame_id_presented  = feedback.last_frame_id_presented;
-            net->stream_policy.video_feedback_decode_queue_depth       = feedback.decode_queue_depth;
-            net->stream_policy.video_feedback_decode_queue_capacity    = feedback.decode_queue_capacity;
-            net->stream_policy.video_feedback_present_queue_depth      = feedback.present_queue_depth;
-            net->stream_policy.video_feedback_present_queue_capacity   = feedback.present_queue_capacity;
-            net->stream_policy.video_feedback_presentation_stall_ms    = feedback.presentation_stall_ms;
-            net->stream_policy.video_feedback_audio_sync_hold_ms       = feedback.audio_sync_hold_ms;
-            net->stream_policy.video_feedback_decoder_phase            = feedback.decoder_phase;
-            WD_LOG_DEBUG(
-                "video feedback accepted: epoch=%llu sequence=%llu flags=0x%x phase=%u "
-                "last_rx=%llu last_decoded=%llu last_presented=%llu decode_q=%u/%u present_q=%u/%u "
-                "stall_ms=%u av_hold_ms=%u",
-                (unsigned long long)feedback.content_epoch, (unsigned long long)feedback.sequence,
-                (unsigned)feedback.flags, (unsigned)feedback.decoder_phase,
-                (unsigned long long)feedback.last_frame_id_rx,
-                (unsigned long long)feedback.last_frame_id_decoded,
-                (unsigned long long)feedback.last_frame_id_presented,
-                (unsigned)feedback.decode_queue_depth, (unsigned)feedback.decode_queue_capacity,
-                (unsigned)feedback.present_queue_depth, (unsigned)feedback.present_queue_capacity,
-                (unsigned)feedback.presentation_stall_ms, (unsigned)feedback.audio_sync_hold_ms);
+            net->stream_policy.video_feedback_pending = true;
+            net->stream_policy.video_feedback_flags |= feedback.flags;
+            net->stream_policy.video_feedback_sequence                = feedback.sequence;
+            net->stream_policy.video_feedback_last_frame_id_rx        = feedback.last_frame_id_rx;
+            net->stream_policy.video_feedback_last_frame_id_decoded   = feedback.last_frame_id_decoded;
+            net->stream_policy.video_feedback_last_frame_id_presented = feedback.last_frame_id_presented;
+            net->stream_policy.video_feedback_decode_queue_depth      = feedback.decode_queue_depth;
+            net->stream_policy.video_feedback_decode_queue_capacity   = feedback.decode_queue_capacity;
+            net->stream_policy.video_feedback_present_queue_depth     = feedback.present_queue_depth;
+            net->stream_policy.video_feedback_present_queue_capacity  = feedback.present_queue_capacity;
+            net->stream_policy.video_feedback_presentation_stall_ms   = feedback.presentation_stall_ms;
+            net->stream_policy.video_feedback_audio_sync_hold_ms      = feedback.audio_sync_hold_ms;
+            net->stream_policy.video_feedback_decoder_phase           = feedback.decoder_phase;
+            WD_LOG_DEBUG("video feedback accepted: epoch=%llu sequence=%llu flags=0x%x phase=%u "
+                         "last_rx=%llu last_decoded=%llu last_presented=%llu decode_q=%u/%u present_q=%u/%u "
+                         "stall_ms=%u av_hold_ms=%u",
+                         (unsigned long long)feedback.content_epoch, (unsigned long long)feedback.sequence, (unsigned)feedback.flags,
+                         (unsigned)feedback.decoder_phase, (unsigned long long)feedback.last_frame_id_rx,
+                         (unsigned long long)feedback.last_frame_id_decoded, (unsigned long long)feedback.last_frame_id_presented,
+                         (unsigned)feedback.decode_queue_depth, (unsigned)feedback.decode_queue_capacity,
+                         (unsigned)feedback.present_queue_depth, (unsigned)feedback.present_queue_capacity,
+                         (unsigned)feedback.presentation_stall_ms, (unsigned)feedback.audio_sync_hold_ms);
         }
         pthread_mutex_unlock(&net->lock);
     }
@@ -1882,13 +1864,10 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
         memcpy(&cs, payload, sizeof(cs));
 
         if (cs.session_id == cfg->session_id && cs.connection_token == cfg->connection_token &&
-            (cs.flags & ~WD_CLIENT_STATS_FLAG_MASK) == 0 &&
-            cs.audio_playback_state <= WD_CLIENT_AUDIO_PLAYBACK_STARVED &&
-            cs.video_decoder_phase <= WD_VIDEO_DECODER_PHASE_RECOVERING &&
-            cs.video_waiting_keyframe <= 1 &&
-            (cs.video_decode_queue_capacity == 0 ||
-             (cs.video_decode_queue_depth <= cs.video_decode_queue_capacity &&
-              cs.video_decode_queue_depth_max <= cs.video_decode_queue_capacity)))
+            (cs.flags & ~WD_CLIENT_STATS_FLAG_MASK) == 0 && cs.audio_playback_state <= WD_CLIENT_AUDIO_PLAYBACK_STARVED &&
+            cs.video_decoder_phase <= WD_VIDEO_DECODER_PHASE_RECOVERING && cs.video_waiting_keyframe <= 1 &&
+            (cs.video_decode_queue_capacity == 0 || (cs.video_decode_queue_depth <= cs.video_decode_queue_capacity &&
+                                                     cs.video_decode_queue_depth_max <= cs.video_decode_queue_capacity)))
         {
             pthread_mutex_lock(&net->lock);
             net->stats.client_stats_rx++;
@@ -1999,9 +1978,9 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
             {
                 net->stats.client_video_decode_queue_depth_max = cs.video_decode_queue_depth_max;
             }
-            net->stats.client_video_decode_queue_capacity = cs.video_decode_queue_capacity;
-            net->stats.client_video_decoder_phase = cs.video_decoder_phase;
-            net->stats.client_video_waiting_keyframe = cs.video_waiting_keyframe;
+            net->stats.client_video_decode_queue_capacity      = cs.video_decode_queue_capacity;
+            net->stats.client_video_decoder_phase              = cs.video_decoder_phase;
+            net->stats.client_video_waiting_keyframe           = cs.video_waiting_keyframe;
             net->stats.client_audio_video_sync_hold_current_ms = cs.audio_video_sync_hold_current_ms;
             if (cs.audio_video_sync_hold_max_ms > net->stats.client_audio_video_sync_hold_max_ms)
             {
@@ -2009,7 +1988,7 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
             }
             net->stats.client_audio_video_startup_timeouts += cs.audio_video_startup_timeouts;
             net->stats.client_audio_video_startup_hold_ms = cs.audio_video_startup_hold_ms;
-            net->stats.client_audio_playback_state = cs.audio_playback_state;
+            net->stats.client_audio_playback_state        = cs.audio_playback_state;
             net->stats.client_video_queue_overflow_drops += cs.video_queue_overflow_drops;
             net->stats.client_video_queue_depth = cs.video_queue_depth;
             if (cs.video_queue_depth_max > net->stats.client_video_queue_depth_max)
@@ -2037,8 +2016,8 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
         if (wd_launch_command_payload_matches(&launch, cfg->session_id, cfg->connection_token))
         {
             pthread_mutex_lock(&net->lock);
-            if (net->client_connected && net->session_id == launch.session_id &&
-                net->connection_token == launch.connection_token && !net->launch_command_pending)
+            if (net->client_connected && net->session_id == launch.session_id && net->connection_token == launch.connection_token &&
+                !net->launch_command_pending)
             {
                 memcpy(net->launch_command, launch.command, sizeof(launch.command));
                 net->launch_session_id       = launch.session_id;
@@ -2083,28 +2062,27 @@ bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_
 }
 
 static bool wd_server_begin_session(struct wd_server* server, const struct wd_client_hello_payload* offer,
-    struct wd_negotiation_snapshot* snapshot) {
-    struct wd_net_state* net = &server->net;
-    const struct wd_client_hello_payload hello = *offer;
-    uint16_t previous_refresh_hz = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
+                                    struct wd_negotiation_snapshot* snapshot) {
+    struct wd_net_state*                 net                 = &server->net;
+    const struct wd_client_hello_payload hello               = *offer;
+    uint16_t                             previous_refresh_hz = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
     if (previous_refresh_hz < WD_SERVER_MIN_REFRESH_HZ || previous_refresh_hz > WD_SERVER_MAX_REFRESH_HZ)
     {
         previous_refresh_hz = WD_SERVER_IDLE_REFRESH_HZ;
     }
     *snapshot = (struct wd_negotiation_snapshot){
-        .width = server->display_width,
-        .height = server->display_height,
+        .width      = server->display_width,
+        .height     = server->display_height,
         .refresh_hz = previous_refresh_hz,
     };
 
     const uint16_t requested_refresh_hz = wd_frame_rate_normalize_client_request(hello.requested_session_fps);
-    const uint32_t requested_width       = hello.desired_width != 0 ? hello.desired_width : server->display_width;
-    const uint32_t requested_height      = hello.desired_height != 0 ? hello.desired_height : server->display_height;
+    const uint32_t requested_width      = hello.desired_width != 0 ? hello.desired_width : server->display_width;
+    const uint32_t requested_height     = hello.desired_height != 0 ? hello.desired_height : server->display_height;
     if ((hello.desired_width == 0) != (hello.desired_height == 0) ||
         !wd_server_request_display_mode(server, requested_width, requested_height, requested_refresh_hz))
     {
-        WD_LOG_ERROR("rejected requested client display mode %ux%u@%uHz", requested_width, requested_height,
-                     requested_refresh_hz);
+        WD_LOG_ERROR("rejected requested client display mode %ux%u@%uHz", requested_width, requested_height, requested_refresh_hz);
         return false;
     }
 
@@ -2160,58 +2138,60 @@ static bool wd_server_begin_session(struct wd_server* server, const struct wd_cl
 struct wd_negotiated_media {
     uint32_t video_codec, audio_bitrate;
     uint16_t audio_latency_ms;
-    uint8_t audio_channels;
-    bool video_feedback;
+    uint8_t  audio_channels;
+    bool     video_feedback;
 };
-static struct wd_negotiated_media wd_server_select_media(struct wd_server* server,
-    const struct wd_client_hello_payload* offer, uint64_t selected_link_rate) {
-    struct wd_net_state* net = &server->net;
-    const struct wd_client_hello_payload hello = *offer;
-    uint32_t selected_video_codec = 0;
+static struct wd_negotiated_media wd_server_select_media(struct wd_server* server, const struct wd_client_hello_payload* offer,
+                                                         uint64_t selected_link_rate) {
+    struct wd_net_state*                 net                  = &server->net;
+    const struct wd_client_hello_payload hello                = *offer;
+    uint32_t                             selected_video_codec = 0;
     if ((hello.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) != 0 && hello.video_transport == WD_VIDEO_TRANSPORT_TCP)
     {
         pthread_mutex_lock(&net->video_encoder_lock);
         selected_video_codec = wd_video_encoder_choose_codec(net->video_encoder, hello.video_codecs);
         pthread_mutex_unlock(&net->video_encoder_lock);
     }
-    const bool client_video_tcp = selected_video_codec != 0;
+    const bool client_video_tcp      = selected_video_codec != 0;
     const bool client_video_feedback = client_video_tcp && (hello.capabilities & WD_CLIENT_CAP_VIDEO_FEEDBACK) != 0;
-    const bool client_audio_capable = (hello.capabilities & WD_CLIENT_CAP_AUDIO_STREAM) != 0 &&
-                                      (hello.audio_codecs & WD_AUDIO_CODEC_OPUS) != 0 &&
-                                      hello.audio_transport == WD_AUDIO_TRANSPORT_TCP && hello.audio_max_channels >= 1 &&
-                                      net->audio_stream && wd_audio_stream_prepare(net->audio_stream);
-    const uint8_t selected_audio_channels = client_audio_capable && hello.audio_max_channels >= 2 ? 2 : (client_audio_capable ? 1 : 0);
-    const uint16_t selected_audio_latency_ms = client_audio_capable && hello.audio_target_latency_ms != 0
-                                                   ? hello.audio_target_latency_ms
-                                                   : WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
-    return (struct wd_negotiated_media) {
-        .video_codec = selected_video_codec, .video_feedback = client_video_feedback,
-        .audio_bitrate = client_audio_capable ?
-            wd_bandwidth_audio_select_bitrate(selected_link_rate, WD_AUDIO_BITRATE_DEFAULT, WD_AUDIO_BITRATE_MIN) : 0,
-        .audio_channels = selected_audio_channels, .audio_latency_ms = selected_audio_latency_ms,
+    const bool client_audio_capable  = (hello.capabilities & WD_CLIENT_CAP_AUDIO_STREAM) != 0 &&
+                                       (hello.audio_codecs & WD_AUDIO_CODEC_OPUS) != 0 && hello.audio_transport == WD_AUDIO_TRANSPORT_TCP &&
+                                       hello.audio_max_channels >= 1 && net->audio_stream && wd_audio_stream_prepare(net->audio_stream);
+    const uint8_t  selected_audio_channels = client_audio_capable && hello.audio_max_channels >= 2 ? 2 : (client_audio_capable ? 1 : 0);
+    const uint16_t selected_audio_latency_ms =
+        client_audio_capable && hello.audio_target_latency_ms != 0 ? hello.audio_target_latency_ms : WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
+    return (struct wd_negotiated_media){
+        .video_codec      = selected_video_codec,
+        .video_feedback   = client_video_feedback,
+        .audio_bitrate    = client_audio_capable
+                                ? wd_bandwidth_audio_select_bitrate(selected_link_rate, WD_AUDIO_BITRATE_DEFAULT, WD_AUDIO_BITRATE_MIN)
+                                : 0,
+        .audio_channels   = selected_audio_channels,
+        .audio_latency_ms = selected_audio_latency_ms,
     };
 }
 
 static void wd_server_apply_offer_locked(struct wd_server* server, const struct wd_client_hello_payload* offered,
-    const struct wd_negotiated_media* media, uint16_t selected_udp_payload, uint64_t selected_link_rate) {
-    struct wd_net_state* net = &server->net;
-    const struct wd_client_hello_payload hello = *offered;
-    const uint32_t selected_video_codec = media->video_codec, selected_audio_bitrate = media->audio_bitrate;
-    const uint8_t selected_audio_channels = media->audio_channels;
-    const uint16_t selected_audio_latency_ms = media->audio_latency_ms;
-    const bool client_video_tcp = selected_video_codec != 0, client_video_feedback = media->video_feedback;
-    const bool client_audio_tcp = selected_audio_bitrate != 0;
-    net->udp_payload_target      = selected_udp_payload;
-    net->video_stream_negotiated = client_video_tcp;
-    net->video_feedback_negotiated = client_video_feedback;
-    net->video_codecs            = client_video_tcp ? selected_video_codec : 0;
-    net->video_transport         = client_video_tcp ? WD_VIDEO_TRANSPORT_TCP : 0;
-    net->audio_stream_negotiated = client_audio_tcp;
-    net->audio_codec             = client_audio_tcp ? WD_AUDIO_CODEC_OPUS : 0;
-    net->audio_transport         = client_audio_tcp ? WD_AUDIO_TRANSPORT_TCP : 0;
-    net->audio_channels          = selected_audio_channels;
-    net->audio_target_latency_ms = client_audio_tcp ? selected_audio_latency_ms : 0;
-    net->audio_bitrate           = client_audio_tcp ? selected_audio_bitrate : 0;
+                                         const struct wd_negotiated_media* media, uint16_t selected_udp_payload,
+                                         uint64_t selected_link_rate) {
+    struct wd_net_state*                 net                  = &server->net;
+    const struct wd_client_hello_payload hello                = *offered;
+    const uint32_t                       selected_video_codec = media->video_codec, selected_audio_bitrate = media->audio_bitrate;
+    const uint8_t                        selected_audio_channels   = media->audio_channels;
+    const uint16_t                       selected_audio_latency_ms = media->audio_latency_ms;
+    const bool                           client_video_tcp = selected_video_codec != 0, client_video_feedback = media->video_feedback;
+    const bool                           client_audio_tcp = selected_audio_bitrate != 0;
+    net->udp_payload_target                               = selected_udp_payload;
+    net->video_stream_negotiated                          = client_video_tcp;
+    net->video_feedback_negotiated                        = client_video_feedback;
+    net->video_codecs                                     = client_video_tcp ? selected_video_codec : 0;
+    net->video_transport                                  = client_video_tcp ? WD_VIDEO_TRANSPORT_TCP : 0;
+    net->audio_stream_negotiated                          = client_audio_tcp;
+    net->audio_codec                                      = client_audio_tcp ? WD_AUDIO_CODEC_OPUS : 0;
+    net->audio_transport                                  = client_audio_tcp ? WD_AUDIO_TRANSPORT_TCP : 0;
+    net->audio_channels                                   = selected_audio_channels;
+    net->audio_target_latency_ms                          = client_audio_tcp ? selected_audio_latency_ms : 0;
+    net->audio_bitrate                                    = client_audio_tcp ? selected_audio_bitrate : 0;
     if (client_audio_tcp)
     {
         net->audio_epoch++;
@@ -2239,8 +2219,7 @@ static void wd_server_apply_offer_locked(struct wd_server* server, const struct 
         net->stream_policy.video_exit_seconds, client_video_tcp ? "yes" : "no");
 }
 
-static void wd_server_publish_session_locked(struct wd_server* server, const struct sockaddr_in* client_udp_addr,
-    bool video_ready) {
+static void wd_server_publish_session_locked(struct wd_server* server, const struct sockaddr_in* client_udp_addr, bool video_ready) {
     struct wd_net_state* net = &server->net;
     net->stats.tcp_input_channel_accepted++;
     net->stats.tcp_selection_channel_accepted++;
@@ -2304,28 +2283,28 @@ static void wd_server_publish_session_locked(struct wd_server* server, const str
     wd_stream_invalidate_all_tiles_locked(server);
     wd_server_request_full_refresh(server);
     wd_frame_pacing_reset(&net->stream_policy.frame_pacing);
-    server->last_summary_ns                            = 0;
-    server->last_delta_summary_ns                      = 0;
+    server->last_summary_ns       = 0;
+    server->last_delta_summary_ns = 0;
     WD_LOG_DEBUG("waiting for compositor-owned full refresh for new client");
 
     net->stats.tcp_hello_rx++;
     net->stats.tcp_config_tx++;
 
-    net->key_queue_count              = 0;
-    net->pointer_queue_count          = 0;
-    net->key_state_reset_pending      = true;
-    net->pointer_state_reset_pending  = true;
-    net->input_since_last_summary     = false;
-    net->summary_input_sequence       = 0;
-    net->input_since_last_fresh_tile  = false;
-    net->last_input_sequence          = 0;
-    net->last_input_inject_ns         = 0;
+    net->key_queue_count                     = 0;
+    net->pointer_queue_count                 = 0;
+    net->key_state_reset_pending             = true;
+    net->pointer_state_reset_pending         = true;
+    net->input_since_last_summary            = false;
+    net->summary_input_sequence              = 0;
+    net->input_since_last_fresh_tile         = false;
+    net->last_input_sequence                 = 0;
+    net->last_input_inject_ns                = 0;
     net->input_correlation_inflight_sequence = 0;
 
     free(net->clipboard_text);
-    net->clipboard_text         = NULL;
-    net->clipboard_text_size    = 0;
-    net->clipboard_text_pending = false;
+    net->clipboard_text          = NULL;
+    net->clipboard_text_size     = 0;
+    net->clipboard_text_pending  = false;
     net->clipboard_paste_pending = false;
 
     free(net->primary_text);
@@ -2338,8 +2317,8 @@ static void wd_server_publish_session_locked(struct wd_server* server, const str
 }
 
 static void wd_server_retire_session_locked(struct wd_server* server) {
-    struct wd_net_state* net = &server->net;
-    net->client_connected = false;
+    struct wd_net_state* net    = &server->net;
+    net->client_connected       = false;
     net->launch_command_pending = false;
     net->connection_epoch++;
     if (net->connection_epoch == 0)
@@ -2354,31 +2333,31 @@ static void wd_server_retire_session_locked(struct wd_server* server) {
     net->config_update_pending = false;
     net->config_update_sent_ns = 0;
     wd_stream_video_reset_locked(server, "client disconnected", false, false);
-    net->video_stream_negotiated = false;
-    net->video_feedback_negotiated = false;
-    net->video_codecs            = 0;
-    net->video_transport         = 0;
-    net->audio_stream_negotiated = false;
-    net->audio_codec             = 0;
-    net->audio_transport         = 0;
-    net->audio_channels          = 0;
-    net->audio_target_latency_ms = 0;
-    net->audio_bitrate           = 0;
-    net->key_queue_count              = 0;
-    net->pointer_queue_count          = 0;
-    net->key_state_reset_pending      = true;
-    net->pointer_state_reset_pending  = true;
-    net->input_since_last_summary     = false;
-    net->summary_input_sequence       = 0;
-    net->input_since_last_fresh_tile  = false;
-    net->last_input_sequence          = 0;
-    net->last_input_inject_ns         = 0;
+    net->video_stream_negotiated             = false;
+    net->video_feedback_negotiated           = false;
+    net->video_codecs                        = 0;
+    net->video_transport                     = 0;
+    net->audio_stream_negotiated             = false;
+    net->audio_codec                         = 0;
+    net->audio_transport                     = 0;
+    net->audio_channels                      = 0;
+    net->audio_target_latency_ms             = 0;
+    net->audio_bitrate                       = 0;
+    net->key_queue_count                     = 0;
+    net->pointer_queue_count                 = 0;
+    net->key_state_reset_pending             = true;
+    net->pointer_state_reset_pending         = true;
+    net->input_since_last_summary            = false;
+    net->summary_input_sequence              = 0;
+    net->input_since_last_fresh_tile         = false;
+    net->last_input_sequence                 = 0;
+    net->last_input_inject_ns                = 0;
     net->input_correlation_inflight_sequence = 0;
 
     free(net->clipboard_text);
-    net->clipboard_text         = NULL;
-    net->clipboard_text_size    = 0;
-    net->clipboard_text_pending = false;
+    net->clipboard_text          = NULL;
+    net->clipboard_text_size     = 0;
+    net->clipboard_text_pending  = false;
     net->clipboard_paste_pending = false;
 
     free(net->primary_text);
@@ -2390,7 +2369,7 @@ static void wd_server_retire_session_locked(struct wd_server* server) {
 }
 
 static void wd_server_dispatch_selection(struct wd_server* server, const struct wd_server_config_payload* cfg,
-    const struct wd_tcp_message* selection_message) {
+                                         const struct wd_tcp_message* selection_message) {
     struct wd_net_state* net = &server->net;
     if ((selection_message->message_type == WD_MSG_CLIPBOARD_SET || selection_message->message_type == WD_MSG_PRIMARY_SET) &&
         selection_message->payload_size >= sizeof(struct wd_selection_payload_header))
@@ -2398,8 +2377,7 @@ static void wd_server_dispatch_selection(struct wd_server* server, const struct 
         pthread_mutex_lock(&net->lock);
         net->stats.tcp_selection_channel_rx++;
         wd_clipboard_queue_client_set_locked(net, cfg->session_id, cfg->connection_token, selection_message->payload,
-                                             selection_message->payload_size,
-                                             selection_message->message_type == WD_MSG_PRIMARY_SET);
+                                             selection_message->payload_size, selection_message->message_type == WD_MSG_PRIMARY_SET);
         pthread_mutex_unlock(&net->lock);
         wd_server_wake_input(server);
     }
@@ -2429,8 +2407,7 @@ static void wd_server_dispatch_selection(struct wd_server* server, const struct 
             wd_server_wake_input(server);
         }
     }
-    else if ((selection_message->message_type == WD_MSG_CLIPBOARD_REQUEST ||
-              selection_message->message_type == WD_MSG_PRIMARY_REQUEST) &&
+    else if ((selection_message->message_type == WD_MSG_CLIPBOARD_REQUEST || selection_message->message_type == WD_MSG_PRIMARY_REQUEST) &&
              selection_message->payload_size == 0)
     {
         pthread_mutex_lock(&net->lock);
@@ -2457,27 +2434,27 @@ enum wd_secure_server_phase {
 
 struct wd_secure_probe_slot {
     struct wd_security_probe_ticket ticket;
-    struct wd_buffer* buffer;
-    bool completed, sent;
+    struct wd_buffer*               buffer;
+    bool                            completed, sent;
 };
 
 struct wd_secure_server_session {
-    struct wd_secure_admission admission;
+    struct wd_secure_admission           admission;
     struct wd_secure_control_negotiation negotiation;
     struct wd_security_session_registry* registry;
-    wd_security_handle control, path[2];
-    struct wd_async_udp_sender* probe_tx;
-    struct wd_secure_probe_slot probes[WD_SECURITY_RUNTIME_PROBE_BATCH];
-    struct wd_negotiation_snapshot snapshot;
-    struct wd_client_hello_payload hello;
-    struct wd_server_config_payload config;
-    enum wd_secure_server_phase phase;
-    wd_security_handle audio_generation;
-    int mtu_fd;
-    unsigned int probe_domain;
-    uint16_t probe_count, selected_payload;
-    uint64_t selected_rate, bind_deadline;
-    bool prepared, link_sent, probe_started;
+    wd_security_handle                   control, path[2];
+    struct wd_async_udp_sender*          probe_tx;
+    struct wd_secure_probe_slot          probes[WD_SECURITY_RUNTIME_PROBE_BATCH];
+    struct wd_negotiation_snapshot       snapshot;
+    struct wd_client_hello_payload       hello;
+    struct wd_server_config_payload      config;
+    enum wd_secure_server_phase          phase;
+    wd_security_handle                   audio_generation;
+    int                                  mtu_fd;
+    unsigned int                         probe_domain;
+    uint16_t                             probe_count, selected_payload;
+    uint64_t                             selected_rate, bind_deadline;
+    bool                                 prepared, link_sent, probe_started;
 };
 
 static struct wd_security_control* wd_live_control(struct wd_secure_server_session* s) {
@@ -2488,7 +2465,8 @@ static struct wd_security_path* wd_live_path(struct wd_secure_server_session* s,
 }
 
 static bool wd_create_secure_sender(struct wd_async_tcp_sender** sender, uint64_t generation, int wake, uint64_t bytes) {
-    if (!wd_async_tcp_sender_create_secure(sender, generation)) return false;
+    if (!wd_async_tcp_sender_create_secure(sender, generation))
+        return false;
     wd_async_tcp_sender_set_max_pending_bytes(*sender, bytes);
     wd_async_tcp_sender_set_secure_wake(*sender, wake);
     return true;
@@ -2497,7 +2475,8 @@ static bool wd_create_secure_sender(struct wd_async_tcp_sender** sender, uint64_
 static void wd_secure_server_free_probes(struct wd_secure_server_session* s) {
     wd_async_udp_sender_abort(s->probe_tx);
     s->probe_tx = NULL;
-    for (size_t i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i) {
+    for (size_t i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i)
+    {
         wd_buffer_release(s->probes[i].buffer);
         s->probes[i] = (struct wd_secure_probe_slot){0};
     }
@@ -2505,14 +2484,15 @@ static void wd_secure_server_free_probes(struct wd_secure_server_session* s) {
 
 static void wd_secure_server_reset_locked(struct wd_server* server, struct wd_secure_server_session* s) {
     struct wd_net_state* net = &server->net;
-    net->secure_control = NULL;
-    net->secure_main_path = NULL;
+    net->secure_control      = NULL;
+    net->secure_main_path    = NULL;
     net->secure_input = net->secure_selection = net->secure_video = 0;
-    net->secure_transport_failed = false;
-    if (s->prepared) {
+    net->secure_transport_failed                                  = false;
+    if (s->prepared)
+    {
         wd_server_retire_session_locked(server);
         wd_async_udp_sender_abort(net->udp_tx);
-        net->udp_tx = NULL;
+        net->udp_tx             = NULL;
         net->udp_tx_queued_seen = net->udp_tx_completed_seen = net->udp_tx_failed_seen = 0;
         net->udp_tx_sqe_exhausted_seen = net->udp_tx_submit_calls_seen = net->udp_tx_partial_submits_seen = 0;
     }
@@ -2526,39 +2506,52 @@ static void wd_secure_server_reset_locked(struct wd_server* server, struct wd_se
     wd_close_fd(&s->mtu_fd);
     wd_secure_control_negotiation_clear(&s->negotiation);
     s->control = s->path[0] = s->path[1] = 0;
-    s->phase = WD_SECURE_SERVER_HELLO;
+    s->phase                             = WD_SECURE_SERVER_HELLO;
     s->probe_domain = s->probe_count = 0;
-    s->selected_payload = wd_security_probe_fallback_payload();
-    s->selected_rate = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
-    s->audio_generation = 0;
+    s->selected_payload              = wd_security_probe_fallback_payload();
+    s->selected_rate                 = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
+    s->audio_generation              = 0;
     s->prepared = s->link_sent = s->probe_started = false;
 }
 
 static int wd_secure_server_path(struct wd_secure_server_session* s, unsigned int index, int fd, uint64_t now) {
     struct wd_security_control* control = wd_live_control(s);
-    if (!s->path[index]) {
-        struct wd_security_path* path = NULL;
+    if (!s->path[index])
+    {
+        struct wd_security_path*    path   = NULL;
         enum wd_security_udp_domain domain = index ? WD_SECURITY_UDP_DOMAIN_MTU : WD_SECURITY_UDP_DOMAIN_MAIN;
-        int rc = wd_security_path_create(&path, control, domain, fd, now);
-        if (rc == -EAGAIN) return 0;
-        if (rc) return rc;
+        int                         rc     = wd_security_path_create(&path, control, domain, fd, now);
+        if (rc == -EAGAIN)
+            return 0;
+        if (rc)
+            return rc;
         rc = wd_security_session_track_path(s->registry, s->control, path, &s->path[index]);
-        if (rc) { wd_security_path_destroy(path); return rc; }
+        if (rc)
+        {
+            wd_security_path_destroy(path);
+            return rc;
+        }
         return 2;
     }
     struct wd_security_path* path = wd_live_path(s, index);
-    if (!path) return -ESTALE;
-    if (wd_security_path_ready(path)) return 1;
+    if (!path)
+        return -ESTALE;
+    if (wd_security_path_ready(path))
+        return 1;
 
-    uint8_t wire[WD_SECURITY_UDP_OVERHEAD_BYTES + WD_SECURITY_PATH_TOKEN_BYTES];
+    uint8_t        wire[WD_SECURITY_UDP_OVERHEAD_BYTES + WD_SECURITY_PATH_TOKEN_BYTES];
     const uint64_t now_ms = now / WD_NSEC_PER_MSEC;
-    for (unsigned int i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i) {
+    for (unsigned int i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i)
+    {
         struct sockaddr_in source;
-        socklen_t len = sizeof(source);
-        ssize_t bytes = recvfrom(fd, wire, sizeof(wire), MSG_DONTWAIT | MSG_TRUNC, (struct sockaddr*)&source, &len);
-        if (bytes < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN) break;
+        socklen_t          len   = sizeof(source);
+        ssize_t            bytes = recvfrom(fd, wire, sizeof(wire), MSG_DONTWAIT | MSG_TRUNC, (struct sockaddr*)&source, &len);
+        if (bytes < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN)
+                break;
             return -errno;
         }
         size_t unused = 0;
@@ -2566,114 +2559,159 @@ static int wd_secure_server_path(struct wd_secure_server_session* s, unsigned in
             (void)wd_security_path_receive(path, fd, &source, wire, (size_t)bytes, NULL, 0, &unused, now_ms);
     }
     int rc = wd_security_path_confirm(path, now);
-    if (!rc) return 2;
-    if (rc != -EACCES && rc != -EAGAIN) return rc;
+    if (!rc)
+        return 2;
+    if (rc != -EACCES && rc != -EAGAIN)
+        return rc;
 
     size_t bytes = 0;
-    rc = wd_security_path_challenge(path, wire, sizeof(wire), &bytes, now_ms);
-    if (rc == -EAGAIN || rc == -EACCES) return 0;
-    if (rc) return rc;
+    rc           = wd_security_path_challenge(path, wire, sizeof(wire), &bytes, now_ms);
+    if (rc == -EAGAIN || rc == -EACCES)
+        return 0;
+    if (rc)
+        return rc;
     struct sockaddr_in peer;
-    int send_fd;
-    if (wd_security_path_peer(path, &send_fd, &peer)) return -ESTALE;
+    int                send_fd;
+    if (wd_security_path_peer(path, &send_fd, &peer))
+        return -ESTALE;
     (void)sendto(send_fd, wire, bytes, MSG_DONTWAIT, (struct sockaddr*)&peer, sizeof(peer));
     return 2;
 }
 
 static int wd_secure_queue_probe_start(struct wd_secure_server_session* s, struct wd_net_state* net, uint64_t now) {
-    uint16_t type;
-    const void* payload;
-    uint32_t size;
+    uint16_t                                type;
+    const void*                             payload;
+    uint32_t                                size;
     const struct wd_mtu_probe_start_payload mtu = {
-        .session_id = net->session_id, .connection_token = net->connection_token, .probe_count = wd_security_probe_mtu_count(),
+        .session_id       = net->session_id,
+        .connection_token = net->connection_token,
+        .probe_count      = wd_security_probe_mtu_count(),
     };
     const struct wd_throughput_probe_start_payload throughput = {
-        .session_id = net->session_id, .connection_token = net->connection_token, .probe_count = UINT8_MAX,
-        .payload_size = s->selected_payload, .duration_ms = WD_THROUGHPUT_PROBE_DURATION_MS,
+        .session_id       = net->session_id,
+        .connection_token = net->connection_token,
+        .probe_count      = UINT8_MAX,
+        .payload_size     = s->selected_payload,
+        .duration_ms      = WD_THROUGHPUT_PROBE_DURATION_MS,
     };
-    if (s->probe_domain) {
-        type = WD_MSG_MTU_PROBE_START; payload = &mtu; size = sizeof(mtu);
-    } else {
-        type = WD_MSG_THROUGHPUT_PROBE_START; payload = &throughput; size = sizeof(throughput);
+    if (s->probe_domain)
+    {
+        type    = WD_MSG_MTU_PROBE_START;
+        payload = &mtu;
+        size    = sizeof(mtu);
+    }
+    else
+    {
+        type    = WD_MSG_THROUGHPUT_PROBE_START;
+        payload = &throughput;
+        size    = sizeof(throughput);
     }
     struct wd_buffer* frame = wd_buffer_alloc(WD_TCP_HEADER_WIRE_SIZE + size);
-    if (!frame) return -ENOMEM;
+    if (!frame)
+        return -ENOMEM;
     uint8_t* data = wd_buffer_data(frame);
-    int rc = -EPROTO;
-    if (wd_tcp_frame_header_encode(data, type, size)) {
+    int      rc   = -EPROTO;
+    if (wd_tcp_frame_header_encode(data, type, size))
+    {
         memcpy(data + WD_TCP_HEADER_WIRE_SIZE, payload, size);
         rc = wd_security_control_queue(wd_live_control(s), frame, now);
     }
     wd_buffer_release(frame);
-    if (rc == -EAGAIN) return 0;
-    if (rc) return rc;
-    s->probe_count = 0;
+    if (rc == -EAGAIN)
+        return 0;
+    if (rc)
+        return rc;
+    s->probe_count   = 0;
     s->probe_started = false;
-    s->phase = WD_SECURE_SERVER_PROBE_SEND;
+    s->phase         = WD_SECURE_SERVER_PROBE_SEND;
     return 2;
 }
 
 static void wd_secure_probe_completion(void* context, bool sent) {
     struct wd_secure_probe_slot* slot = context;
-    slot->completed = true;
-    slot->sent = sent;
+    slot->completed                   = true;
+    slot->sent                        = sent;
 }
 
 static int wd_secure_server_send_probe(struct wd_secure_server_session* s, struct wd_net_state* net, uint64_t now) {
-    struct wd_security_path* path = wd_live_path(s, s->probe_domain);
+    struct wd_security_path*    path    = wd_live_path(s, s->probe_domain);
     struct wd_security_control* control = wd_live_control(s);
-    if (!path || !control) return -ESTALE;
-    if (!s->probe_started) {
-        if (wd_security_control_queued(control) || wd_security_control_pending_ciphertext(control)) return 0;
-        if (!s->probe_tx && !wd_async_udp_sender_create(&s->probe_tx, WD_SECURITY_RUNTIME_PROBE_BATCH)) return -ENOMEM;
+    if (!path || !control)
+        return -ESTALE;
+    if (!s->probe_started)
+    {
+        if (wd_security_control_queued(control) || wd_security_control_pending_ciphertext(control))
+            return 0;
+        if (!s->probe_tx && !wd_async_udp_sender_create(&s->probe_tx, WD_SECURITY_RUNTIME_PROBE_BATCH))
+            return -ENOMEM;
         int rc = wd_security_probe_begin(path, now);
-        if (rc) return rc;
+        if (rc)
+            return rc;
         s->probe_started = true;
     }
 
     wd_async_udp_sender_reap(s->probe_tx);
-    int fd;
+    int                fd;
     struct sockaddr_in peer;
-    if (wd_security_path_peer(path, &fd, &peer)) return -ESTALE;
+    if (wd_security_path_peer(path, &fd, &peer))
+        return -ESTALE;
     const uint64_t deadline = wd_security_probe_deadline_ns(path);
-    bool done = !deadline || now >= deadline;
-    bool progress = false;
-    for (size_t i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i) {
+    bool           done     = !deadline || now >= deadline;
+    bool           progress = false;
+    for (size_t i = 0; i < WD_SECURITY_RUNTIME_PROBE_BATCH; ++i)
+    {
         struct wd_secure_probe_slot* slot = &s->probes[i];
-        if (slot->completed) {
-            int rc = wd_security_probe_complete(&slot->ticket, slot->sent ? (ssize_t)slot->ticket.wire_size : -EIO);
+        if (slot->completed)
+        {
+            int rc          = wd_security_probe_complete(&slot->ticket, slot->sent ? (ssize_t)slot->ticket.wire_size : -EIO);
             slot->completed = false;
-            if (rc) return rc;
+            if (rc)
+                return rc;
             progress = true;
         }
-        if (s->probe_domain && s->probe_count >= wd_security_probe_mtu_count()) done = true;
-        if (done || slot->ticket.owner) continue;
-        size_t capacity = s->probe_domain ? WD_IPV4_UDP_PAYLOAD_MAX :
-            s->selected_payload + WD_UDP_TILE_HEADER_MIN_SIZE + WD_SECURITY_UDP_OVERHEAD_BYTES;
-        if (!slot->buffer || wd_buffer_size(slot->buffer) < capacity) {
+        if (s->probe_domain && s->probe_count >= wd_security_probe_mtu_count())
+            done = true;
+        if (done || slot->ticket.owner)
+            continue;
+        size_t capacity =
+            s->probe_domain ? WD_IPV4_UDP_PAYLOAD_MAX : s->selected_payload + WD_UDP_TILE_HEADER_MIN_SIZE + WD_SECURITY_UDP_OVERHEAD_BYTES;
+        if (!slot->buffer || wd_buffer_size(slot->buffer) < capacity)
+        {
             wd_buffer_release(slot->buffer);
             slot->buffer = wd_buffer_alloc(capacity);
-            if (!slot->buffer) return -ENOMEM;
+            if (!slot->buffer)
+                return -ENOMEM;
         }
         size_t bytes = 0;
-        int rc = wd_security_probe_seal(path, WD_TILE_64x64, net->content_epoch, wd_buffer_data(slot->buffer),
-            capacity, &bytes, &slot->ticket, wd_now_ns());
-        if (rc == -ETIMEDOUT || rc == -ENODATA) { done = true; continue; }
-        if (rc) return rc;
-        if (s->probe_domain) ++s->probe_count;
-        enum wd_async_udp_send_status queued = wd_async_udp_send_packet_owned(s->probe_tx, fd, &peer, NULL, 0,
-            slot->buffer, 0, (uint32_t)bytes, wd_secure_probe_completion, slot);
-        if (queued != WD_ASYNC_UDP_SEND_QUEUED) {
+        int    rc    = wd_security_probe_seal(path, WD_TILE_64x64, net->content_epoch, wd_buffer_data(slot->buffer), capacity, &bytes,
+                                              &slot->ticket, wd_now_ns());
+        if (rc == -ETIMEDOUT || rc == -ENODATA)
+        {
+            done = true;
+            continue;
+        }
+        if (rc)
+            return rc;
+        if (s->probe_domain)
+            ++s->probe_count;
+        enum wd_async_udp_send_status queued = wd_async_udp_send_packet_owned(s->probe_tx, fd, &peer, NULL, 0, slot->buffer, 0,
+                                                                              (uint32_t)bytes, wd_secure_probe_completion, slot);
+        if (queued != WD_ASYNC_UDP_SEND_QUEUED)
+        {
             (void)wd_security_probe_complete(&slot->ticket, -EIO);
-            if (!s->probe_domain) done = true;
+            if (!s->probe_domain)
+                done = true;
         }
         progress = true;
     }
     (void)wd_async_udp_sender_flush(s->probe_tx);
-    if (done) {
+    if (done)
+    {
         const int rc = wd_security_probe_finish(path);
-        if (rc && rc != -EAGAIN) return rc;
-        if (!rc) {
+        if (rc && rc != -EAGAIN)
+            return rc;
+        if (!rc)
+        {
             s->phase = WD_SECURE_SERVER_PROBE_RESULT;
             return 2;
         }
@@ -2683,22 +2721,28 @@ static int wd_secure_server_send_probe(struct wd_secure_server_session* s, struc
 
 static int wd_secure_server_advance_locked(struct wd_server* server, struct wd_secure_server_session* s, uint64_t now) {
     struct wd_net_state* net = &server->net;
-    switch (s->phase) {
+    switch (s->phase)
+    {
     case WD_SECURE_SERVER_MAIN_PATH: {
         int rc = wd_secure_server_path(s, 0, net->udp_fd, now);
-        if (rc != 1) return rc;
+        if (rc != 1)
+            return rc;
         s->phase = WD_SECURE_SERVER_MTU_PATH;
         return 2;
     }
     case WD_SECURE_SERVER_MTU_PATH: {
         int rc = s->mtu_fd >= 0 ? wd_secure_server_path(s, 1, s->mtu_fd, now) : -ETIMEDOUT;
-        if (rc == -ETIMEDOUT) {
-            if (s->path[1]) (void)wd_security_session_retire(s->registry, s->path[1]);
+        if (rc == -ETIMEDOUT)
+        {
+            if (s->path[1])
+                (void)wd_security_session_retire(s->registry, s->path[1]);
             s->path[1] = 0;
             wd_close_fd(&s->mtu_fd);
-        } else if (rc != 1) return rc;
+        }
+        else if (rc != 1)
+            return rc;
         s->probe_domain = rc == 1 ? 1u : 0u;
-        s->phase = WD_SECURE_SERVER_PROBE_START;
+        s->phase        = WD_SECURE_SERVER_PROBE_START;
         return 2;
     }
     case WD_SECURE_SERVER_PROBE_START:
@@ -2706,12 +2750,17 @@ static int wd_secure_server_advance_locked(struct wd_server* server, struct wd_s
     case WD_SECURE_SERVER_PROBE_SEND:
         return wd_secure_server_send_probe(s, net, now);
     case WD_SECURE_SERVER_LINK:
-        if (!s->link_sent) {
+        if (!s->link_sent)
+        {
             const struct wd_link_probe_payload ping = {
-                .session_id = net->session_id, .connection_token = net->connection_token, .sequence = 1, .timestamp_ns = now,
+                .session_id       = net->session_id,
+                .connection_token = net->connection_token,
+                .sequence         = 1,
+                .timestamp_ns     = now,
             };
             int rc = wd_secure_control_negotiation_ping(&s->negotiation, &ping);
-            if (rc) return rc;
+            if (rc)
+                return rc;
             s->link_sent = true;
             return 2;
         }
@@ -2721,21 +2770,25 @@ static int wd_secure_server_advance_locked(struct wd_server* server, struct wd_s
     }
 }
 
-static int wd_secure_server_receive(struct wd_server* server, struct wd_secure_server_session* s,
-    const struct wd_tcp_message* message, uint64_t now) {
+static int wd_secure_server_receive(struct wd_server* server, struct wd_secure_server_session* s, const struct wd_tcp_message* message,
+                                    uint64_t now) {
     struct wd_net_state* net = &server->net;
     if (s->phase == WD_SECURE_SERVER_ACTIVE)
-        return wd_server_dispatch_established_control(server, &s->config, s->selected_payload, message,
-            wd_server_send_secure_config_locked) ? 0 : -EPROTO;
-    if (s->phase == WD_SECURE_SERVER_HELLO && message->message_type == WD_MSG_CLIENT_HELLO) {
+        return wd_server_dispatch_established_control(server, &s->config, s->selected_payload, message, wd_server_send_secure_config_locked)
+                   ? 0
+                   : -EPROTO;
+    if (s->phase == WD_SECURE_SERVER_HELLO && message->message_type == WD_MSG_CLIENT_HELLO)
+    {
         memcpy(&s->hello, message->payload, sizeof(s->hello));
         if (!wd_client_hello_payload_is_valid(&s->hello, sizeof(s->hello)) || !wd_server_begin_session(server, &s->hello, &s->snapshot))
             return -EPROTO;
         s->prepared = true;
-        s->mtu_fd = wd_create_udp_mtu_probe_socket();
-        if (s->mtu_fd >= 0) {
+        s->mtu_fd   = wd_create_udp_mtu_probe_socket();
+        if (s->mtu_fd >= 0)
+        {
             struct sockaddr_in bind_address = {.sin_family = AF_INET, .sin_addr = net->listen_address};
-            if (bind(s->mtu_fd, (struct sockaddr*)&bind_address, sizeof(bind_address)) < 0) wd_close_fd(&s->mtu_fd);
+            if (bind(s->mtu_fd, (struct sockaddr*)&bind_address, sizeof(bind_address)) < 0)
+                wd_close_fd(&s->mtu_fd);
         }
         s->phase = WD_SECURE_SERVER_MAIN_PATH;
         return 0;
@@ -2743,26 +2796,32 @@ static int wd_secure_server_receive(struct wd_server* server, struct wd_secure_s
 
     pthread_mutex_lock(&net->lock);
     int rc = -EPROTO;
-    if (s->phase == WD_SECURE_SERVER_PROBE_RESULT && s->probe_domain && message->message_type == WD_MSG_MTU_PROBE_RESULT) {
+    if (s->phase == WD_SECURE_SERVER_PROBE_RESULT && s->probe_domain && message->message_type == WD_MSG_MTU_PROBE_RESULT)
+    {
         s->selected_payload = wd_security_probe_selected_payload(wd_live_control(s));
-        if (s->path[1]) (void)wd_security_session_retire(s->registry, s->path[1]);
+        if (s->path[1])
+            (void)wd_security_session_retire(s->registry, s->path[1]);
         s->path[1] = 0;
         wd_close_fd(&s->mtu_fd);
         s->probe_domain = 0;
-        s->phase = WD_SECURE_SERVER_PROBE_START;
-        rc = 0;
-    } else if (s->phase == WD_SECURE_SERVER_PROBE_RESULT && !s->probe_domain &&
-               message->message_type == WD_MSG_THROUGHPUT_PROBE_RESULT) {
+        s->phase        = WD_SECURE_SERVER_PROBE_START;
+        rc              = 0;
+    }
+    else if (s->phase == WD_SECURE_SERVER_PROBE_RESULT && !s->probe_domain && message->message_type == WD_MSG_THROUGHPUT_PROBE_RESULT)
+    {
         s->selected_rate = wd_security_probe_selected_rate(wd_live_control(s));
         wd_secure_server_free_probes(s);
         s->phase = WD_SECURE_SERVER_LINK;
-        rc = 0;
-    } else if (s->phase == WD_SECURE_SERVER_LINK && message->message_type == WD_MSG_LINK_PROBE_PONG) {
+        rc       = 0;
+    }
+    else if (s->phase == WD_SECURE_SERVER_LINK && message->message_type == WD_MSG_LINK_PROBE_PONG)
+    {
         uint64_t rtt = 0;
-        if (wd_secure_control_negotiation_receive(&s->negotiation, s->control, message, now, &rtt) == 1) {
+        if (wd_secure_control_negotiation_receive(&s->negotiation, s->control, message, now, &rtt) == 1)
+        {
             wd_net_derive_link_profile(net, rtt, 0);
             s->phase = WD_SECURE_SERVER_CONFIG;
-            rc = 0;
+            rc       = 0;
         }
     }
     pthread_mutex_unlock(&net->lock);
@@ -2770,49 +2829,57 @@ static int wd_secure_server_receive(struct wd_server* server, struct wd_secure_s
 }
 
 static int wd_secure_server_publish_config(struct wd_server* server, struct wd_secure_server_session* s, uint64_t now) {
-    struct wd_net_state* net = &server->net;
+    struct wd_net_state*             net   = &server->net;
     const struct wd_negotiated_media media = wd_server_select_media(server, &s->hello, s->selected_rate);
     pthread_mutex_lock(&net->lock);
     wd_server_apply_offer_locked(server, &s->hello, &media, s->selected_payload, s->selected_rate);
     wd_server_fill_config(server, net->session_id, s->selected_payload, &s->config);
     struct wd_security_control* control = wd_live_control(s);
-    struct wd_security_keys* keys = wd_security_control_keys(control);
-    int rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_INPUT, 1);
-    if (!rc) rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_SELECTION, 1);
-    if (!rc && media.video_codec) rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_VIDEO, 1);
-    if (!rc && media.audio_bitrate) rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_AUDIO, 1);
-    if (!rc) rc = wd_secure_control_negotiation_config(&s->negotiation, &s->config);
-    if (!rc) {
+    struct wd_security_keys*    keys    = wd_security_control_keys(control);
+    int                         rc      = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_INPUT, 1);
+    if (!rc)
+        rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_SELECTION, 1);
+    if (!rc && media.video_codec)
+        rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_VIDEO, 1);
+    if (!rc && media.audio_bitrate)
+        rc = wd_security_keys_allow(keys, WD_SECURITY_CHANNEL_AUDIO, 1);
+    if (!rc)
+        rc = wd_secure_control_negotiation_config(&s->negotiation, &s->config);
+    if (!rc)
+    {
         wd_security_control_pause_negotiation_read(control);
         s->bind_deadline = now + wd_tcp_aux_accept_timeout_ns(s->config.link_rtt_ms);
-        s->phase = WD_SECURE_SERVER_BIND;
+        s->phase         = WD_SECURE_SERVER_BIND;
     }
     pthread_mutex_unlock(&net->lock);
     return rc;
 }
 
 static int wd_secure_server_activate_locked(struct wd_server* server, struct wd_secure_server_session* s, uint64_t now) {
-    struct wd_net_state* net = &server->net;
-    wd_security_handle video = wd_security_session_current_auxiliary(s->registry, WD_SECURITY_CHANNEL_VIDEO);
-    wd_security_handle audio = wd_security_session_current_auxiliary(s->registry, WD_SECURITY_CHANNEL_AUDIO);
+    struct wd_net_state* net   = &server->net;
+    wd_security_handle   video = wd_security_session_current_auxiliary(s->registry, WD_SECURITY_CHANNEL_VIDEO);
+    wd_security_handle   audio = wd_security_session_current_auxiliary(s->registry, WD_SECURITY_CHANNEL_AUDIO);
     if (now < s->bind_deadline &&
         ((net->video_stream_negotiated && !wd_security_auxiliary_bound(wd_security_session_auxiliary(s->registry, video))) ||
          (net->audio_stream_negotiated && !wd_security_auxiliary_bound(wd_security_session_auxiliary(s->registry, audio)))))
         return 0;
     int rc = wd_security_session_mark_active(s->registry, s->control, now);
-    if (rc == -EACCES && now < s->bind_deadline) return 0;
-    if (rc) return rc;
+    if (rc == -EACCES && now < s->bind_deadline)
+        return 0;
+    if (rc)
+        return rc;
     if (!net->udp_tx && !wd_async_udp_sender_create(&net->udp_tx, WD_SERVER_UDP_TX_RING_ENTRIES))
         return -ENOMEM;
-    struct sockaddr_in peer;
-    int unused;
+    struct sockaddr_in       peer;
+    int                      unused;
     struct wd_security_path* path = wd_live_path(s, 0);
-    if (wd_security_path_peer(path, &unused, &peer)) return -ESTALE;
+    if (wd_security_path_peer(path, &unused, &peer))
+        return -ESTALE;
     if (!wd_create_secure_sender(&net->control_tx, s->control, net->secure_wake_fd, WD_SERVER_CONTROL_TX_PENDING_BYTES))
         return -ENOMEM;
-    net->secure_control = wd_live_control(s);
+    net->secure_control   = wd_live_control(s);
     net->secure_main_path = path;
-    s->phase = WD_SECURE_SERVER_ACTIVE;
+    s->phase              = WD_SECURE_SERVER_ACTIVE;
     wd_server_publish_session_locked(server, &peer, false);
     return 2;
 }
@@ -2821,190 +2888,246 @@ static int wd_secure_server_aux_sink(void* context, uint64_t generation, struct 
     (void)generation;
     return wd_security_auxiliary_queue(context, frame, now);
 }
-static int wd_secure_server_video_sink(void* context, const struct wd_video_frame_payload_header* header,
-    struct wd_buffer* packet, size_t offset, uint64_t now) {
+static int wd_secure_server_video_sink(void* context, const struct wd_video_frame_payload_header* header, struct wd_buffer* packet,
+                                       size_t offset, uint64_t now) {
     return wd_security_auxiliary_queue_video(context, header, packet, offset, now);
 }
 
 static int wd_secure_server_service_aux(struct wd_server* server, struct wd_secure_server_session* s,
-    enum wd_security_channel_class channel, uint64_t now) {
-    struct wd_net_state* net = &server->net;
+                                        enum wd_security_channel_class channel, uint64_t now) {
+    struct wd_net_state*  net     = &server->net;
     struct wd_tcp_message message = {0};
     pthread_mutex_lock(&net->lock);
-    const wd_security_handle handle = wd_security_session_current_auxiliary(s->registry, channel);
-    int rc = handle ? wd_security_session_step(s->registry, handle, now, &message) : 0;
-    struct wd_security_auxiliary* owner = wd_security_session_auxiliary(s->registry, handle);
-    if (s->phase != WD_SECURE_SERVER_ACTIVE) {
+    const wd_security_handle      handle = wd_security_session_current_auxiliary(s->registry, channel);
+    int                           rc     = handle ? wd_security_session_step(s->registry, handle, now, &message) : 0;
+    struct wd_security_auxiliary* owner  = wd_security_session_auxiliary(s->registry, handle);
+    if (s->phase != WD_SECURE_SERVER_ACTIVE)
+    {
         pthread_mutex_unlock(&net->lock);
         wd_tcp_message_release(&message);
         return rc > 0 ? 2 : 0;
     }
-    const bool live = wd_security_session_dispatchable(s->registry, handle);
-    const bool drained = live && !wd_security_auxiliary_queued(owner) && !wd_security_auxiliary_pending_ciphertext(owner);
-    int drained_rc = 0;
-    bool stop_audio = false, start_audio = false, reset_input = false;
-    switch (channel) {
+    const bool live       = wd_security_session_dispatchable(s->registry, handle);
+    const bool drained    = live && !wd_security_auxiliary_queued(owner) && !wd_security_auxiliary_pending_ciphertext(owner);
+    int        drained_rc = 0;
+    bool       stop_audio = false, start_audio = false, reset_input = false;
+    switch (channel)
+    {
     case WD_SECURITY_CHANNEL_INPUT:
-        if (!live) drained_rc = -EACCES;
-        else {
-            if (net->secure_input && net->secure_input != handle) {
+        if (!live)
+            drained_rc = -EACCES;
+        else
+        {
+            if (net->secure_input && net->secure_input != handle)
+            {
                 net->key_queue_count = net->pointer_queue_count = 0;
                 net->key_state_reset_pending = net->pointer_state_reset_pending = true;
-                reset_input = true;
+                reset_input                                                     = true;
             }
             net->secure_input = handle;
         }
         break;
     case WD_SECURITY_CHANNEL_SELECTION:
-        if (net->secure_selection != (live ? handle : 0)) {
+        if (net->secure_selection != (live ? handle : 0))
+        {
             wd_async_tcp_sender_destroy(net->selection_tx);
-            net->selection_tx = NULL;
+            net->selection_tx     = NULL;
             net->secure_selection = 0;
             if (live && wd_create_secure_sender(&net->selection_tx, handle, net->secure_wake_fd, WD_SERVER_CONTROL_TX_PENDING_BYTES))
                 net->secure_selection = handle;
-            else if (live) drained_rc = -ENOMEM;
+            else if (live)
+                drained_rc = -ENOMEM;
         }
-        if (net->secure_selection) {
-            if (drained) wd_async_tcp_sender_secure_finish(net->selection_tx, handle);
+        if (net->secure_selection)
+        {
+            if (drained)
+                wd_async_tcp_sender_secure_finish(net->selection_tx, handle);
             drained_rc = wd_async_tcp_sender_drain_secure(net->selection_tx, handle, wd_secure_server_aux_sink, owner, now);
         }
         break;
     case WD_SECURITY_CHANNEL_VIDEO:
-        if (net->secure_video != (live ? handle : 0)) {
+        if (net->secure_video != (live ? handle : 0))
+        {
             const bool replaced = net->secure_video != 0;
-            net->secure_video = 0;
-            if (replaced) wd_stream_video_reset_locked(server, "authenticated video channel retired", false, false);
+            net->secure_video   = 0;
+            if (replaced)
+                wd_stream_video_reset_locked(server, "authenticated video channel retired", false, false);
             wd_async_tcp_sender_destroy(net->video_tx);
             net->video_tx = NULL;
             if (live && wd_create_secure_sender(&net->video_tx, handle, net->secure_wake_fd, WD_SERVER_VIDEO_TX_PENDING_BYTES))
                 net->secure_video = handle;
-            else if (live) drained_rc = -ENOMEM;
+            else if (live)
+                drained_rc = -ENOMEM;
         }
-        if (net->secure_video) {
-            if (drained) wd_async_tcp_sender_secure_finish(net->video_tx, handle);
+        if (net->secure_video)
+        {
+            if (drained)
+                wd_async_tcp_sender_secure_finish(net->video_tx, handle);
             drained_rc = wd_async_tcp_sender_drain_secure_video(net->video_tx, handle, wd_secure_server_video_sink, owner, now);
         }
         break;
     case WD_SECURITY_CHANNEL_AUDIO:
-        stop_audio = s->audio_generation && (!live || s->audio_generation != handle);
+        stop_audio  = s->audio_generation && (!live || s->audio_generation != handle);
         start_audio = live && s->audio_generation != handle;
         if (live && s->audio_generation == handle)
-            drained_rc = wd_audio_stream_drain_secure(net->audio_stream, handle, drained,
-                wd_secure_server_aux_sink, owner, now);
+            drained_rc = wd_audio_stream_drain_secure(net->audio_stream, handle, drained, wd_secure_server_aux_sink, owner, now);
         break;
     default:
         break;
     }
     if (drained_rc < 0 && handle && channel != WD_SECURITY_CHANNEL_INPUT)
         (void)wd_security_session_retire(s->registry, handle);
-    if (!wd_security_session_current(s->registry)) {
+    if (!wd_security_session_current(s->registry))
+    {
         net->secure_main_path = NULL;
-        net->secure_control = NULL;
+        net->secure_control   = NULL;
     }
     pthread_mutex_unlock(&net->lock);
 
-    if (reset_input) wd_server_wake_input(server);
-    if (rc == 1 && live && channel == WD_SECURITY_CHANNEL_INPUT) {
+    if (reset_input)
+        wd_server_wake_input(server);
+    if (rc == 1 && live && channel == WD_SECURITY_CHANNEL_INPUT)
+    {
         if (message.message_type == WD_MSG_KEYBOARD_KEY)
             wd_server_handle_keyboard_message(server, &s->config, message.payload, message.payload_size);
         else if (message.message_type == WD_MSG_POINTER_EVENT)
             wd_server_handle_pointer_message(server, &s->config, message.payload, message.payload_size);
-    } else if (rc == 1 && live && channel == WD_SECURITY_CHANNEL_SELECTION) {
+    }
+    else if (rc == 1 && live && channel == WD_SECURITY_CHANNEL_SELECTION)
+    {
         wd_server_dispatch_selection(server, &s->config, &message);
     }
     wd_tcp_message_release(&message);
-    if (stop_audio) {
+    if (stop_audio)
+    {
         wd_audio_stream_stop(net->audio_stream);
         s->audio_generation = 0;
     }
-    if (start_audio) {
-        const bool started = wd_audio_stream_start_secure(net->audio_stream, handle, net->secure_wake_fd, s->config.session_id,
-            s->config.connection_token, net->audio_epoch, s->config.media_clock_id, net->media_clock_start_ns,
-            s->config.audio_channels, s->config.audio_bitrate, s->config.audio_target_latency_ms);
-        if (started) s->audio_generation = handle;
-        else {
+    if (start_audio)
+    {
+        const bool started =
+            wd_audio_stream_start_secure(net->audio_stream, handle, net->secure_wake_fd, s->config.session_id, s->config.connection_token,
+                                         net->audio_epoch, s->config.media_clock_id, net->media_clock_start_ns, s->config.audio_channels,
+                                         s->config.audio_bitrate, s->config.audio_target_latency_ms);
+        if (started)
+            s->audio_generation = handle;
+        else
+        {
             pthread_mutex_lock(&net->lock);
             (void)wd_security_session_retire(s->registry, handle);
             pthread_mutex_unlock(&net->lock);
         }
     }
-    if (channel == WD_SECURITY_CHANNEL_INPUT && drained_rc < 0) return drained_rc;
+    if (channel == WD_SECURITY_CHANNEL_INPUT && drained_rc < 0)
+        return drained_rc;
     return rc > 0 || drained_rc != 0 || start_audio || stop_audio ? 2 : 0;
 }
 
 static void wd_secure_server_run(struct wd_server* server) {
-    struct wd_net_state* net = &server->net;
-    struct wd_secure_server_session s = {.registry = net->secure_registry, .mtu_fd = -1,
-        .selected_payload = wd_security_probe_fallback_payload(), .selected_rate = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND};
-    if (wd_secure_admission_init(&s.admission, net->listen_fd, net->security, s.registry)) {
+    struct wd_net_state*            net = &server->net;
+    struct wd_secure_server_session s   = {.registry         = net->secure_registry,
+                                           .mtu_fd           = -1,
+                                           .selected_payload = wd_security_probe_fallback_payload(),
+                                           .selected_rate    = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND};
+    if (wd_secure_admission_init(&s.admission, net->listen_fd, net->security, s.registry))
+    {
         wd_net_publish_startup_result(net, WD_NET_STARTUP_FAILED, WD_NET_LISTENER_STAGE_NONE, EINVAL);
         return;
     }
     wd_net_publish_startup_result(net, WD_NET_STARTUP_READY, WD_NET_LISTENER_STAGE_NONE, 0);
 
     bool progress = false;
-    while (wd_net_run_state_is_running(&net->run_state)) {
+    while (wd_net_run_state_is_running(&net->run_state))
+    {
         struct pollfd pfds[WD_SECURE_ADMISSION_POLL_CAPACITY + 8];
         pthread_mutex_lock(&net->lock);
         const uint64_t before = wd_now_ns();
-        nfds_t count = wd_secure_admission_pollfds(&s.admission, before, pfds);
-        pfds[count++] = wd_secure_control_dispatch_pollfd(&s.negotiation.dispatch);
-        const nfds_t wake = count;
-        pfds[count++] = (struct pollfd){.fd = net->secure_wake_fd, .events = POLLIN};
-        pfds[count++] = (struct pollfd){.fd = s.phase == WD_SECURE_SERVER_MAIN_PATH ? net->udp_fd : -1, .events = POLLIN};
-        pfds[count++] = (struct pollfd){.fd = s.phase == WD_SECURE_SERVER_MTU_PATH ? s.mtu_fd : -1, .events = POLLIN};
-        int wait_ms = s.control && s.phase != WD_SECURE_SERVER_ACTIVE ? (int)WD_SECURITY_RUNTIME_POLL_MS : -1;
-        for (enum wd_security_channel_class ch = WD_SECURITY_CHANNEL_INPUT; ch <= WD_SECURITY_CHANNEL_AUDIO; ++ch) {
-            struct wd_security_auxiliary* aux = wd_security_session_auxiliary(s.registry, wd_security_session_current_auxiliary(s.registry, ch));
-            if (!aux) continue;
-            pfds[count++] = (struct pollfd){.fd = wd_security_auxiliary_fd(aux), .events = wd_security_auxiliary_events(aux)};
+        nfds_t         count  = wd_secure_admission_pollfds(&s.admission, before, pfds);
+        pfds[count++]         = wd_secure_control_dispatch_pollfd(&s.negotiation.dispatch);
+        const nfds_t wake     = count;
+        pfds[count++]         = (struct pollfd){.fd = net->secure_wake_fd, .events = POLLIN};
+        pfds[count++]         = (struct pollfd){.fd = s.phase == WD_SECURE_SERVER_MAIN_PATH ? net->udp_fd : -1, .events = POLLIN};
+        pfds[count++]         = (struct pollfd){.fd = s.phase == WD_SECURE_SERVER_MTU_PATH ? s.mtu_fd : -1, .events = POLLIN};
+        int wait_ms           = s.control && s.phase != WD_SECURE_SERVER_ACTIVE ? (int)WD_SECURITY_RUNTIME_POLL_MS : -1;
+        for (enum wd_security_channel_class ch = WD_SECURITY_CHANNEL_INPUT; ch <= WD_SECURITY_CHANNEL_AUDIO; ++ch)
+        {
+            struct wd_security_auxiliary* aux =
+                wd_security_session_auxiliary(s.registry, wd_security_session_current_auxiliary(s.registry, ch));
+            if (!aux)
+                continue;
+            pfds[count++]           = (struct pollfd){.fd = wd_security_auxiliary_fd(aux), .events = wd_security_auxiliary_events(aux)};
             const uint64_t deadline = wd_security_auxiliary_deadline_ns(aux);
-            if (deadline) {
+            if (deadline)
+            {
                 const uint64_t left = deadline > before ? deadline - before : 0;
-                const uint64_t ms = left / WD_NSEC_PER_MSEC + (left % WD_NSEC_PER_MSEC != 0);
-                if (ms <= INT_MAX && (wait_ms < 0 || ms < (uint64_t)wait_ms)) wait_ms = (int)ms;
+                const uint64_t ms   = left / WD_NSEC_PER_MSEC + (left % WD_NSEC_PER_MSEC != 0);
+                if (ms <= INT_MAX && (wait_ms < 0 || ms < (uint64_t)wait_ms))
+                    wait_ms = (int)ms;
             }
         }
         wait_ms = wd_secure_admission_timeout(&s.admission, before, wait_ms);
         wait_ms = wd_secure_control_timeout(&s.negotiation.dispatch, before, wait_ms, progress);
         pthread_mutex_unlock(&net->lock);
-        if (poll(pfds, count, wait_ms) < 0) {
-            if (errno == EINTR) continue;
+        if (poll(pfds, count, wait_ms) < 0)
+        {
+            if (errno == EINTR)
+                continue;
             break;
         }
-        if (pfds[wake].revents & POLLIN) { uint64_t ignored; (void)read(net->secure_wake_fd, &ignored, sizeof(ignored)); }
-        if (!wd_net_run_state_is_running(&net->run_state)) break;
+        if (pfds[wake].revents & POLLIN)
+        {
+            uint64_t ignored;
+            (void)read(net->secure_wake_fd, &ignored, sizeof(ignored));
+        }
+        if (!wd_net_run_state_is_running(&net->run_state))
+            break;
 
         pthread_mutex_lock(&net->lock);
-        const uint64_t now = wd_now_ns();
-        int rc = wd_secure_admission_service(&s.admission, pfds, now);
+        const uint64_t           now     = wd_now_ns();
+        int                      rc      = wd_secure_admission_service(&s.admission, pfds, now);
         const wd_security_handle current = wd_security_session_current(s.registry);
-        if (rc < 0) { pthread_mutex_unlock(&net->lock); break; }
-        if (s.control != current) {
-            const bool had_session = s.prepared, was_active = s.phase == WD_SECURE_SERVER_ACTIVE;
+        if (rc < 0)
+        {
+            pthread_mutex_unlock(&net->lock);
+            break;
+        }
+        if (s.control != current)
+        {
+            const bool                           had_session = s.prepared, was_active = s.phase == WD_SECURE_SERVER_ACTIVE;
             const struct wd_negotiation_snapshot snapshot = s.snapshot;
             wd_secure_server_reset_locked(server, &s);
-            if (current) {
+            if (current)
+            {
                 s.control = current;
-                rc = wd_secure_control_negotiation_init(&s.negotiation, s.registry, current);
-                if (rc) (void)wd_security_session_retire(s.registry, current);
+                rc        = wd_secure_control_negotiation_init(&s.negotiation, s.registry, current);
+                if (rc)
+                    (void)wd_security_session_retire(s.registry, current);
             }
             pthread_mutex_unlock(&net->lock);
             wd_audio_stream_stop(net->audio_stream);
-            if (had_session) {
+            if (had_session)
+            {
                 wd_server_wake_input(server);
-                if (!was_active) wd_server_rollback_failed_negotiation(server, &snapshot);
-                else (void)wd_server_request_display_mode(server, snapshot.width, snapshot.height, WD_SERVER_IDLE_REFRESH_HZ);
+                if (!was_active)
+                    wd_server_rollback_failed_negotiation(server, &snapshot);
+                else
+                    (void)wd_server_request_display_mode(server, snapshot.width, snapshot.height, WD_SERVER_IDLE_REFRESH_HZ);
             }
             progress = true;
             continue;
         }
-        if (!current) { pthread_mutex_unlock(&net->lock); progress = false; continue; }
+        if (!current)
+        {
+            pthread_mutex_unlock(&net->lock);
+            progress = false;
+            continue;
+        }
 
-        if (net->secure_transport_failed) {
+        if (net->secure_transport_failed)
+        {
             (void)wd_security_session_retire(s.registry, current);
             net->secure_main_path = NULL;
-            net->secure_control = NULL;
+            net->secure_control   = NULL;
             pthread_mutex_unlock(&net->lock);
             progress = true;
             continue;
@@ -3013,54 +3136,65 @@ static void wd_secure_server_run(struct wd_server* server) {
         /* The same lock excludes compositor tile sealing during TLS rekey
          * and registry retirement. Application callbacks run after unlock. */
         struct wd_tcp_message message = {0};
-        rc = wd_security_session_step(s.registry, current, now, &message);
-        progress = rc > 0;
-        const bool have_message = rc == 1;
-        if (rc >= 0) {
+        rc                            = wd_security_session_step(s.registry, current, now, &message);
+        progress                      = rc > 0;
+        const bool have_message       = rc == 1;
+        if (rc >= 0)
+        {
             rc = wd_secure_control_negotiation_flush(&s.negotiation, now);
             progress |= rc > 0;
         }
-        if (rc >= 0 && !have_message) {
+        if (rc >= 0 && !have_message)
+        {
             rc = wd_secure_server_advance_locked(server, &s, now);
             progress |= rc > 0;
         }
-        if (rc >= 0 && s.phase == WD_SECURE_SERVER_ACTIVE) {
+        if (rc >= 0 && s.phase == WD_SECURE_SERVER_ACTIVE)
+        {
             struct wd_security_control* control = wd_live_control(&s);
-            if (!wd_security_control_queued(control) && !wd_security_control_pending_ciphertext(control)) {
+            if (!wd_security_control_queued(control) && !wd_security_control_pending_ciphertext(control))
+            {
                 wd_async_tcp_sender_secure_finish(net->control_tx, current);
-                rc = wd_async_tcp_sender_drain_secure(net->control_tx, current, wd_secure_control_dispatch_sink,
-                    &s.negotiation.dispatch, now);
+                rc = wd_async_tcp_sender_drain_secure(net->control_tx, current, wd_secure_control_dispatch_sink, &s.negotiation.dispatch,
+                                                      now);
                 progress |= rc > 0;
             }
         }
-        if (rc < 0 || !wd_security_session_current(s.registry)) {
+        if (rc < 0 || !wd_security_session_current(s.registry))
+        {
             net->secure_main_path = NULL;
-            net->secure_control = NULL;
+            net->secure_control   = NULL;
         }
         pthread_mutex_unlock(&net->lock);
 
-        if (rc >= 0 && have_message) rc = wd_secure_server_receive(server, &s, &message, now);
+        if (rc >= 0 && have_message)
+            rc = wd_secure_server_receive(server, &s, &message, now);
         wd_tcp_message_release(&message);
-        if (rc >= 0 && s.phase == WD_SECURE_SERVER_CONFIG) rc = wd_secure_server_publish_config(server, &s, now);
-        for (enum wd_security_channel_class ch = WD_SECURITY_CHANNEL_INPUT; rc >= 0 && ch <= WD_SECURITY_CHANNEL_AUDIO; ++ch) {
+        if (rc >= 0 && s.phase == WD_SECURE_SERVER_CONFIG)
+            rc = wd_secure_server_publish_config(server, &s, now);
+        for (enum wd_security_channel_class ch = WD_SECURITY_CHANNEL_INPUT; rc >= 0 && ch <= WD_SECURITY_CHANNEL_AUDIO; ++ch)
+        {
             rc = wd_secure_server_service_aux(server, &s, ch, now);
             progress |= rc > 0;
         }
-        if (rc >= 0 && s.phase == WD_SECURE_SERVER_BIND) {
+        if (rc >= 0 && s.phase == WD_SECURE_SERVER_BIND)
+        {
             pthread_mutex_lock(&net->lock);
             rc = wd_secure_server_activate_locked(server, &s, now);
             pthread_mutex_unlock(&net->lock);
-            if (rc == 2) {
+            if (rc == 2)
+            {
                 wd_server_wake_input(server);
                 WD_LOG_INFO("authenticated client connected");
                 progress = true;
             }
         }
-        if (rc < 0) {
+        if (rc < 0)
+        {
             WD_LOG_DEBUG("retiring authenticated session: stage=%d result=%d", s.phase, rc);
             pthread_mutex_lock(&net->lock);
             net->secure_main_path = NULL;
-            net->secure_control = NULL;
+            net->secure_control   = NULL;
             (void)wd_security_session_retire(s.registry, current);
             pthread_mutex_unlock(&net->lock);
             progress = true;
@@ -3070,8 +3204,9 @@ static void wd_secure_server_run(struct wd_server* server) {
     pthread_mutex_lock(&net->lock);
     wd_secure_admission_clear(&s.admission);
     net->secure_main_path = NULL;
-    net->secure_control = NULL;
-    if (s.control) (void)wd_security_session_retire(s.registry, s.control);
+    net->secure_control   = NULL;
+    if (s.control)
+        (void)wd_security_session_retire(s.registry, s.control);
     wd_secure_server_reset_locked(server, &s);
     pthread_mutex_unlock(&net->lock);
     wd_audio_stream_stop(net->audio_stream);
@@ -3083,7 +3218,7 @@ void* wd_net_thread_main(void* arg) {
     struct wd_server*    server = arg;
     struct wd_net_state* net    = &server->net;
 
-    struct wd_net_listener     listener;
+    struct wd_net_listener listener;
     wd_net_listener_init(&listener);
     enum wd_net_listener_stage failed_stage  = WD_NET_LISTENER_STAGE_NONE;
     int                        startup_error = 0;
@@ -3129,7 +3264,8 @@ void* wd_net_thread_main(void* arg) {
     }
 
 #if WD_SECURITY_BACKEND_BUILT
-    if (net->security) {
+    if (net->security)
+    {
         wd_secure_server_run(server);
         pthread_mutex_lock(&net->lock);
         wd_close_fd(&net->udp_fd);
@@ -3153,17 +3289,18 @@ void* wd_net_thread_main(void* arg) {
             }
             break;
         }
-        const struct sockaddr_in peer_addr = initial.peer;
-        int tcp_fd = initial.fd;
-        const struct wd_client_hello_payload hello = initial.hello;
+        const struct sockaddr_in             peer_addr = initial.peer;
+        int                                  tcp_fd    = initial.fd;
+        const struct wd_client_hello_payload hello     = initial.hello;
 
         struct wd_negotiation_snapshot negotiation_snapshot;
-        if (!wd_server_begin_session(server, &hello, &negotiation_snapshot)) {
+        if (!wd_server_begin_session(server, &hello, &negotiation_snapshot))
+        {
             close(tcp_fd);
             continue;
         }
         struct wd_server_config_payload cfg;
-        const uint8_t session_id = net->session_id;
+        const uint8_t                   session_id = net->session_id;
 
         struct sockaddr_in client_udp_addr;
         memset(&client_udp_addr, 0, sizeof(client_udp_addr));
@@ -3173,14 +3310,11 @@ void* wd_net_thread_main(void* arg) {
         client_udp_addr.sin_port   = htons(hello.client_udp_port);
 
         struct wd_tcp_reader negotiation_reader;
-        wd_tcp_reader_init(&negotiation_reader,
-                           wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
-                                                           WD_PROTOCOL_CLIENT_TO_SERVER));
-        const uint64_t negotiation_deadline_ns =
-            wd_now_ns() + (uint64_t)WD_TCP_NEGOTIATION_TIMEOUT_MS * WD_NSEC_PER_MSEC;
+        wd_tcp_reader_init(&negotiation_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
+                                                                                WD_PROTOCOL_CLIENT_TO_SERVER));
+        const uint64_t negotiation_deadline_ns = wd_now_ns() + (uint64_t)WD_TCP_NEGOTIATION_TIMEOUT_MS * WD_NSEC_PER_MSEC;
 
-        uint16_t selected_udp_payload =
-            run_udp_mtu_probe(server, tcp_fd, &client_udp_addr, &negotiation_reader, negotiation_deadline_ns);
+        uint16_t selected_udp_payload = run_udp_mtu_probe(server, tcp_fd, &client_udp_addr, &negotiation_reader, negotiation_deadline_ns);
         if (!wd_server_negotiation_active(server, negotiation_deadline_ns))
         {
             wd_tcp_reader_destroy(&negotiation_reader);
@@ -3189,13 +3323,13 @@ void* wd_net_thread_main(void* arg) {
             continue;
         }
 
-        uint64_t selected_link_rate = run_udp_throughput_probe(server, tcp_fd, &client_udp_addr, selected_udp_payload,
-                                                               &negotiation_reader, negotiation_deadline_ns);
-        const struct wd_negotiated_media media = wd_server_select_media(server, &hello, selected_link_rate);
-        const uint32_t selected_video_codec = media.video_codec, selected_audio_bitrate = media.audio_bitrate;
-        const uint16_t selected_audio_latency_ms = media.audio_latency_ms;
-        const uint8_t selected_audio_channels = media.audio_channels;
-        const bool client_video_tcp = selected_video_codec != 0, client_audio_tcp = selected_audio_bitrate != 0;
+        uint64_t selected_link_rate =
+            run_udp_throughput_probe(server, tcp_fd, &client_udp_addr, selected_udp_payload, &negotiation_reader, negotiation_deadline_ns);
+        const struct wd_negotiated_media media                = wd_server_select_media(server, &hello, selected_link_rate);
+        const uint32_t                   selected_video_codec = media.video_codec, selected_audio_bitrate = media.audio_bitrate;
+        const uint16_t                   selected_audio_latency_ms = media.audio_latency_ms;
+        const uint8_t                    selected_audio_channels   = media.audio_channels;
+        const bool                       client_video_tcp = selected_video_codec != 0, client_audio_tcp = selected_audio_bitrate != 0;
         if (!wd_server_negotiation_active(server, negotiation_deadline_ns))
         {
             wd_tcp_reader_destroy(&negotiation_reader);
@@ -3231,20 +3365,24 @@ void* wd_net_thread_main(void* arg) {
             continue;
         }
 
-        int input_tcp_fd     = -1;
-        int selection_tcp_fd = -1;
-        int video_tcp_fd     = -1;
-        int audio_tcp_fd     = -1;
-        const struct wd_aux_channel_identity aux_identity = {
-            .session_id = cfg.session_id,
+        int                                  input_tcp_fd     = -1;
+        int                                  selection_tcp_fd = -1;
+        int                                  video_tcp_fd     = -1;
+        int                                  audio_tcp_fd     = -1;
+        const struct wd_aux_channel_identity aux_identity     = {
+            .session_id       = cfg.session_id,
             .connection_token = cfg.connection_token,
         };
         struct wd_connection_admission pending_aux;
         wd_admission_init(&pending_aux);
         pending_aux.frame_lifetime_ns = wd_tcp_aux_accept_timeout_ns(cfg.link_rtt_ms);
-        struct wd_aux_admission aux = {
-            .server = server, .identity = &aux_identity, .input_tcp_fd = &input_tcp_fd,
-            .selection_tcp_fd = &selection_tcp_fd, .video_tcp_fd = &video_tcp_fd, .audio_tcp_fd = &audio_tcp_fd,
+        struct wd_aux_admission aux   = {
+            .server           = server,
+            .identity         = &aux_identity,
+            .input_tcp_fd     = &input_tcp_fd,
+            .selection_tcp_fd = &selection_tcp_fd,
+            .video_tcp_fd     = &video_tcp_fd,
+            .audio_tcp_fd     = &audio_tcp_fd,
         };
         if (!wd_accept_required_aux_channels(server, &pending_aux, &aux, tcp_fd, cfg.link_rtt_ms))
         {
@@ -3303,8 +3441,9 @@ void* wd_net_thread_main(void* arg) {
                         selection_tcp_fd >= 0 ? "yes" : "no", video_tcp_fd >= 0 ? "yes" : "no", client_video_tcp ? "yes" : "no",
                         client_video_tcp ? wd_video_codec_name(selected_video_codec) : "none", client_video_tcp ? "tcp" : "none",
                         audio_tcp_fd >= 0 ? "yes" : "no", client_audio_tcp ? "yes" : "no", client_audio_tcp ? "opus" : "none",
-                        server->display_width, server->display_height, server->tile_width, server->tile_height, wd_frame_rate_normalize_client_request(hello.requested_session_fps),
-                        hello.link_cap_kib_per_second, (unsigned long long)(net->stream_policy.tile_media_bytes_per_second / 1024ull));
+                        server->display_width, server->display_height, server->tile_width, server->tile_height,
+                        wd_frame_rate_normalize_client_request(hello.requested_session_fps), hello.link_cap_kib_per_second,
+                        (unsigned long long)(net->stream_policy.tile_media_bytes_per_second / 1024ull));
 
             if (input_tcp_fd >= 0)
             {
@@ -3328,18 +3467,14 @@ void* wd_net_thread_main(void* arg) {
         struct wd_tcp_reader input_reader;
         struct wd_tcp_reader selection_reader;
         struct wd_tcp_reader video_reader;
-        wd_tcp_reader_init(&control_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_CONTROL,
-                                                                             WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                             WD_PROTOCOL_CLIENT_TO_SERVER));
-        wd_tcp_reader_init(&input_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_INPUT,
-                                                                           WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                           WD_PROTOCOL_CLIENT_TO_SERVER));
-        wd_tcp_reader_init(&selection_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_SELECTION,
-                                                                               WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                               WD_PROTOCOL_CLIENT_TO_SERVER));
-        wd_tcp_reader_init(&video_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_VIDEO,
-                                                                           WD_PROTOCOL_PHASE_ESTABLISHED,
-                                                                           WD_PROTOCOL_CLIENT_TO_SERVER));
+        wd_tcp_reader_init(&control_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                                            WD_PROTOCOL_CLIENT_TO_SERVER));
+        wd_tcp_reader_init(&input_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                                          WD_PROTOCOL_CLIENT_TO_SERVER));
+        wd_tcp_reader_init(&selection_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                                              WD_PROTOCOL_CLIENT_TO_SERVER));
+        wd_tcp_reader_init(&video_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                                          WD_PROTOCOL_CLIENT_TO_SERVER));
 
         while (wd_net_run_state_is_running(&net->run_state))
         {
@@ -3401,7 +3536,7 @@ void* wd_net_thread_main(void* arg) {
             const uint64_t poll_now_ns = wd_now_ns();
             if (selection_tcp_fd < 0 || (client_video_tcp && video_tcp_fd < 0) || (client_audio_tcp && audio_tcp_fd < 0))
             {
-                listen_pfd_idx = nfds;
+                listen_pfd_idx  = nfds;
                 have_listen_pfd = true;
                 nfds += wd_admission_pollfds(&pending_aux, net->listen_fd, poll_now_ns, pfds + nfds);
             }
@@ -3436,8 +3571,8 @@ void* wd_net_thread_main(void* arg) {
                 int old_video_fd     = video_tcp_fd;
                 int old_audio_fd     = audio_tcp_fd;
 
-                if (!wd_admission_service(&pending_aux, pfds + listen_pfd_idx, receive_now_ns,
-                                          wd_aux_admission_max_payload(), wd_admit_aux_channel, &aux))
+                if (!wd_admission_service(&pending_aux, pfds + listen_pfd_idx, receive_now_ns, wd_aux_admission_max_payload(),
+                                          wd_admit_aux_channel, &aux))
                 {
                     break;
                 }
@@ -3494,17 +3629,17 @@ void* wd_net_thread_main(void* arg) {
                 }
             }
 
-            if (have_input_pfd && ((pfds[input_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) ||
-                                        wd_tcp_reader_has_partial_frame(&input_reader)))
+            if (have_input_pfd &&
+                ((pfds[input_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) || wd_tcp_reader_has_partial_frame(&input_reader)))
             {
-                struct wd_tcp_message input_message;
+                struct wd_tcp_message     input_message;
                 enum wd_tcp_reader_status input_status =
-                    wd_tcp_reader_receive(&input_reader, input_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS, WD_TCP_FRAME_MAX_LIFETIME_NS, &input_message);
+                    wd_tcp_reader_receive(&input_reader, input_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS,
+                                          WD_TCP_FRAME_MAX_LIFETIME_NS, &input_message);
 
                 if (input_status == WD_TCP_READER_MESSAGE &&
-                    !wd_protocol_message_allowed(input_message.message_type, WD_PROTOCOL_CHANNEL_INPUT,
-                                                 WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
-                                                 input_message.payload_size))
+                    !wd_protocol_message_allowed(input_message.message_type, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                 WD_PROTOCOL_CLIENT_TO_SERVER, input_message.payload_size))
                 {
                     WD_LOG_WARN("rejected input channel message=%s(%u) size=%u", wd_protocol_message_name(input_message.message_type),
                                 input_message.message_type, input_message.payload_size);
@@ -3548,11 +3683,12 @@ void* wd_net_thread_main(void* arg) {
             }
 
             if (have_select_pfd && ((pfds[select_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) ||
-                                         wd_tcp_reader_has_partial_frame(&selection_reader)))
+                                    wd_tcp_reader_has_partial_frame(&selection_reader)))
             {
-                struct wd_tcp_message selection_message;
-                enum wd_tcp_reader_status selection_status = wd_tcp_reader_receive(
-                    &selection_reader, selection_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS, WD_TCP_FRAME_MAX_LIFETIME_NS, &selection_message);
+                struct wd_tcp_message     selection_message;
+                enum wd_tcp_reader_status selection_status =
+                    wd_tcp_reader_receive(&selection_reader, selection_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS,
+                                          WD_TCP_FRAME_MAX_LIFETIME_NS, &selection_message);
 
                 if (selection_status == WD_TCP_READER_MESSAGE &&
                     !wd_protocol_message_allowed(selection_message.message_type, WD_PROTOCOL_CHANNEL_SELECTION,
@@ -3590,17 +3726,17 @@ void* wd_net_thread_main(void* arg) {
                 }
             }
 
-            if (have_video_pfd && ((pfds[video_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) ||
-                                        wd_tcp_reader_has_partial_frame(&video_reader)))
+            if (have_video_pfd &&
+                ((pfds[video_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) || wd_tcp_reader_has_partial_frame(&video_reader)))
             {
-                struct wd_tcp_message video_message;
+                struct wd_tcp_message     video_message;
                 enum wd_tcp_reader_status video_status =
-                    wd_tcp_reader_receive(&video_reader, video_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS, WD_TCP_FRAME_MAX_LIFETIME_NS, &video_message);
+                    wd_tcp_reader_receive(&video_reader, video_tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS,
+                                          WD_TCP_FRAME_MAX_LIFETIME_NS, &video_message);
 
                 if (video_status == WD_TCP_READER_MESSAGE &&
-                    !wd_protocol_message_allowed(video_message.message_type, WD_PROTOCOL_CHANNEL_VIDEO,
-                                                 WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
-                                                 video_message.payload_size))
+                    !wd_protocol_message_allowed(video_message.message_type, WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                 WD_PROTOCOL_CLIENT_TO_SERVER, video_message.payload_size))
                 {
                     WD_LOG_WARN("rejected video channel message=%s(%u) size=%u", wd_protocol_message_name(video_message.message_type),
                                 video_message.message_type, video_message.payload_size);
@@ -3647,9 +3783,9 @@ void* wd_net_thread_main(void* arg) {
             if ((pfds[control_pfd_idx].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) ||
                 wd_tcp_reader_has_partial_frame(&control_reader))
             {
-                struct wd_tcp_message control_message;
-                const enum wd_tcp_reader_status control_status =
-                    wd_tcp_reader_receive(&control_reader, tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS, WD_TCP_FRAME_MAX_LIFETIME_NS, &control_message);
+                struct wd_tcp_message           control_message;
+                const enum wd_tcp_reader_status control_status = wd_tcp_reader_receive(
+                    &control_reader, tcp_fd, receive_now_ns, WD_TCP_FRAME_IDLE_TIMEOUT_NS, WD_TCP_FRAME_MAX_LIFETIME_NS, &control_message);
                 if (control_status == WD_TCP_READER_NEED_MORE)
                 {
                     continue;
@@ -3660,10 +3796,11 @@ void* wd_net_thread_main(void* arg) {
                     break;
                 }
 
-                const bool handled = wd_server_dispatch_established_control(server, &cfg, selected_udp_payload,
-                    &control_message, wd_server_send_current_config_locked);
+                const bool handled = wd_server_dispatch_established_control(server, &cfg, selected_udp_payload, &control_message,
+                                                                            wd_server_send_current_config_locked);
                 wd_tcp_message_release(&control_message);
-                if (!handled) break;
+                if (!handled)
+                    break;
             }
         }
 

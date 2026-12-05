@@ -32,11 +32,15 @@ void test_tile_recovery_completion_matrix() {
             "recovery should complete at the timeout boundary");
     require(wd_tile_recovery_decide(true, 7, 6, UINT32_MAX, 0) == WD_TILE_RECOVERY_WAIT, "zero timeout should disable timeout completion");
 
-    require(wd_video_entry_allowed(false, false, 0, false, WD_VIDEO_RECOVERY_NONE), "video entry should be allowed when recovery and cooldown are clear");
+    require(wd_video_entry_allowed(false, false, 0, false, WD_VIDEO_RECOVERY_NONE),
+            "video entry should be allowed when recovery and cooldown are clear");
     require(!wd_video_entry_allowed(false, true, 0, true, WD_VIDEO_RECOVERY_PLANNED), "active tile recovery should block video entry");
-    require(!wd_video_entry_allowed(false, false, 1, false, WD_VIDEO_RECOVERY_PLANNED), "retry cooldown should block automatic video entry");
-    require(wd_video_entry_allowed(false, false, 1, true, WD_VIDEO_RECOVERY_PLANNED), "forced video should bypass the post-recovery retry cooldown");
-    require(!wd_video_entry_allowed(false, true, 1, true, WD_VIDEO_RECOVERY_PLANNED), "active tile recovery should block even forced video entry");
+    require(!wd_video_entry_allowed(false, false, 1, false, WD_VIDEO_RECOVERY_PLANNED),
+            "retry cooldown should block automatic video entry");
+    require(wd_video_entry_allowed(false, false, 1, true, WD_VIDEO_RECOVERY_PLANNED),
+            "forced video should bypass the post-recovery retry cooldown");
+    require(!wd_video_entry_allowed(false, true, 1, true, WD_VIDEO_RECOVERY_PLANNED),
+            "active tile recovery should block even forced video entry");
 }
 
 void test_video_epoch_plan_commit_guards() {
@@ -68,16 +72,16 @@ void test_client_video_health_precedence() {
     wd_client_video_health_metrics metrics{};
     metrics.server_frames_tx = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_IDLE, "health requires at least one client report");
-    metrics.client_reports = 1;
-    metrics.server_frames_tx = 0;
+    metrics.client_reports         = 1;
+    metrics.server_frames_tx       = 0;
     metrics.client_decode_failures = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE,
             "explicit decode failure must not be hidden by zero server-frame accounting");
-    metrics.client_decode_failures = 0;
+    metrics.client_decode_failures    = 0;
     metrics.client_decode_queue_drops = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED,
             "explicit compressed drops must not be hidden by zero server-frame accounting");
-    metrics.client_decode_queue_drops = 0;
+    metrics.client_decode_queue_drops  = 0;
     metrics.client_need_keyframe_drops = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_AWAITING_KEYFRAME,
             "explicit dependency drops must not be hidden by zero server-frame accounting");
@@ -103,13 +107,13 @@ void test_client_video_health_precedence() {
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_NORMAL,
             "successful presentation should classify as normal");
 
-    metrics.client_frames_presented = 0;
-    metrics.client_frames_decoded   = 2;
-    metrics.client_audio_video_sync_holds = 3;
-    metrics.client_audio_playback_state = WD_CLIENT_AUDIO_PLAYBACK_BUFFERING;
-    metrics.client_audio_video_startup_hold_ms = 500;
+    metrics.client_frames_presented                 = 0;
+    metrics.client_frames_decoded                   = 2;
+    metrics.client_audio_video_sync_holds           = 3;
+    metrics.client_audio_playback_state             = WD_CLIENT_AUDIO_PLAYBACK_BUFFERING;
+    metrics.client_audio_video_startup_hold_ms      = 500;
     metrics.client_audio_video_sync_hold_current_ms = 500;
-    metrics.client_queue_depth      = 1;
+    metrics.client_queue_depth                      = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_AUDIO_WAIT,
             "decoded queued frames held by audio should not be a pipeline failure");
 
@@ -118,7 +122,7 @@ void test_client_video_health_precedence() {
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_AUDIO_WAIT,
             "an interval queue peak should preserve audio-wait classification after the queue drains");
 
-    metrics.client_audio_playback_state = WD_CLIENT_AUDIO_PLAYBACK_PLAYING;
+    metrics.client_audio_playback_state             = WD_CLIENT_AUDIO_PLAYBACK_PLAYING;
     metrics.client_audio_video_sync_hold_current_ms = 1500;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_AUDIO_WAIT,
             "a bounded playing-state audio hold should not be classified as a video stall");
@@ -127,7 +131,7 @@ void test_client_video_health_precedence() {
             "an excessive playing-state hold must stop concealing a video stall");
     metrics.client_audio_playback_state = WD_CLIENT_AUDIO_PLAYBACK_BUFFERING;
 
-    metrics.client_audio_video_startup_timeouts = 1;
+    metrics.client_audio_video_startup_timeouts     = 1;
     metrics.client_audio_video_sync_hold_current_ms = 0;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_PIPELINE_STALL,
             "an expired startup gate with no active hold must expose a video presentation stall");
@@ -143,23 +147,22 @@ void test_client_video_health_precedence() {
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_IDLE,
             "no observed client video activity should remain idle");
 
-    metrics.client_decode_queue_capacity = 4;
+    metrics.client_decode_queue_capacity  = 4;
     metrics.client_decode_queue_depth_max = 4;
-    metrics.client_frames_presented = 1;
+    metrics.client_frames_presented       = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_NORMAL,
             "a full decode-queue high-water mark with successful presentation is not an overflow");
     metrics.client_decode_queue_depth = 4;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_NORMAL,
             "a currently full queue alone cannot invalidate decoder references");
-    metrics.client_decode_queue_depth = 0;
+    metrics.client_decode_queue_depth     = 0;
     metrics.client_decode_queue_depth_max = 0;
-    metrics.client_decode_queue_drops = 1;
+    metrics.client_decode_queue_drops     = 1;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED,
             "compressed decode queue drops should request in-place overload recovery");
     require(wd_video_safe_decode_fps(34000000ull, 30, 85) == 25,
             "34ms software decode should cap a 30fps request near 25fps with headroom");
-    require(wd_video_safe_decode_fps(10000000ull, 30, 85) == 30,
-            "fast decode should retain the requested ceiling");
+    require(wd_video_safe_decode_fps(10000000ull, 30, 85) == 30, "fast decode should retain the requested ceiling");
 
     require(std::strcmp(wd_client_video_health_name(WD_CLIENT_VIDEO_HEALTH_IDLE), "idle") == 0 &&
                 std::strcmp(wd_client_video_health_name(WD_CLIENT_VIDEO_HEALTH_NORMAL), "normal") == 0 &&
@@ -172,7 +175,6 @@ void test_client_video_health_precedence() {
             "health names should cover every public class and unknown values");
 }
 
-
 void test_connection_mode_transition_matrix() {
     require(!wd_video_entry_allowed(true, false, 0, true, WD_VIDEO_RECOVERY_NONE),
             "forced video must wait for the exact bootstrap presentation");
@@ -184,8 +186,7 @@ void test_connection_mode_transition_matrix() {
             "forced video must respect the circuit breaker after a real pipeline failure");
     require(wd_video_entry_allowed(false, false, 0, true, WD_VIDEO_RECOVERY_FAILURE),
             "forced video may retry after the failure cooldown expires");
-    require(wd_tile_recovery_decide(true, 42, 41, 4, 5) == WD_TILE_RECOVERY_WAIT,
-            "a stale presentation cannot complete recovery");
+    require(wd_tile_recovery_decide(true, 42, 41, 4, 5) == WD_TILE_RECOVERY_WAIT, "a stale presentation cannot complete recovery");
     require(wd_tile_recovery_decide(true, 42, 42, 4, 5) == WD_TILE_RECOVERY_COMPLETE_PRESENTED,
             "the exact recovery epoch completes recovery");
 }

@@ -121,9 +121,8 @@ static ssize_t wd_keyboard_find_pressed_key(const struct wd_server* server, uint
         return -1;
     }
 
-    const size_t count = server->pressed_keycode_count <= WD_SERVER_PRESSED_KEY_CAPACITY
-                             ? server->pressed_keycode_count
-                             : WD_SERVER_PRESSED_KEY_CAPACITY;
+    const size_t count =
+        server->pressed_keycode_count <= WD_SERVER_PRESSED_KEY_CAPACITY ? server->pressed_keycode_count : WD_SERVER_PRESSED_KEY_CAPACITY;
 
     for (size_t i = 0; i < count; ++i)
     {
@@ -191,9 +190,8 @@ void wd_keyboard_notify_enter(struct wd_server* server, struct wlr_surface* surf
         return;
     }
 
-    const size_t pressed_count = server->pressed_keycode_count <= WD_SERVER_PRESSED_KEY_CAPACITY
-                                     ? server->pressed_keycode_count
-                                     : WD_SERVER_PRESSED_KEY_CAPACITY;
+    const size_t pressed_count =
+        server->pressed_keycode_count <= WD_SERVER_PRESSED_KEY_CAPACITY ? server->pressed_keycode_count : WD_SERVER_PRESSED_KEY_CAPACITY;
     if (pressed_count != server->pressed_keycode_count)
     {
         WD_LOG_ERROR("clamping corrupt pressed-key state for keyboard enter count=%zu capacity=%u", server->pressed_keycode_count,
@@ -201,8 +199,7 @@ void wd_keyboard_notify_enter(struct wd_server* server, struct wlr_surface* surf
     }
 
     wlr_seat_set_keyboard(server->seat, server->keyboard);
-    wlr_seat_keyboard_notify_enter(server->seat, surface, server->pressed_keycodes, pressed_count,
-                                   &server->keyboard->modifiers);
+    wlr_seat_keyboard_notify_enter(server->seat, surface, server->pressed_keycodes, pressed_count, &server->keyboard->modifiers);
     server->net.stats.keyboard_enter_events++;
 }
 
@@ -213,8 +210,7 @@ static bool notify_key_and_modifiers(struct wd_server* server, const struct wd_q
     }
 
     const enum wd_key_transition transition = wd_key_transition_classify(
-        server->pressed_keycodes, server->pressed_keycode_count, WD_SERVER_PRESSED_KEY_CAPACITY,
-        event->evdev_key_code, event->pressed);
+        server->pressed_keycodes, server->pressed_keycode_count, WD_SERVER_PRESSED_KEY_CAPACITY, event->evdev_key_code, event->pressed);
     if (transition != WD_KEY_TRANSITION_ACCEPT)
     {
         if (transition == WD_KEY_TRANSITION_INVALID_STATE)
@@ -294,7 +290,7 @@ void wd_keyboard_release_all_pressed_keys(struct wd_server* server) {
      * bookkeeping synchronized. */
     while (server->pressed_keycode_count > 0)
     {
-        const uint32_t key = server->pressed_keycodes[server->pressed_keycode_count - 1u];
+        const uint32_t                   key     = server->pressed_keycodes[server->pressed_keycode_count - 1u];
         const struct wd_queued_key_event release = {
             .evdev_key_code         = key,
             .pressed                = false,

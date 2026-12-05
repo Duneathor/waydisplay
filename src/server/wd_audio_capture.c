@@ -71,8 +71,8 @@ static void wd_audio_capture_process(void* userdata) {
 
     if (data && chunk && frame_size != 0 && data->maxsize != 0)
     {
-        corrupted = (chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) != 0;
-        silent    = (chunk->flags & SPA_CHUNK_FLAG_EMPTY) != 0;
+        corrupted             = (chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) != 0;
+        silent                = (chunk->flags & SPA_CHUNK_FLAG_EMPTY) != 0;
         const uint32_t offset = chunk->offset % data->maxsize;
         const uint32_t bytes  = SPA_MIN(chunk->size, data->maxsize - offset);
         frames                = bytes / frame_size;
@@ -89,9 +89,9 @@ static void wd_audio_capture_process(void* userdata) {
     else if ((samples || silent) && frames > 0 && generation == __atomic_load_n(&capture->delivery_generation, __ATOMIC_ACQUIRE) &&
              __atomic_load_n(&capture->delivery_enabled, __ATOMIC_ACQUIRE))
     {
-        struct pw_time                 time      = {0};
-        const bool                     have_time = pw_stream_get_time_n(capture->stream, &time, sizeof(time)) >= 0;
-        const struct wd_audio_capture_timing timing = {
+        struct pw_time                       time      = {0};
+        const bool                           have_time = pw_stream_get_time_n(capture->stream, &time, sizeof(time)) >= 0;
+        const struct wd_audio_capture_timing timing    = {
             .cycle_start_ns    = have_time && time.now > 0 ? (uint64_t)time.now : wd_now_ns(),
             .position          = have_time ? time.ticks : 0,
             .clock_id          = 0,

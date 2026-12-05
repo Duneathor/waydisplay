@@ -18,13 +18,11 @@ static int wd_hevc_nal_header(const uint8_t* bytes, size_t available) {
 }
 
 static size_t wd_escaped_prefix_length(const uint8_t* data, size_t len) {
-    if (len >= 7 && data[0] == 0 && data[1] == 0 && data[2] == 3 && data[3] == 0 && data[4] == 1 &&
-        wd_hevc_nal_header(data + 5, len - 5))
+    if (len >= 7 && data[0] == 0 && data[1] == 0 && data[2] == 3 && data[3] == 0 && data[4] == 1 && wd_hevc_nal_header(data + 5, len - 5))
     {
         return 5;
     }
-    if (len >= 6 && data[0] == 0 && data[1] == 0 && data[2] == 3 && data[3] == 1 &&
-        wd_hevc_nal_header(data + 4, len - 4))
+    if (len >= 6 && data[0] == 0 && data[1] == 0 && data[2] == 3 && data[3] == 1 && wd_hevc_nal_header(data + 4, len - 4))
     {
         return 4;
     }
@@ -62,8 +60,8 @@ int wd_hevc_annexb_repair_vaapi(uint8_t* data, size_t* size) {
     }
 
     const size_t repaired_prefix = escaped - 1u;
-    data[0] = 0;
-    data[1] = 0;
+    data[0]                      = 0;
+    data[1]                      = 0;
     if (repaired_prefix == 4)
     {
         data[2] = 0;

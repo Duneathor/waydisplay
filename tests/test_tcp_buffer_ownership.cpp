@@ -51,14 +51,14 @@ void test_fragmented_receive_transfers_owner() {
     int sockets[2] = {-1, -1};
     CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
 
-    constexpr uint32_t PayloadSize = static_cast<uint32_t>(sizeof(wd_video_frame_payload_header)) + 8192u;
+    constexpr uint32_t   PayloadSize = static_cast<uint32_t>(sizeof(wd_video_frame_payload_header)) + 8192u;
     std::vector<uint8_t> payload(PayloadSize);
     for (uint32_t i = 0; i < PayloadSize; ++i)
     {
         payload[i] = static_cast<uint8_t>((i * 29u + 7u) & 0xffu);
     }
 
-    const auto wire = make_header(WD_MSG_VIDEO_FRAME, PayloadSize);
+    const auto    wire = make_header(WD_MSG_VIDEO_FRAME, PayloadSize);
     wd_tcp_reader reader{};
     wd_tcp_reader_init(&reader, PayloadSize);
 
@@ -113,7 +113,7 @@ void test_message_release_and_reader_reset() {
     CHECK(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
 
     const std::array<uint8_t, sizeof(wd_link_probe_payload)> payload{};
-    const auto wire = make_header(WD_MSG_LINK_PROBE_PING, payload.size());
+    const auto                                               wire = make_header(WD_MSG_LINK_PROBE_PING, payload.size());
     send_exact(sockets[0], wire.data(), wire.size());
     send_exact(sockets[0], payload.data(), payload.size());
 

@@ -1,6 +1,6 @@
 #include "video_decode_queue_policy.h"
-#include "wd_video_transition.h"
 #include "waydisplay/wd_config.h"
+#include "wd_video_transition.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -11,7 +11,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                    \
+            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                     \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -20,8 +20,8 @@ namespace {
 
 void test_scrub_overflow_requests_keyframe_without_tile_handoff() {
     constexpr uint32_t capacity = WD_CLIENT_VIDEO_DECODE_INPUT_QUEUE_CAPACITY;
-    bool waiting = false;
-    uint32_t depth = 0;
+    bool               waiting  = false;
+    uint32_t           depth    = 0;
 
     for (uint32_t i = 0; i < capacity; ++i)
     {
@@ -35,7 +35,7 @@ void test_scrub_overflow_requests_keyframe_without_tile_handoff() {
     CHECK(overflow.action == WD_CLIENT_VIDEO_DECODE_QUEUE_RECOVER_OVERFLOW);
     CHECK(overflow.clear_queue);
     CHECK(overflow.wait_for_keyframe);
-    depth = 0;
+    depth   = 0;
     waiting = overflow.wait_for_keyframe;
 
     const auto dependent = wd_client_video_decode_queue_plan_compute(depth, capacity, waiting, false, false);
@@ -80,12 +80,10 @@ void test_feedback_actions_keep_transient_overload_in_video() {
     CHECK(wd_video_feedback_action_classify(0) == WD_VIDEO_FEEDBACK_ACTION_NONE);
     CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_AUDIO_SYNC_HOLD) == WD_VIDEO_FEEDBACK_ACTION_NONE);
     CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_PRESENTATION_STALL) == WD_VIDEO_FEEDBACK_ACTION_NONE);
-    CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME) ==
-          WD_VIDEO_FEEDBACK_ACTION_RECOVER_IN_VIDEO);
+    CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME) == WD_VIDEO_FEEDBACK_ACTION_RECOVER_IN_VIDEO);
     CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_DECODE_OVERLOAD | WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME) ==
           WD_VIDEO_FEEDBACK_ACTION_RECOVER_IN_VIDEO);
-    CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_DECODE_FAILURE) ==
-          WD_VIDEO_FEEDBACK_ACTION_FALLBACK_TILES);
+    CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_DECODE_FAILURE) == WD_VIDEO_FEEDBACK_ACTION_FALLBACK_TILES);
     CHECK(wd_video_feedback_action_classify(WD_VIDEO_FEEDBACK_PUBLISH_FAILURE | WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME) ==
           WD_VIDEO_FEEDBACK_ACTION_FALLBACK_TILES);
 }

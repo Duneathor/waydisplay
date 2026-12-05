@@ -14,12 +14,12 @@ enum wd_client_session_phase {
 };
 
 struct wd_client_session {
-    int control_fd;
-    int input_fd;
-    int selection_fd;
-    int video_fd;
-    int audio_fd;
-    int udp_fd;
+    int                          control_fd;
+    int                          input_fd;
+    int                          selection_fd;
+    int                          video_fd;
+    int                          audio_fd;
+    int                          udp_fd;
     enum wd_client_session_phase phase;
 };
 

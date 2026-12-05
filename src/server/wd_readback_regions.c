@@ -3,21 +3,19 @@
 #include <limits.h>
 
 static void set_full_region(int max_width, int max_height, struct wd_readback_region* regions, bool* out_full_readback) {
-    regions[0] = (struct wd_readback_region){.x = 0, .y = 0, .width = max_width, .height = max_height};
+    regions[0]         = (struct wd_readback_region){.x = 0, .y = 0, .width = max_width, .height = max_height};
     *out_full_readback = true;
 }
 
-size_t wd_readback_plan_regions(bool full_damage, const bool* damage_tiles, uint32_t damage_tile_count,
-                                uint32_t total_tiles, uint16_t tiles_x, uint16_t tile_width, uint16_t tile_height,
-                                int max_width, int max_height, struct wd_readback_region* regions,
-                                size_t region_capacity, bool* out_full_readback) {
+size_t wd_readback_plan_regions(bool full_damage, const bool* damage_tiles, uint32_t damage_tile_count, uint32_t total_tiles,
+                                uint16_t tiles_x, uint16_t tile_width, uint16_t tile_height, int max_width, int max_height,
+                                struct wd_readback_region* regions, size_t region_capacity, bool* out_full_readback) {
     if (!regions || region_capacity == 0 || !out_full_readback || max_width <= 0 || max_height <= 0)
     {
         return 0;
     }
 
-    if (full_damage || !damage_tiles || damage_tile_count == 0 || total_tiles == 0 || tiles_x == 0 || tile_width == 0 ||
-        tile_height == 0)
+    if (full_damage || !damage_tiles || damage_tile_count == 0 || total_tiles == 0 || tiles_x == 0 || tile_width == 0 || tile_height == 0)
     {
         set_full_region(max_width, max_height, regions, out_full_readback);
         return 1;
@@ -107,8 +105,7 @@ size_t wd_readback_plan_regions(bool full_damage, const bool* damage_tiles, uint
                     overflowed = true;
                     continue;
                 }
-                regions[region_count++] =
-                    (struct wd_readback_region){.x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1};
+                regions[region_count++] = (struct wd_readback_region){.x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1};
             }
         }
     }
@@ -121,12 +118,11 @@ size_t wd_readback_plan_regions(bool full_damage, const bool* damage_tiles, uint
 
     if (overflowed)
     {
-        regions[0] = (struct wd_readback_region){
-            .x = bound_x1, .y = bound_y1, .width = bound_x2 - bound_x1, .height = bound_y2 - bound_y1};
+        regions[0] = (struct wd_readback_region){.x = bound_x1, .y = bound_y1, .width = bound_x2 - bound_x1, .height = bound_y2 - bound_y1};
         region_count = 1;
     }
 
-    *out_full_readback = region_count == 1 && regions[0].x == 0 && regions[0].y == 0 &&
-                         regions[0].width == max_width && regions[0].height == max_height;
+    *out_full_readback =
+        region_count == 1 && regions[0].x == 0 && regions[0].y == 0 && regions[0].width == max_width && regions[0].height == max_height;
     return region_count;
 }

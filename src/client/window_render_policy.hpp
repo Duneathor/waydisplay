@@ -13,9 +13,12 @@ enum class ClientWindowFocusChange { None, Lost, Gained };
 inline bool client_window_focus_after_event(bool focused, ClientWindowFocusChange change) {
     switch (change)
     {
-    case ClientWindowFocusChange::Lost: return false;
-    case ClientWindowFocusChange::Gained: return true;
-    case ClientWindowFocusChange::None: return focused;
+    case ClientWindowFocusChange::Lost:
+        return false;
+    case ClientWindowFocusChange::Gained:
+        return true;
+    case ClientWindowFocusChange::None:
+        return focused;
     }
     return focused;
 }

@@ -3,10 +3,8 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
 
-
-enum wd_video_recovery_action wd_video_recovery_decide(bool keyframe_queued, uint64_t recovery_frame_id,
-                                                       uint64_t presented_frame_id, uint32_t wait_seconds,
-                                                       uint32_t timeout_seconds, uint32_t attempts,
+enum wd_video_recovery_action wd_video_recovery_decide(bool keyframe_queued, uint64_t recovery_frame_id, uint64_t presented_frame_id,
+                                                       uint32_t wait_seconds, uint32_t timeout_seconds, uint32_t attempts,
                                                        uint32_t maximum_attempts) {
     if (keyframe_queued && recovery_frame_id != 0 && presented_frame_id >= recovery_frame_id)
     {
@@ -23,21 +21,19 @@ enum wd_video_recovery_action wd_video_recovery_decide(bool keyframe_queued, uin
     return WD_VIDEO_RECOVERY_ACTION_FALLBACK_TILES;
 }
 
-bool wd_video_recovery_track_keyframe(bool* queued, uint64_t* frame_id, uint32_t* wait_seconds,
-                                      uint64_t newly_queued_frame_id) {
+bool wd_video_recovery_track_keyframe(bool* queued, uint64_t* frame_id, uint32_t* wait_seconds, uint64_t newly_queued_frame_id) {
     if (!queued || !frame_id || !wait_seconds || *queued || newly_queued_frame_id == 0)
     {
         return false;
     }
-    *queued = true;
-    *frame_id = newly_queued_frame_id;
+    *queued       = true;
+    *frame_id     = newly_queued_frame_id;
     *wait_seconds = 0;
     return true;
 }
 
-enum wd_tile_recovery_action wd_tile_recovery_decide(bool refresh_sent, uint64_t required_content_epoch,
-                                                     uint64_t presented_content_epoch, uint32_t wait_seconds,
-                                                     uint32_t timeout_seconds) {
+enum wd_tile_recovery_action wd_tile_recovery_decide(bool refresh_sent, uint64_t required_content_epoch, uint64_t presented_content_epoch,
+                                                     uint32_t wait_seconds, uint32_t timeout_seconds) {
     if (!refresh_sent || required_content_epoch == 0)
     {
         return WD_TILE_RECOVERY_WAIT;
@@ -53,9 +49,10 @@ enum wd_tile_recovery_action wd_tile_recovery_decide(bool refresh_sent, uint64_t
     return WD_TILE_RECOVERY_WAIT;
 }
 
-enum wd_tile_recovery_generation_action wd_tile_recovery_generation_decide(
-    bool refresh_started, bool refresh_sent, uint64_t recovery_framebuffer_generation,
-    uint64_t current_framebuffer_generation, bool recovery_queues_empty) {
+enum wd_tile_recovery_generation_action wd_tile_recovery_generation_decide(bool refresh_started, bool refresh_sent,
+                                                                           uint64_t recovery_framebuffer_generation,
+                                                                           uint64_t current_framebuffer_generation,
+                                                                           bool     recovery_queues_empty) {
     if (!refresh_started || refresh_sent || recovery_framebuffer_generation == 0)
     {
         return WD_TILE_RECOVERY_GENERATION_WAIT;
@@ -87,25 +84,23 @@ bool wd_video_session_bootstrap_required(uint8_t requested_mode, uint32_t client
 
 bool wd_video_control_allows_entry(uint8_t requested_mode, bool video_negotiated, bool video_channel_connected,
                                    bool video_encoder_available) {
-    return requested_mode != WD_VIDEO_MODE_OFF && requested_mode <= WD_VIDEO_MODE_FORCE && video_negotiated &&
-           video_channel_connected && video_encoder_available;
+    return requested_mode != WD_VIDEO_MODE_OFF && requested_mode <= WD_VIDEO_MODE_FORCE && video_negotiated && video_channel_connected &&
+           video_encoder_available;
 }
 
-bool wd_video_auto_mode_wait_for_recovery(bool recovering, uint8_t requested_mode, bool video_negotiated,
-                                          bool video_channel_connected, bool video_encoder_available) {
-    return recovering && wd_video_control_allows_entry(requested_mode, video_negotiated,
-                                                        video_channel_connected, video_encoder_available);
+bool wd_video_auto_mode_wait_for_recovery(bool recovering, uint8_t requested_mode, bool video_negotiated, bool video_channel_connected,
+                                          bool video_encoder_available) {
+    return recovering && wd_video_control_allows_entry(requested_mode, video_negotiated, video_channel_connected, video_encoder_available);
 }
 
-enum wd_planned_video_resume_action wd_planned_video_resume_decide(
-    bool resume_requested, bool recovery_active, bool bootstrap_pending, uint8_t requested_mode,
-    bool video_negotiated, bool video_channel_connected, bool video_encoder_available) {
+enum wd_planned_video_resume_action wd_planned_video_resume_decide(bool resume_requested, bool recovery_active, bool bootstrap_pending,
+                                                                   uint8_t requested_mode, bool video_negotiated,
+                                                                   bool video_channel_connected, bool video_encoder_available) {
     if (!resume_requested)
     {
         return WD_PLANNED_VIDEO_RESUME_WAIT;
     }
-    if (!wd_video_control_allows_entry(requested_mode, video_negotiated, video_channel_connected,
-                                       video_encoder_available))
+    if (!wd_video_control_allows_entry(requested_mode, video_negotiated, video_channel_connected, video_encoder_available))
     {
         return WD_PLANNED_VIDEO_RESUME_CLEAR;
     }
@@ -156,8 +151,8 @@ bool wd_video_decode_queue_pressure(uint32_t peak_depth, uint16_t capacity) {
     return capacity != 0 && peak_depth >= capacity;
 }
 
-bool wd_video_cadence_window_pressure(bool visible, bool focused, bool sustained_present_pressure,
-                                      bool decode_queue_peak, bool decode_queue_drops) {
+bool wd_video_cadence_window_pressure(bool visible, bool focused, bool sustained_present_pressure, bool decode_queue_peak,
+                                      bool decode_queue_drops) {
     /* An isolated peak while unfocused may reflect compositor scheduling.
      * Sustained presentation replacements still justify reducing cadence;
      * actual compressed drops must never be ignored. */
@@ -170,8 +165,7 @@ bool wd_video_cadence_window_can_upshift(bool visible, bool focused) {
     return visible && focused;
 }
 
-enum wd_client_video_health_class wd_video_health_for_window(enum wd_client_video_health_class health,
-                                                              bool visible, bool focused) {
+enum wd_client_video_health_class wd_video_health_for_window(enum wd_client_video_health_class health, bool visible, bool focused) {
     /* No presentation while backgrounded is not evidence of broken decoder
      * references. Never suppress real compressed drops or decode errors. */
     if (health == WD_CLIENT_VIDEO_HEALTH_PIPELINE_STALL && (!visible || !focused))
@@ -229,8 +223,8 @@ enum wd_client_video_health_class wd_client_video_health_classify(const struct w
     return WD_CLIENT_VIDEO_HEALTH_IDLE;
 }
 
-struct wd_video_health_streak wd_video_health_streak_update(
-    struct wd_video_health_streak current, enum wd_client_video_health_class sample) {
+struct wd_video_health_streak wd_video_health_streak_update(struct wd_video_health_streak     current,
+                                                            enum wd_client_video_health_class sample) {
     if (sample != WD_CLIENT_VIDEO_HEALTH_PIPELINE_STALL && sample != WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE)
     {
         return (struct wd_video_health_streak){.health = WD_CLIENT_VIDEO_HEALTH_IDLE, .seconds = 0};
@@ -290,7 +284,7 @@ uint16_t wd_video_safe_decode_fps(uint64_t average_decode_ns, uint16_t requested
         return requested_fps;
     }
     const uint64_t numerator = 1000000000ull * (uint64_t)headroom_percent;
-    uint64_t fps = numerator / (average_decode_ns * 100ull);
+    uint64_t       fps       = numerator / (average_decode_ns * 100ull);
     if (fps == 0)
     {
         fps = 1;
@@ -302,14 +296,12 @@ uint16_t wd_video_safe_decode_fps(uint64_t average_decode_ns, uint16_t requested
     return (uint16_t)fps;
 }
 
-uint64_t wd_video_decode_ewma_update(uint64_t current_ewma_ns, uint64_t sample_ns,
-                                     uint32_t new_sample_numerator, uint32_t denominator) {
+uint64_t wd_video_decode_ewma_update(uint64_t current_ewma_ns, uint64_t sample_ns, uint32_t new_sample_numerator, uint32_t denominator) {
     if (sample_ns == 0)
     {
         return current_ewma_ns;
     }
-    if (current_ewma_ns == 0 || denominator == 0 || new_sample_numerator == 0 ||
-        new_sample_numerator >= denominator)
+    if (current_ewma_ns == 0 || denominator == 0 || new_sample_numerator == 0 || new_sample_numerator >= denominator)
     {
         return sample_ns;
     }
@@ -317,10 +309,8 @@ uint64_t wd_video_decode_ewma_update(uint64_t current_ewma_ns, uint64_t sample_n
     return (current_ewma_ns * old_weight + sample_ns * new_sample_numerator) / denominator;
 }
 
-uint16_t wd_video_cadence_downshift_target(uint16_t current_fps, uint16_t requested_fps,
-                                           uint16_t safe_decode_fps, bool hard_overload,
-                                           uint16_t minimum_fps, uint16_t deadband_fps,
-                                           uint32_t overload_percent) {
+uint16_t wd_video_cadence_downshift_target(uint16_t current_fps, uint16_t requested_fps, uint16_t safe_decode_fps, bool hard_overload,
+                                           uint16_t minimum_fps, uint16_t deadband_fps, uint32_t overload_percent) {
     if (current_fps == 0)
     {
         current_fps = requested_fps;
@@ -362,15 +352,13 @@ uint16_t wd_video_cadence_downshift_target(uint16_t current_fps, uint16_t reques
     return (uint16_t)target;
 }
 
-uint16_t wd_video_cadence_upshift_target(uint16_t current_fps, uint16_t requested_fps,
-                                         uint16_t safe_decode_fps, uint16_t deadband_fps,
+uint16_t wd_video_cadence_upshift_target(uint16_t current_fps, uint16_t requested_fps, uint16_t safe_decode_fps, uint16_t deadband_fps,
                                          uint16_t increase_step) {
     if (current_fps == 0 || requested_fps == 0 || current_fps >= requested_fps)
     {
         return current_fps;
     }
-    if (safe_decode_fps != 0 && safe_decode_fps < requested_fps &&
-        (uint32_t)current_fps + deadband_fps >= safe_decode_fps)
+    if (safe_decode_fps != 0 && safe_decode_fps < requested_fps && (uint32_t)current_fps + deadband_fps >= safe_decode_fps)
     {
         return current_fps;
     }

@@ -6,7 +6,15 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x);                                                                                \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
+    } while (0)
 
 int main(void) {
     struct wd_frame frame;
@@ -29,9 +37,7 @@ int main(void) {
 
     int pipefd[2];
     CHECK(pipe(pipefd) == 0);
-    struct wd_frame_drm_plane plane = {
-        .fd = pipefd[0], .stride = 256, .offset = 32, .modifier = 0x1122334455667788ull
-    };
+    struct wd_frame_drm_plane plane = {.fd = pipefd[0], .stride = 256, .offset = 32, .modifier = 0x1122334455667788ull};
     CHECK(wd_frame_set_drm_prime_dup(&frame, 64, 32, 0x34325258u, 1234, &plane, 1));
     close(pipefd[0]);
     close(pipefd[1]);

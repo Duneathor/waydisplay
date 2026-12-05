@@ -1,8 +1,9 @@
 #pragma once
 
+#include "waydisplay/wd_tcp_queue_sink.h"
+
 #include <stdbool.h>
 #include <stdint.h>
-#include "waydisplay/wd_tcp_queue_sink.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,10 +24,10 @@ struct wd_audio_stream_stats {
 bool wd_audio_stream_create(struct wd_audio_stream** out_stream);
 void wd_audio_stream_destroy(struct wd_audio_stream* stream);
 
-bool        wd_audio_stream_available(void);
+bool wd_audio_stream_available(void);
 /* prepare() may recreate an unhealthy idle capture; ready() is a pure probe. */
-bool        wd_audio_stream_prepare(struct wd_audio_stream* stream);
-bool        wd_audio_stream_ready(struct wd_audio_stream* stream);
+bool wd_audio_stream_prepare(struct wd_audio_stream* stream);
+bool wd_audio_stream_ready(struct wd_audio_stream* stream);
 /* Routing identifiers are stream-owned and immutable until destroy(). */
 const char* wd_audio_stream_sink_name(const struct wd_audio_stream* stream);
 const char* wd_audio_stream_sink_target(const struct wd_audio_stream* stream);
@@ -37,10 +38,10 @@ bool wd_audio_stream_start(struct wd_audio_stream* stream, int tcp_fd, uint8_t s
                            uint64_t media_clock_id, uint64_t media_clock_start_ns, uint8_t channels, uint32_t bitrate,
                            uint16_t target_latency_ms);
 bool wd_audio_stream_start_secure(struct wd_audio_stream* stream, uint64_t generation, int wake_fd, uint8_t session_id,
-    uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id, uint64_t media_clock_start_ns,
-    uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms);
-int wd_audio_stream_drain_secure(struct wd_audio_stream* stream, uint64_t generation, bool drained,
-    wd_tcp_queue_sink_fn sink, void* context, uint64_t now);
+                                  uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id, uint64_t media_clock_start_ns,
+                                  uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms);
+int  wd_audio_stream_drain_secure(struct wd_audio_stream* stream, uint64_t generation, bool drained, wd_tcp_queue_sink_fn sink,
+                                  void* context, uint64_t now);
 void wd_audio_stream_stop(struct wd_audio_stream* stream);
 bool wd_audio_stream_running(const struct wd_audio_stream* stream);
 void wd_audio_stream_get_stats(const struct wd_audio_stream* stream, struct wd_audio_stream_stats* stats);

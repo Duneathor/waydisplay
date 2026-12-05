@@ -83,7 +83,7 @@ static bool heap_reserve(struct wd_dirty_region_scheduler* scheduler, size_t cap
         return true;
     }
     size_t next_capacity = scheduler->heap_capacity ? scheduler->heap_capacity * WD_SERVER_DIRTY_REGION_HEAP_GROWTH_MULTIPLIER
-                                                     : WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY;
+                                                    : WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY;
     if (next_capacity < capacity)
     {
         next_capacity = capacity;

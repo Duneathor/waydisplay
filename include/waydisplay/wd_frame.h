@@ -13,9 +13,9 @@ extern "C" {
 #define WD_FRAME_MAX_PLANES 4u
 
 enum wd_frame_storage {
-    WD_FRAME_STORAGE_NONE = 0,
+    WD_FRAME_STORAGE_NONE         = 0,
     WD_FRAME_STORAGE_CPU_XRGB8888 = 1,
-    WD_FRAME_STORAGE_DRM_PRIME = 2,
+    WD_FRAME_STORAGE_DRM_PRIME    = 2,
 };
 
 struct wd_frame_drm_plane {
@@ -54,14 +54,12 @@ struct wd_frame {
 void wd_frame_init(struct wd_frame* frame);
 void wd_frame_reset(struct wd_frame* frame);
 
-bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer, size_t offset,
-                               uint32_t width, uint32_t height, uint32_t stride_bytes,
-                               uint32_t fourcc, uint64_t pts_usec);
+bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer, size_t offset, uint32_t width, uint32_t height,
+                               uint32_t stride_bytes, uint32_t fourcc, uint64_t pts_usec);
 
 /* Duplicate all supplied descriptors with close-on-exec ownership. The caller
  * retains ownership of the input descriptors. */
-bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t height,
-                                uint32_t fourcc, uint64_t pts_usec,
+bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t height, uint32_t fourcc, uint64_t pts_usec,
                                 const struct wd_frame_drm_plane* planes, uint32_t plane_count);
 
 bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source);

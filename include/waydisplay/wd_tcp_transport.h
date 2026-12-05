@@ -2,11 +2,11 @@
 
 #include "waydisplay/wd_async_tcp_policy.h"
 
-#include <sys/socket.h>
-#include <sys/uio.h>
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,9 +29,9 @@ struct wd_tcp_transport_ops {
 };
 
 struct wd_tcp_transport {
-    int fd;
+    int                                fd;
     const struct wd_tcp_transport_ops* ops;
-    void* context;
+    void*                              context;
 };
 
 static inline struct wd_tcp_transport wd_tcp_transport_socket(int fd) {
@@ -39,8 +39,7 @@ static inline struct wd_tcp_transport wd_tcp_transport_socket(int fd) {
     return transport;
 }
 
-static inline struct wd_tcp_transport wd_tcp_transport_adapter(const struct wd_tcp_transport_ops* ops,
-                                                                void* context) {
+static inline struct wd_tcp_transport wd_tcp_transport_adapter(const struct wd_tcp_transport_ops* ops, void* context) {
     struct wd_tcp_transport transport = {-1, ops, context};
     return transport;
 }
@@ -69,30 +68,27 @@ static inline ssize_t wd_tcp_socket_writev(int fd, const struct iovec* iov, size
     }
     struct msghdr message;
     memset(&message, 0, sizeof(message));
-    message.msg_iov = (struct iovec*)iov;
-    message.msg_iovlen = count;
+    message.msg_iov      = (struct iovec*)iov;
+    message.msg_iovlen   = count;
     const ssize_t result = sendmsg(fd, &message, flags | MSG_NOSIGNAL);
     return result < 0 ? -errno : result;
 }
 
-static inline ssize_t wd_tcp_transport_read_some(const struct wd_tcp_transport* transport,
-                                                 void* data, size_t size) {
+static inline ssize_t wd_tcp_transport_read_some(const struct wd_tcp_transport* transport, void* data, size_t size) {
     if (!wd_tcp_transport_can_read(transport) || !data || size == 0 || size > (size_t)SSIZE_MAX)
     {
         return -EINVAL;
     }
-    const ssize_t result = transport->ops ? transport->ops->read_some(transport->context, data, size) :
-        wd_tcp_socket_read(transport->fd, data, size, MSG_DONTWAIT);
+    const ssize_t result = transport->ops ? transport->ops->read_some(transport->context, data, size)
+                                          : wd_tcp_socket_read(transport->fd, data, size, MSG_DONTWAIT);
     return (result < -INT_MAX || (result > 0 && (size_t)result > size)) ? -EIO : result;
 }
 
 /* At most two spans: the serialized frame header/prefix and retained payload.
  * An adapter can accept a short prefix; the queue owner advances its cursor
  * only by that result. Acceptance by an adapter is not socket completion. */
-static inline ssize_t wd_tcp_transport_writev_some(const struct wd_tcp_transport* transport,
-                                                   const struct iovec* iov, size_t count) {
-    if (!transport || !iov || count == 0 || count > 2 ||
-        (transport->ops ? !transport->ops->writev_some : transport->fd < 0))
+static inline ssize_t wd_tcp_transport_writev_some(const struct wd_tcp_transport* transport, const struct iovec* iov, size_t count) {
+    if (!transport || !iov || count == 0 || count > 2 || (transport->ops ? !transport->ops->writev_some : transport->fd < 0))
     {
         return -EINVAL;
     }
@@ -105,17 +101,16 @@ static inline ssize_t wd_tcp_transport_writev_some(const struct wd_tcp_transport
         }
         size += iov[i].iov_len;
     }
-    const ssize_t result = transport->ops ? transport->ops->writev_some(transport->context, iov, count) :
-        wd_tcp_socket_writev(transport->fd, iov, count, MSG_DONTWAIT);
+    const ssize_t result = transport->ops ? transport->ops->writev_some(transport->context, iov, count)
+                                          : wd_tcp_socket_writev(transport->fd, iov, count, MSG_DONTWAIT);
     return (result < -INT_MAX || (result > 0 && (size_t)result > size)) ? -EIO : result;
 }
 
 /* Construct the same remaining byte ranges for syscall sends and io_uring
  * SENDMSG submissions. No payload copy; the queue retains the original
  * buffers, and the SQE's iovec/msghdr storage until its completion. */
-static inline unsigned wd_tcp_frame_iov(const void* prefix, size_t prefix_size,
-                                        const void* payload, size_t payload_size,
-                                        size_t bytes_sent, struct iovec iov[2]) {
+static inline unsigned wd_tcp_frame_iov(const void* prefix, size_t prefix_size, const void* payload, size_t payload_size, size_t bytes_sent,
+                                        struct iovec iov[2]) {
     struct wd_async_tcp_owned_send_plan plan;
     if (!iov || (prefix_size && !prefix) || (payload_size && !payload) ||
         !wd_async_tcp_plan_owned_send(prefix_size, payload_size, bytes_sent, &plan))
@@ -125,12 +120,12 @@ static inline unsigned wd_tcp_frame_iov(const void* prefix, size_t prefix_size,
     unsigned count = 0;
     if (plan.inline_size)
     {
-        iov[count].iov_base = (void*)((const uint8_t*)prefix + plan.inline_offset);
+        iov[count].iov_base  = (void*)((const uint8_t*)prefix + plan.inline_offset);
         iov[count++].iov_len = plan.inline_size;
     }
     if (plan.payload_size)
     {
-        iov[count].iov_base = (void*)((const uint8_t*)payload + plan.payload_offset);
+        iov[count].iov_base  = (void*)((const uint8_t*)payload + plan.payload_offset);
         iov[count++].iov_len = plan.payload_size;
     }
     return count;

@@ -19,7 +19,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                    \
+            std::fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                     \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -65,7 +65,7 @@ void test_shutdown_unblocks_every_channel_and_reconnects() {
     wd_client_session_mark_connected(&session);
     CHECK(session.phase == WD_CLIENT_SESSION_CONNECTED);
 
-    std::atomic<unsigned> exited{0};
+    std::atomic<unsigned>    exited{0};
     std::vector<std::thread> readers;
     for (const auto& pair : pairs)
     {
@@ -124,7 +124,6 @@ void test_shutdown_unblocks_every_channel_and_reconnects() {
     close(replacement[1]);
 }
 
-
 void test_reconnect_stress_reuses_channel_descriptors() {
     wd_client_session session{};
     wd_client_session_init(&session);
@@ -170,8 +169,8 @@ void test_reconnect_stress_reuses_channel_descriptors() {
          * iteration would surface here as a failed write/read. */
         for (size_t channel = 0; channel < reused_fds.size(); ++channel)
         {
-            const uint8_t sent = static_cast<uint8_t>((iteration + channel) & 0xffu);
-            uint8_t received = 0;
+            const uint8_t sent     = static_cast<uint8_t>((iteration + channel) & 0xffu);
+            uint8_t       received = 0;
             CHECK(send(reused_fds[channel], &sent, sizeof(sent), MSG_NOSIGNAL) == 1);
             CHECK(recv(peers[channel], &received, sizeof(received), MSG_WAITALL) == 1);
             CHECK(received == sent);
@@ -199,7 +198,7 @@ void test_stale_async_identity_is_rejected_after_rotation() {
     std::atomic<uint64_t> current_connection{session_a.connection_epoch};
     std::atomic<uint64_t> accepted_a{0};
     std::atomic<uint64_t> accepted_b{0};
-    constexpr uint64_t Iterations = 100000;
+    constexpr uint64_t    Iterations = 100000;
 
     std::thread completion([&]() {
         for (uint64_t i = 0; i < Iterations; ++i)
@@ -225,11 +224,11 @@ void test_stale_async_identity_is_rejected_after_rotation() {
 }
 
 void test_stream_ownership_is_atomic_under_contention() {
-    wd_client_stream_ownership ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
-    const uint64_t initial_epoch = wd_client_stream_ownership_snapshot(&ownership).epoch;
-    constexpr unsigned ThreadCount = 4;
-    constexpr unsigned PerThread = 20000;
-    std::vector<std::thread> workers;
+    wd_client_stream_ownership ownership     = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
+    const uint64_t             initial_epoch = wd_client_stream_ownership_snapshot(&ownership).epoch;
+    constexpr unsigned         ThreadCount   = 4;
+    constexpr unsigned         PerThread     = 20000;
+    std::vector<std::thread>   workers;
     for (unsigned thread_index = 0; thread_index < ThreadCount; ++thread_index)
     {
         workers.emplace_back([thread_index, &ownership]() {

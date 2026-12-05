@@ -1,10 +1,10 @@
+#include "client_state.hpp"
 #include "content_order.hpp"
 #include "present_telemetry.hpp"
 #include "render_planning.hpp"
 #include "render_wakeup.hpp"
 #include "stream_ownership.h"
 #include "video_decoder.hpp"
-#include "client_state.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -47,11 +47,9 @@ void test_clamps_to_frame() {
 
 void test_unrepresentable_frame_dimensions_are_rejected() {
     ClientDirtyRect visible{};
-    require(!clamp_dirty_rect({0, 0, 16, 16}, 65536u, 64u, visible),
-            "16-bit dirty rectangles cannot describe a wider framebuffer");
+    require(!clamp_dirty_rect({0, 0, 16, 16}, 65536u, 64u, visible), "16-bit dirty rectangles cannot describe a wider framebuffer");
     ClientDirtyTileGrid grid;
-    require(!grid.reset(64u, 65536u, 16u, 16u),
-            "dirty grid must reject frame dimensions outside the rectangle domain");
+    require(!grid.reset(64u, 65536u, 16u, 16u), "dirty grid must reject frame dimensions outside the rectangle domain");
 }
 
 void test_upload_planner_modes() {
@@ -191,10 +189,10 @@ void test_video_upload_preserves_pending_tile_work() {
 }
 
 void test_render_wakeup_sequence_and_wait() {
-    ClientRenderWake wake;
+    ClientRenderWake      wake;
     std::atomic<unsigned> external_wakes{0};
     wake.set_external_waker([&]() { external_wakes.fetch_add(1, std::memory_order_relaxed); });
-    const uint64_t   initial = wake.sequence();
+    const uint64_t initial = wake.sequence();
     require(!wake.wait_for_change(initial, 1), "render wake should time out without a signal");
 
     std::thread signal_thread([&]() {
@@ -268,8 +266,8 @@ void test_iyuv_frame_buffer_layout_validation() {
 }
 
 void test_stream_ownership_epochs() {
-    struct wd_client_stream_ownership ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
-    const struct wd_client_content_ownership_snapshot initial = wd_client_stream_ownership_snapshot(&ownership);
+    struct wd_client_stream_ownership                 ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
+    const struct wd_client_content_ownership_snapshot initial   = wd_client_stream_ownership_snapshot(&ownership);
     require(initial.owner == WD_CLIENT_CONTENT_OWNER_TILES, "initial owner should be tiles");
 
     const uint64_t video_epoch = wd_client_stream_ownership_begin_video_stream(&ownership);
@@ -359,17 +357,14 @@ void test_present_telemetry_does_not_ack_epoch_without_matching_pixels() {
      * newly current epoch into feedback merely because that is the epoch at
      * claim time. */
     std::vector<ClientTileGenerationUpdate> stale_updates{{0, 4}, {1, 5}};
-    ClientPresentTelemetryBatch batch;
+    ClientPresentTelemetryBatch             batch;
     claim_tile_present_telemetry(pending, stale_updates, 9, 200, batch);
-    require(batch.content_epoch == 0,
-            "stale generation updates must not acknowledge the current bootstrap epoch");
-    require(batch.tile_count == 0 && batch.empty(),
-            "an epoch with no matching presented tile telemetry must remain unacknowledged");
+    require(batch.content_epoch == 0, "stale generation updates must not acknowledge the current bootstrap epoch");
+    require(batch.tile_count == 0 && batch.empty(), "an epoch with no matching presented tile telemetry must remain unacknowledged");
 
     std::vector<ClientTileGenerationUpdate> current_updates{{2, 6}};
     claim_tile_present_telemetry(pending, current_updates, 9, 220, batch);
-    require(batch.content_epoch == 9 && batch.tile_count == 1,
-            "a matching presented tile may acknowledge its content epoch");
+    require(batch.content_epoch == 9 && batch.tile_count == 1, "a matching presented tile may acknowledge its content epoch");
 }
 
 void test_present_telemetry_input_sequence_set_is_bounded() {

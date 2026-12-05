@@ -9,16 +9,16 @@
 /* Owned only by the server network thread. A pending socket is never
  * published to the session or its asynchronous senders. */
 struct wd_pending_connection {
-    int fd;
-    struct sockaddr_in peer;
-    uint64_t deadline_ns;
+    int                  fd;
+    struct sockaddr_in   peer;
+    uint64_t             deadline_ns;
     struct wd_tcp_reader reader;
 };
 
 struct wd_connection_admission {
     struct wd_pending_connection entries[WD_NET_PENDING_CONNECTIONS];
-    size_t count;
-    uint64_t accept_retry_ns;
+    size_t                       count;
+    uint64_t                     accept_retry_ns;
     /* Set before accepting any sockets. Each entry captures an absolute deadline. */
     uint64_t frame_lifetime_ns;
 };
@@ -26,17 +26,15 @@ struct wd_connection_admission {
 /* Return true to take ownership of fd. Message and peer are borrowed only
  * for this call. The fd has its original blocking-stream semantics restored.
  * The callback must not mutate the admission pool or wait for network data. */
-typedef bool (*wd_admission_ready_fn)(void* context, int fd, const struct sockaddr_in* peer,
-                                      const struct wd_tcp_message* message);
+typedef bool (*wd_admission_ready_fn)(void* context, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message);
 
 void wd_admission_init(struct wd_connection_admission* pool);
 void wd_admission_clear(struct wd_connection_admission* pool);
 /* Snapshot: listener first, then occupied slots in slot order. Do not mutate
  * the pool between building this poll set and servicing its results. */
-nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int listen_fd,
-                            uint64_t now_ns, struct pollfd* pfds);
-int wd_admission_timeout_ms(const struct wd_connection_admission* pool, uint64_t now_ns, int timeout_ms);
+nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int listen_fd, uint64_t now_ns, struct pollfd* pfds);
+int    wd_admission_timeout_ms(const struct wd_connection_admission* pool, uint64_t now_ns, int timeout_ms);
 /* Advances each ready candidate once and accepts a bounded batch. No waits.
  * Returns false for a terminal listener event; the caller owns the listener. */
-bool wd_admission_service(struct wd_connection_admission* pool, const struct pollfd* pfds,
-                          uint64_t now_ns, uint32_t max_payload, wd_admission_ready_fn ready, void* context);
+bool wd_admission_service(struct wd_connection_admission* pool, const struct pollfd* pfds, uint64_t now_ns, uint32_t max_payload,
+                          wd_admission_ready_fn ready, void* context);

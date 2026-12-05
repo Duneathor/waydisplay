@@ -8,6 +8,8 @@
 #if WD_SECURITY_BACKEND_BUILT
 #include "../security/wd_security_path.h"
 #endif
+#include "video_encode_pacing.h"
+#include "video_shadow_policy.h"
 #include "waydisplay/wd_eventfd.h"
 #include "wd_async_udp_accounting.h"
 #include "wd_audio_stream.h"
@@ -15,14 +17,12 @@
 #include "wd_encode_completion_queue.h"
 #include "wd_frame_pacing.h"
 #include "wd_input_correlation.h"
-#include "wd_server_internal.h"
 #include "wd_server_compositor.h"
+#include "wd_server_internal.h"
 #include "wd_stream_pipeline_internal.h"
 #include "wd_tile_policy.h"
 #include "wd_tile_work_snapshot.h"
 #include "wd_video_encoder.h"
-#include "video_encode_pacing.h"
-#include "video_shadow_policy.h"
 #include "wd_video_transition.h"
 
 #include <errno.h>
@@ -38,8 +38,7 @@ static void wd_stream_encode_workspace_destroy(struct wd_server* server);
 static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server, uint16_t tile_id);
 static bool wd_stream_collect_wire_tile_base_ids(const struct wd_server* server, uint16_t tile_id, uint16_t tile_width,
                                                  uint16_t tile_height, uint16_t* out_ids, uint16_t* out_count, uint16_t max_count);
-static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server, uint32_t base_tile_id,
-                                                   uint16_t* out_tile_id);
+static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server, uint32_t base_tile_id, uint16_t* out_tile_id);
 
 static void wd_stream_note_input_delivery_locked(struct wd_net_state* net, uint64_t input_sequence, uint64_t input_inject_ns,
                                                  uint64_t delivery_ns, bool success) {
@@ -167,8 +166,8 @@ void wd_stream_policy_rebuild_bandwidth_plan_locked(struct wd_stream_policy* pol
     }
     link_rate = wd_stream_clamp_link_rate(link_rate);
 
-    const struct wd_bandwidth_plan plan = wd_bandwidth_plan_build(
-        link_rate, mode, policy->bandwidth_audio_enabled, policy->bandwidth_audio_bitrate);
+    const struct wd_bandwidth_plan plan =
+        wd_bandwidth_plan_build(link_rate, mode, policy->bandwidth_audio_enabled, policy->bandwidth_audio_bitrate);
 
     policy->safe_link_bytes_per_second      = policy->safe_link_bytes_per_second != 0 ? policy->safe_link_bytes_per_second : link_rate;
     policy->recent_link_bytes_per_second    = link_rate;
@@ -183,13 +182,12 @@ void wd_stream_policy_rebuild_bandwidth_plan_locked(struct wd_stream_policy* pol
 
     if (mode == WD_BANDWIDTH_MODE_TILES)
     {
-        const uint64_t tile_rate = wd_bandwidth_plan_media_bytes(&plan, WD_BANDWIDTH_MODE_TILES);
+        const uint64_t tile_rate                     = wd_bandwidth_plan_media_bytes(&plan, WD_BANDWIDTH_MODE_TILES);
         policy->adaptive_tile_fresh_bytes_per_second = plan.fresh_tile_bytes_per_second;
-        policy->tile_media_bytes_per_second = tile_rate;
-        const uint64_t fresh_floor = plan.fresh_tile_bytes_per_second < WD_UDP_RATE_MIN_BYTES_PER_SECOND
-                                         ? plan.fresh_tile_bytes_per_second
-                                         : WD_UDP_RATE_MIN_BYTES_PER_SECOND;
-        policy->tile_media_floor_bytes_per_second = plan.repair_bytes_per_second + fresh_floor;
+        policy->tile_media_bytes_per_second          = tile_rate;
+        const uint64_t fresh_floor = plan.fresh_tile_bytes_per_second < WD_UDP_RATE_MIN_BYTES_PER_SECOND ? plan.fresh_tile_bytes_per_second
+                                                                                                         : WD_UDP_RATE_MIN_BYTES_PER_SECOND;
+        policy->tile_media_floor_bytes_per_second   = plan.repair_bytes_per_second + fresh_floor;
         policy->tile_media_ceiling_bytes_per_second = tile_rate;
     }
 }
@@ -214,53 +212,53 @@ void wd_stream_policy_set_defaults(struct wd_stream_policy* policy) {
 
     memset(policy, 0, sizeof(*policy));
 
-    policy->requested_session_fps             = WD_DEFAULT_SESSION_FPS;
-    policy->adaptive_capture_fps              = WD_DEFAULT_SESSION_FPS;
-    policy->stream_mode                       = WD_STREAM_MODE_TILES;
-    policy->video_mode                        = WD_VIDEO_MODE_AUTO;
-    policy->video_min_dirty_percent           = WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
-    policy->video_enter_seconds               = WD_VIDEO_ENTER_SECONDS_DEFAULT;
-    policy->video_exit_dirty_percent          = WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
-    policy->video_exit_seconds                = WD_VIDEO_EXIT_SECONDS_DEFAULT;
-    policy->video_bitrate_kib_per_second      = 0;
-    policy->video_candidate_seconds           = 0;
-    policy->tile_recovery_seconds             = 0;
-    policy->video_client_failure_seconds      = 0;
-    policy->video_client_failure_class        = WD_CLIENT_VIDEO_HEALTH_IDLE;
-    policy->video_frame_rate_good_seconds     = 0;
-    policy->video_failure_resume_fps          = 0;
-    policy->video_decode_ewma_ns              = 0;
-    policy->video_decode_safe_fps             = 0;
-    policy->video_encode_ewma_ns              = 0;
-    policy->video_encode_pacing_samples       = 0;
-    policy->video_feedback_pending             = false;
-    policy->video_feedback_flags               = 0;
-    policy->video_feedback_sequence            = 0;
-    policy->video_recovery_attempts             = 0;
-    policy->video_recovery_wait_seconds         = 0;
-    policy->video_recovery_keyframe_queued      = false;
-    policy->video_recovery_keyframe_id          = 0;
-    policy->tile_refresh_pending              = false;
-    policy->tile_recovery_refresh_started     = false;
-    policy->tile_recovery_refresh_sent        = false;
-    policy->tile_recovery_wait_seconds        = 0;
+    policy->requested_session_fps                = WD_DEFAULT_SESSION_FPS;
+    policy->adaptive_capture_fps                 = WD_DEFAULT_SESSION_FPS;
+    policy->stream_mode                          = WD_STREAM_MODE_TILES;
+    policy->video_mode                           = WD_VIDEO_MODE_AUTO;
+    policy->video_min_dirty_percent              = WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
+    policy->video_enter_seconds                  = WD_VIDEO_ENTER_SECONDS_DEFAULT;
+    policy->video_exit_dirty_percent             = WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
+    policy->video_exit_seconds                   = WD_VIDEO_EXIT_SECONDS_DEFAULT;
+    policy->video_bitrate_kib_per_second         = 0;
+    policy->video_candidate_seconds              = 0;
+    policy->tile_recovery_seconds                = 0;
+    policy->video_client_failure_seconds         = 0;
+    policy->video_client_failure_class           = WD_CLIENT_VIDEO_HEALTH_IDLE;
+    policy->video_frame_rate_good_seconds        = 0;
+    policy->video_failure_resume_fps             = 0;
+    policy->video_decode_ewma_ns                 = 0;
+    policy->video_decode_safe_fps                = 0;
+    policy->video_encode_ewma_ns                 = 0;
+    policy->video_encode_pacing_samples          = 0;
+    policy->video_feedback_pending               = false;
+    policy->video_feedback_flags                 = 0;
+    policy->video_feedback_sequence              = 0;
+    policy->video_recovery_attempts              = 0;
+    policy->video_recovery_wait_seconds          = 0;
+    policy->video_recovery_keyframe_queued       = false;
+    policy->video_recovery_keyframe_id           = 0;
+    policy->tile_refresh_pending                 = false;
+    policy->tile_recovery_refresh_started        = false;
+    policy->tile_recovery_refresh_sent           = false;
+    policy->tile_recovery_wait_seconds           = 0;
     policy->tile_recovery_framebuffer_generation = 0;
-    policy->tile_recovery_live_damage_deferred = false;
-    policy->planned_recovery_resume_video     = false;
-    policy->planned_recovery_source_mode      = WD_STREAM_MODE_TILES;
-    policy->video_retry_cooldown_seconds      = 0;
-    policy->video_bootstrap_pending         = false;
-    policy->video_bootstrap_refresh_started = false;
-    policy->video_bootstrap_refresh_sent    = false;
-    policy->video_bootstrap_wait_seconds    = 0;
-    policy->video_bootstrap_content_epoch   = 0;
-    policy->tile_recovery_content_epoch     = 0;
-    policy->video_recovery_class            = WD_VIDEO_RECOVERY_NONE;
-    policy->frame_rate_good_seconds           = 0;
-    policy->safe_link_bytes_per_second        = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
-    policy->recent_link_bytes_per_second      = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
-    policy->bandwidth_audio_enabled           = false;
-    policy->bandwidth_audio_bitrate           = 0;
+    policy->tile_recovery_live_damage_deferred   = false;
+    policy->planned_recovery_resume_video        = false;
+    policy->planned_recovery_source_mode         = WD_STREAM_MODE_TILES;
+    policy->video_retry_cooldown_seconds         = 0;
+    policy->video_bootstrap_pending              = false;
+    policy->video_bootstrap_refresh_started      = false;
+    policy->video_bootstrap_refresh_sent         = false;
+    policy->video_bootstrap_wait_seconds         = 0;
+    policy->video_bootstrap_content_epoch        = 0;
+    policy->tile_recovery_content_epoch          = 0;
+    policy->video_recovery_class                 = WD_VIDEO_RECOVERY_NONE;
+    policy->frame_rate_good_seconds              = 0;
+    policy->safe_link_bytes_per_second           = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
+    policy->recent_link_bytes_per_second         = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
+    policy->bandwidth_audio_enabled              = false;
+    policy->bandwidth_audio_bitrate              = 0;
     wd_stream_policy_rebuild_bandwidth_plan_locked(policy, WD_BANDWIDTH_MODE_TILES);
     policy->link_good_seconds                 = 0;
     policy->link_loss_seconds                 = 0;
@@ -279,12 +277,12 @@ void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const 
 
     const uint16_t fps = wd_frame_rate_normalize_client_request(hello->requested_session_fps);
 
-    policy->requested_session_fps = fps;
-    policy->adaptive_capture_fps  = fps;
-    policy->video_encode_ewma_ns = 0;
+    policy->requested_session_fps       = fps;
+    policy->adaptive_capture_fps        = fps;
+    policy->video_encode_ewma_ns        = 0;
     policy->video_encode_pacing_samples = 0;
-    policy->stream_mode           = WD_STREAM_MODE_TILES;
-    policy->video_mode            = hello->video_mode <= WD_VIDEO_MODE_FORCE ? hello->video_mode : WD_VIDEO_MODE_AUTO;
+    policy->stream_mode                 = WD_STREAM_MODE_TILES;
+    policy->video_mode                  = hello->video_mode <= WD_VIDEO_MODE_FORCE ? hello->video_mode : WD_VIDEO_MODE_AUTO;
     policy->video_min_dirty_percent =
         hello->video_min_dirty_percent != 0 ? hello->video_min_dirty_percent : WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
     if (policy->video_min_dirty_percent > WD_VIDEO_MIN_DIRTY_PERCENT_MAX)
@@ -307,18 +305,18 @@ void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const 
     {
         policy->video_exit_seconds = WD_VIDEO_EXIT_SECONDS_MAX;
     }
-    policy->video_bitrate_kib_per_second      = hello->video_bitrate_kib_per_second;
-    policy->video_candidate_seconds           = 0;
-    policy->tile_recovery_seconds             = 0;
-    policy->video_client_failure_seconds      = 0;
-    policy->video_client_failure_class        = WD_CLIENT_VIDEO_HEALTH_IDLE;
-    policy->video_frame_rate_good_seconds     = 0;
-    policy->video_failure_resume_fps          = 0;
-    policy->video_decode_ewma_ns              = 0;
-    policy->video_decode_safe_fps             = 0;
-    policy->video_feedback_pending                = false;
-    policy->video_feedback_flags                  = 0;
-    policy->video_feedback_sequence               = 0;
+    policy->video_bitrate_kib_per_second           = hello->video_bitrate_kib_per_second;
+    policy->video_candidate_seconds                = 0;
+    policy->tile_recovery_seconds                  = 0;
+    policy->video_client_failure_seconds           = 0;
+    policy->video_client_failure_class             = WD_CLIENT_VIDEO_HEALTH_IDLE;
+    policy->video_frame_rate_good_seconds          = 0;
+    policy->video_failure_resume_fps               = 0;
+    policy->video_decode_ewma_ns                   = 0;
+    policy->video_decode_safe_fps                  = 0;
+    policy->video_feedback_pending                 = false;
+    policy->video_feedback_flags                   = 0;
+    policy->video_feedback_sequence                = 0;
     policy->video_feedback_last_frame_id_rx        = 0;
     policy->video_feedback_last_frame_id_decoded   = 0;
     policy->video_feedback_last_frame_id_presented = 0;
@@ -330,32 +328,32 @@ void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const 
     policy->video_feedback_audio_sync_hold_ms      = 0;
     policy->video_feedback_decoder_phase           = WD_VIDEO_DECODER_PHASE_TILES;
     policy->video_recovery_attempts                = 0;
-    policy->video_recovery_wait_seconds         = 0;
-    policy->video_recovery_keyframe_queued      = false;
-    policy->video_recovery_keyframe_id          = 0;
-    policy->tile_refresh_pending              = false;
-    policy->tile_recovery_refresh_started     = false;
-    policy->tile_recovery_refresh_sent        = false;
-    policy->tile_recovery_wait_seconds        = 0;
-    policy->tile_recovery_framebuffer_generation = 0;
-    policy->tile_recovery_live_damage_deferred = false;
-    policy->planned_recovery_resume_video     = false;
-    policy->planned_recovery_source_mode      = WD_STREAM_MODE_TILES;
-    policy->video_retry_cooldown_seconds      = 0;
-    policy->video_bootstrap_pending         = false;
-    policy->video_bootstrap_refresh_started = false;
-    policy->video_bootstrap_refresh_sent    = false;
-    policy->video_bootstrap_wait_seconds    = 0;
-    policy->video_bootstrap_content_epoch   = 0;
-    policy->tile_recovery_content_epoch     = 0;
-    policy->video_recovery_class            = WD_VIDEO_RECOVERY_NONE;
-    policy->frame_rate_good_seconds           = 0;
-    policy->link_good_seconds                 = 0;
-    policy->link_loss_seconds                 = 0;
-    policy->multipacket_loss_cooldown_seconds = 0;
-    policy->client_render_pressure_seconds    = 0;
-    policy->client_render_visible             = true;
-    policy->client_window_focused             = true;
+    policy->video_recovery_wait_seconds            = 0;
+    policy->video_recovery_keyframe_queued         = false;
+    policy->video_recovery_keyframe_id             = 0;
+    policy->tile_refresh_pending                   = false;
+    policy->tile_recovery_refresh_started          = false;
+    policy->tile_recovery_refresh_sent             = false;
+    policy->tile_recovery_wait_seconds             = 0;
+    policy->tile_recovery_framebuffer_generation   = 0;
+    policy->tile_recovery_live_damage_deferred     = false;
+    policy->planned_recovery_resume_video          = false;
+    policy->planned_recovery_source_mode           = WD_STREAM_MODE_TILES;
+    policy->video_retry_cooldown_seconds           = 0;
+    policy->video_bootstrap_pending                = false;
+    policy->video_bootstrap_refresh_started        = false;
+    policy->video_bootstrap_refresh_sent           = false;
+    policy->video_bootstrap_wait_seconds           = 0;
+    policy->video_bootstrap_content_epoch          = 0;
+    policy->tile_recovery_content_epoch            = 0;
+    policy->video_recovery_class                   = WD_VIDEO_RECOVERY_NONE;
+    policy->frame_rate_good_seconds                = 0;
+    policy->link_good_seconds                      = 0;
+    policy->link_loss_seconds                      = 0;
+    policy->multipacket_loss_cooldown_seconds      = 0;
+    policy->client_render_pressure_seconds         = 0;
+    policy->client_render_visible                  = true;
+    policy->client_window_focused                  = true;
     if (policy->safe_link_bytes_per_second == 0)
     {
         policy->safe_link_bytes_per_second = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
@@ -391,20 +389,19 @@ void wd_stream_policy_begin_session(struct wd_stream_policy* policy, const struc
         return;
     }
     wd_stream_policy_apply_client_hello(policy, hello);
-    const bool video_bootstrap_required =
-        wd_video_session_bootstrap_required(hello->video_mode, hello->capabilities);
-    policy->tile_refresh_pending            = true;
-    policy->video_bootstrap_pending         = video_bootstrap_required;
-    policy->video_bootstrap_refresh_started = false;
-    policy->video_bootstrap_refresh_sent    = false;
-    policy->video_bootstrap_wait_seconds    = 0;
-    policy->video_bootstrap_content_epoch   = video_bootstrap_required ? bootstrap_content_epoch : 0;
-    policy->tile_recovery_content_epoch              = 0;
-    policy->tile_recovery_framebuffer_generation     = 0;
-    policy->tile_recovery_live_damage_deferred       = false;
-    policy->planned_recovery_resume_video            = false;
-    policy->planned_recovery_source_mode             = WD_STREAM_MODE_TILES;
-    policy->video_recovery_class                     = WD_VIDEO_RECOVERY_NONE;
+    const bool video_bootstrap_required          = wd_video_session_bootstrap_required(hello->video_mode, hello->capabilities);
+    policy->tile_refresh_pending                 = true;
+    policy->video_bootstrap_pending              = video_bootstrap_required;
+    policy->video_bootstrap_refresh_started      = false;
+    policy->video_bootstrap_refresh_sent         = false;
+    policy->video_bootstrap_wait_seconds         = 0;
+    policy->video_bootstrap_content_epoch        = video_bootstrap_required ? bootstrap_content_epoch : 0;
+    policy->tile_recovery_content_epoch          = 0;
+    policy->tile_recovery_framebuffer_generation = 0;
+    policy->tile_recovery_live_damage_deferred   = false;
+    policy->planned_recovery_resume_video        = false;
+    policy->planned_recovery_source_mode         = WD_STREAM_MODE_TILES;
+    policy->video_recovery_class                 = WD_VIDEO_RECOVERY_NONE;
 }
 
 const char* wd_stream_mode_name(enum wd_stream_mode mode) {
@@ -447,29 +444,26 @@ static void wd_stream_log_video_health_decision_locked(const struct wd_stream_po
         return;
     }
 
-    WD_LOG_WARN(
-        "video health decision: action=%s class=%s streak=%u tx=%llu reports=%llu seen=%llu decoded=%llu presented=%llu "
-        "last_rx=%llu last_decoded=%llu last_presented=%llu decode_failed=%llu publish_failed=%llu keyframe_drops=%llu "
-        "decode_q=%u/%u/%u present_q=%u/%u phase=%u wait_keyframe=%u av_hold_ms=%u/%u audio_state=%u "
-        "feedback_seq=%llu feedback_flags=0x%x feedback_decode_q=%u/%u feedback_present_q=%u/%u active_fps=%u requested_fps=%u",
-        action, wd_client_video_health_name(health), (unsigned)streak_seconds,
-        (unsigned long long)stats->video_frames_tx, (unsigned long long)stats->client_stats_rx,
-        (unsigned long long)(stats->client_video_data_frames_rx + stats->client_video_frames_rx),
-        (unsigned long long)stats->client_video_frames_decoded, (unsigned long long)stats->client_video_frames_presented,
-        (unsigned long long)stats->client_video_last_frame_id_rx,
-        (unsigned long long)stats->client_video_last_frame_id_decoded,
-        (unsigned long long)stats->client_video_last_frame_id_presented,
-        (unsigned long long)stats->client_video_decode_failed, (unsigned long long)stats->client_video_publish_failed,
-        (unsigned long long)stats->client_video_need_keyframe_drops, (unsigned)stats->client_video_decode_queue_depth,
-        (unsigned)stats->client_video_decode_queue_depth_max, (unsigned)stats->client_video_decode_queue_capacity,
-        (unsigned)stats->client_video_queue_depth, (unsigned)stats->client_video_queue_depth_max,
-        (unsigned)stats->client_video_decoder_phase, (unsigned)stats->client_video_waiting_keyframe,
-        (unsigned)stats->client_audio_video_sync_hold_current_ms, (unsigned)stats->client_audio_video_sync_hold_max_ms,
-        (unsigned)stats->client_audio_playback_state, (unsigned long long)policy->video_feedback_sequence,
-        (unsigned)feedback_flags, (unsigned)policy->video_feedback_decode_queue_depth,
-        (unsigned)policy->video_feedback_decode_queue_capacity, (unsigned)policy->video_feedback_present_queue_depth,
-        (unsigned)policy->video_feedback_present_queue_capacity, (unsigned)policy->adaptive_capture_fps,
-        (unsigned)policy->requested_session_fps);
+    WD_LOG_WARN("video health decision: action=%s class=%s streak=%u tx=%llu reports=%llu seen=%llu decoded=%llu presented=%llu "
+                "last_rx=%llu last_decoded=%llu last_presented=%llu decode_failed=%llu publish_failed=%llu keyframe_drops=%llu "
+                "decode_q=%u/%u/%u present_q=%u/%u phase=%u wait_keyframe=%u av_hold_ms=%u/%u audio_state=%u "
+                "feedback_seq=%llu feedback_flags=0x%x feedback_decode_q=%u/%u feedback_present_q=%u/%u active_fps=%u requested_fps=%u",
+                action, wd_client_video_health_name(health), (unsigned)streak_seconds, (unsigned long long)stats->video_frames_tx,
+                (unsigned long long)stats->client_stats_rx,
+                (unsigned long long)(stats->client_video_data_frames_rx + stats->client_video_frames_rx),
+                (unsigned long long)stats->client_video_frames_decoded, (unsigned long long)stats->client_video_frames_presented,
+                (unsigned long long)stats->client_video_last_frame_id_rx, (unsigned long long)stats->client_video_last_frame_id_decoded,
+                (unsigned long long)stats->client_video_last_frame_id_presented, (unsigned long long)stats->client_video_decode_failed,
+                (unsigned long long)stats->client_video_publish_failed, (unsigned long long)stats->client_video_need_keyframe_drops,
+                (unsigned)stats->client_video_decode_queue_depth, (unsigned)stats->client_video_decode_queue_depth_max,
+                (unsigned)stats->client_video_decode_queue_capacity, (unsigned)stats->client_video_queue_depth,
+                (unsigned)stats->client_video_queue_depth_max, (unsigned)stats->client_video_decoder_phase,
+                (unsigned)stats->client_video_waiting_keyframe, (unsigned)stats->client_audio_video_sync_hold_current_ms,
+                (unsigned)stats->client_audio_video_sync_hold_max_ms, (unsigned)stats->client_audio_playback_state,
+                (unsigned long long)policy->video_feedback_sequence, (unsigned)feedback_flags,
+                (unsigned)policy->video_feedback_decode_queue_depth, (unsigned)policy->video_feedback_decode_queue_capacity,
+                (unsigned)policy->video_feedback_present_queue_depth, (unsigned)policy->video_feedback_present_queue_capacity,
+                (unsigned)policy->adaptive_capture_fps, (unsigned)policy->requested_session_fps);
 }
 
 static void wd_stream_policy_restore_requested_session_fps_locked(struct wd_stream_policy* policy, const char* reason) {
@@ -520,9 +514,9 @@ void wd_stream_advance_content_epoch_locked(struct wd_server* server, const char
 }
 
 void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_stream_mode mode,
-                                             enum wd_video_recovery_class recovery_class, const char* reason,
-                                             double dirty_avg_pct, double dirty_peak_pct, double budget_pressure_pct,
-                                             bool video_channel_connected, bool video_encoder_available) {
+                                      enum wd_video_recovery_class recovery_class, const char* reason, double dirty_avg_pct,
+                                      double dirty_peak_pct, double budget_pressure_pct, bool video_channel_connected,
+                                      bool video_encoder_available) {
     if (!policy || policy->stream_mode == mode)
     {
         return;
@@ -535,7 +529,7 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
     (void)video_channel_connected;
     (void)video_encoder_available;
 
-    enum wd_stream_mode old_mode = policy->stream_mode;
+    enum wd_stream_mode          old_mode = policy->stream_mode;
     const enum wd_bandwidth_mode old_bandwidth_mode =
         wd_stream_mode_uses_video_frames(old_mode) ? WD_BANDWIDTH_MODE_VIDEO : WD_BANDWIDTH_MODE_TILES;
     const enum wd_bandwidth_mode new_bandwidth_mode =
@@ -543,15 +537,15 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
     policy->stream_mode = mode;
     if (old_bandwidth_mode != new_bandwidth_mode)
     {
-        policy->video_encode_ewma_ns = 0;
+        policy->video_encode_ewma_ns        = 0;
         policy->video_encode_pacing_samples = 0;
     }
     wd_stream_policy_rebuild_bandwidth_plan_locked(policy, new_bandwidth_mode);
     if (old_bandwidth_mode != new_bandwidth_mode)
     {
-        policy->link_good_seconds = 0;
-        policy->link_loss_seconds = 0;
-        policy->frame_rate_good_seconds = 0;
+        policy->link_good_seconds              = 0;
+        policy->link_loss_seconds              = 0;
+        policy->frame_rate_good_seconds        = 0;
         policy->client_render_pressure_seconds = 0;
         wd_stream_policy_reset_tokens(policy);
         WD_LOG_INFO("bandwidth plan reset: mode=%s link=%llu KiB/s fresh=%llu KiB/s repair=%llu KiB/s "
@@ -569,15 +563,15 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
 
     if (mode == WD_STREAM_MODE_TILE_RECOVERY && old_mode != WD_STREAM_MODE_TILE_RECOVERY)
     {
-        policy->tile_refresh_pending          = true;
-        policy->tile_recovery_refresh_started = false;
-        policy->tile_recovery_refresh_sent    = false;
-        policy->tile_recovery_wait_seconds    = 0;
+        policy->tile_refresh_pending                 = true;
+        policy->tile_recovery_refresh_started        = false;
+        policy->tile_recovery_refresh_sent           = false;
+        policy->tile_recovery_wait_seconds           = 0;
         policy->tile_recovery_framebuffer_generation = 0;
-        policy->tile_recovery_live_damage_deferred = false;
-        policy->video_client_failure_seconds  = 0;
-        policy->tile_recovery_content_epoch    = 0;
-        policy->video_recovery_class           = recovery_class;
+        policy->tile_recovery_live_damage_deferred   = false;
+        policy->video_client_failure_seconds         = 0;
+        policy->tile_recovery_content_epoch          = 0;
+        policy->video_recovery_class                 = recovery_class;
         if (recovery_class == WD_VIDEO_RECOVERY_FAILURE && wd_stream_mode_video_owns_display(old_mode))
         {
             /* Tile-mode pacing may change during fallback. Save the reduced
@@ -592,11 +586,11 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
     }
     else if (mode != WD_STREAM_MODE_TILE_RECOVERY)
     {
-        policy->tile_recovery_refresh_started = false;
-        policy->tile_recovery_refresh_sent    = false;
-        policy->tile_recovery_wait_seconds    = 0;
+        policy->tile_recovery_refresh_started        = false;
+        policy->tile_recovery_refresh_sent           = false;
+        policy->tile_recovery_wait_seconds           = 0;
         policy->tile_recovery_framebuffer_generation = 0;
-        policy->tile_recovery_live_damage_deferred = false;
+        policy->tile_recovery_live_damage_deferred   = false;
     }
 
     if (wd_stream_mode_video_owns_display(old_mode) && !wd_stream_mode_video_owns_display(mode))
@@ -610,33 +604,32 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
         wd_stream_policy_restore_requested_session_fps_locked(policy, "video mode entry");
         if (policy->video_failure_resume_fps != 0)
         {
-            const uint16_t resume_fps = wd_video_failure_resume_fps(policy->requested_session_fps,
-                                                                     policy->video_failure_resume_fps);
+            const uint16_t resume_fps = wd_video_failure_resume_fps(policy->requested_session_fps, policy->video_failure_resume_fps);
             if (resume_fps != policy->adaptive_capture_fps)
             {
                 policy->adaptive_capture_fps = resume_fps;
                 wd_frame_pacing_reset(&policy->frame_pacing);
                 WD_LOG_DEBUG("stream video cadence resume: %u fps after failed video recovery", resume_fps);
             }
-            policy->video_failure_resume_fps = 0;
+            policy->video_failure_resume_fps      = 0;
             policy->video_frame_rate_good_seconds = 0;
         }
     }
 
-    WD_LOG_DEBUG("stream mode state: %s -> %s reason=%s dirty_avg_pct=%.1f dirty_peak_pct=%.1f budget_pressure_pct=%.1f video_channel=%s "
-                 "video_encoder=%s bootstrap=%s bootstrap_epoch=%llu recovery_class=%u recovery_epoch=%llu recovery_wait=%u retry_cooldown=%u "
-                 "planned_resume=%s resume_from=%s",
-                 wd_stream_mode_name(old_mode), wd_stream_mode_name(mode), reason ? reason : "unspecified", dirty_avg_pct, dirty_peak_pct,
-                 budget_pressure_pct, video_channel_connected ? "yes" : "no", video_encoder_available ? "yes" : "no",
-                 policy->video_bootstrap_pending ? "pending" : "complete",
-                 (unsigned long long)policy->video_bootstrap_content_epoch, (unsigned)policy->video_recovery_class,
-                 (unsigned long long)policy->tile_recovery_content_epoch, policy->tile_recovery_wait_seconds,
-                 policy->video_retry_cooldown_seconds, policy->planned_recovery_resume_video ? "yes" : "no",
-                 wd_stream_mode_name((enum wd_stream_mode)policy->planned_recovery_source_mode));
+    WD_LOG_DEBUG(
+        "stream mode state: %s -> %s reason=%s dirty_avg_pct=%.1f dirty_peak_pct=%.1f budget_pressure_pct=%.1f video_channel=%s "
+        "video_encoder=%s bootstrap=%s bootstrap_epoch=%llu recovery_class=%u recovery_epoch=%llu recovery_wait=%u retry_cooldown=%u "
+        "planned_resume=%s resume_from=%s",
+        wd_stream_mode_name(old_mode), wd_stream_mode_name(mode), reason ? reason : "unspecified", dirty_avg_pct, dirty_peak_pct,
+        budget_pressure_pct, video_channel_connected ? "yes" : "no", video_encoder_available ? "yes" : "no",
+        policy->video_bootstrap_pending ? "pending" : "complete", (unsigned long long)policy->video_bootstrap_content_epoch,
+        (unsigned)policy->video_recovery_class, (unsigned long long)policy->tile_recovery_content_epoch, policy->tile_recovery_wait_seconds,
+        policy->video_retry_cooldown_seconds, policy->planned_recovery_resume_video ? "yes" : "no",
+        wd_stream_mode_name((enum wd_stream_mode)policy->planned_recovery_source_mode));
 }
 
 void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const struct wd_stats* stats, uint16_t total_tiles,
-                                                bool video_negotiated, bool video_channel_connected, bool video_encoder_available) {
+                                         bool video_negotiated, bool video_channel_connected, bool video_encoder_available) {
     if (!policy || !stats || total_tiles == 0)
     {
         return;
@@ -654,20 +647,19 @@ void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const 
      * auto-entry candidate turn VIDEO_RECOVERING back into VIDEO_READY before
      * its keyframe is presented or its retry/timeout path completes. Still
      * allow explicit video disable or transport/encoder loss to fall through. */
-    if (wd_video_auto_mode_wait_for_recovery(policy->stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING,
-                                             policy->video_mode, video_negotiated, video_channel_connected,
-                                             video_encoder_available))
+    if (wd_video_auto_mode_wait_for_recovery(policy->stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING, policy->video_mode, video_negotiated,
+                                             video_channel_connected, video_encoder_available))
     {
         policy->video_candidate_seconds = 0;
-        policy->tile_recovery_seconds = 0;
+        policy->tile_recovery_seconds   = 0;
         return;
     }
 
     if (policy->video_bootstrap_pending)
     {
         policy->video_candidate_seconds = 0;
-        const bool bootstrap_presented = policy->video_bootstrap_refresh_sent && policy->video_bootstrap_content_epoch != 0 &&
-                                         stats->client_tile_content_epoch_presented >= policy->video_bootstrap_content_epoch;
+        const bool bootstrap_presented  = policy->video_bootstrap_refresh_sent && policy->video_bootstrap_content_epoch != 0 &&
+                                          stats->client_tile_content_epoch_presented >= policy->video_bootstrap_content_epoch;
         if (bootstrap_presented)
         {
             WD_LOG_DEBUG("video selection enabled after bootstrap presentation: epoch=%llu",
@@ -697,25 +689,23 @@ void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const 
 
     const uint8_t min_dirty_pct =
         policy->video_min_dirty_percent != 0 ? policy->video_min_dirty_percent : WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
-    const uint32_t fallback_wire_per_base =
-        WD_BASE_TILE_WIDTH * WD_BASE_TILE_HEIGHT * WD_BYTES_PER_PIXEL + WD_UDP_TILE_HEADER_MAX_SIZE;
-    const uint64_t estimated_tile_demand = wd_tile_estimate_demand_bytes_per_second(
-        stats->stream_mode_frame_samples, stats->stream_mode_dirty_coverage_per_mille_sum,
-        stats->tile_choice_chosen_wire_sum, stats->tile_choice_covered_base_tiles,
-        total_tiles, policy->requested_session_fps, fallback_wire_per_base);
+    const uint32_t fallback_wire_per_base = WD_BASE_TILE_WIDTH * WD_BASE_TILE_HEIGHT * WD_BYTES_PER_PIXEL + WD_UDP_TILE_HEADER_MAX_SIZE;
+    const uint64_t estimated_tile_demand  = wd_tile_estimate_demand_bytes_per_second(
+        stats->stream_mode_frame_samples, stats->stream_mode_dirty_coverage_per_mille_sum, stats->tile_choice_chosen_wire_sum,
+        stats->tile_choice_covered_base_tiles, total_tiles, policy->requested_session_fps, fallback_wire_per_base);
     const struct wd_video_auto_entry_metrics entry_metrics = {
-        .frame_samples                 = stats->stream_mode_frame_samples,
-        .changed_frame_samples         = stats->stream_mode_changed_frame_samples,
-        .dirty_coverage_per_mille_sum  = stats->stream_mode_dirty_coverage_per_mille_sum,
-        .dirty_coverage_per_mille_peak = stats->stream_mode_dirty_coverage_per_mille_peak,
-        .tile_wire_bytes               = stats->udp_fresh_bytes_sent,
+        .frame_samples                          = stats->stream_mode_frame_samples,
+        .changed_frame_samples                  = stats->stream_mode_changed_frame_samples,
+        .dirty_coverage_per_mille_sum           = stats->stream_mode_dirty_coverage_per_mille_sum,
+        .dirty_coverage_per_mille_peak          = stats->stream_mode_dirty_coverage_per_mille_peak,
+        .tile_wire_bytes                        = stats->udp_fresh_bytes_sent,
         .estimated_tile_demand_bytes_per_second = estimated_tile_demand,
-        .tile_budget_bytes_per_second  = policy->adaptive_tile_fresh_bytes_per_second,
-        .send_pressure_events          = stats->udp_send_pressure_drops,
-        .requested_session_fps         = policy->requested_session_fps,
-        .adaptive_capture_fps          = policy->adaptive_capture_fps,
-        .minimum_dirty_percent         = min_dirty_pct,
-        .selection_suppressed          = stats->stream_mode_full_refresh_samples != 0,
+        .tile_budget_bytes_per_second           = policy->adaptive_tile_fresh_bytes_per_second,
+        .send_pressure_events                   = stats->udp_send_pressure_drops,
+        .requested_session_fps                  = policy->requested_session_fps,
+        .adaptive_capture_fps                   = policy->adaptive_capture_fps,
+        .minimum_dirty_percent                  = min_dirty_pct,
+        .selection_suppressed                   = stats->stream_mode_full_refresh_samples != 0,
     };
     const struct wd_video_auto_entry_result auto_entry = wd_video_auto_entry_evaluate(&entry_metrics);
 
@@ -723,45 +713,41 @@ void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const 
         policy->video_exit_dirty_percent != 0 ? policy->video_exit_dirty_percent : WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
     const uint16_t exit_seconds = policy->video_exit_seconds != 0 ? policy->video_exit_seconds : WD_VIDEO_EXIT_SECONDS_DEFAULT;
 
-    const bool low_dirty      = stats->stream_mode_frame_samples != 0 && dirty_avg_pct <= (double)exit_dirty_pct;
-    const bool video_ready = wd_video_control_allows_entry(policy->video_mode, video_negotiated,
-                                                            video_channel_connected, video_encoder_available);
+    const bool low_dirty = stats->stream_mode_frame_samples != 0 && dirty_avg_pct <= (double)exit_dirty_pct;
+    const bool video_ready =
+        wd_video_control_allows_entry(policy->video_mode, video_negotiated, video_channel_connected, video_encoder_available);
     const bool video_forced   = policy->video_mode == WD_VIDEO_MODE_FORCE;
     const bool video_disabled = policy->video_mode == WD_VIDEO_MODE_OFF;
 
     const enum wd_planned_video_resume_action planned_resume_action = wd_planned_video_resume_decide(
-        policy->planned_recovery_resume_video, policy->stream_mode == WD_STREAM_MODE_TILE_RECOVERY,
-        policy->video_bootstrap_pending, policy->video_mode, video_negotiated, video_channel_connected,
-        video_encoder_available);
+        policy->planned_recovery_resume_video, policy->stream_mode == WD_STREAM_MODE_TILE_RECOVERY, policy->video_bootstrap_pending,
+        policy->video_mode, video_negotiated, video_channel_connected, video_encoder_available);
     if (planned_resume_action == WD_PLANNED_VIDEO_RESUME_CLEAR)
     {
-        WD_LOG_DEBUG("planned video resume cleared: mode=%s negotiated=%s channel=%s encoder=%s",
-                     video_disabled ? "off" : "enabled", video_negotiated ? "yes" : "no",
-                     video_channel_connected ? "yes" : "no", video_encoder_available ? "yes" : "no");
+        WD_LOG_DEBUG("planned video resume cleared: mode=%s negotiated=%s channel=%s encoder=%s", video_disabled ? "off" : "enabled",
+                     video_negotiated ? "yes" : "no", video_channel_connected ? "yes" : "no", video_encoder_available ? "yes" : "no");
         policy->planned_recovery_resume_video = false;
         policy->planned_recovery_source_mode  = WD_STREAM_MODE_TILES;
     }
-    else if (planned_resume_action == WD_PLANNED_VIDEO_RESUME_ENTER &&
-             policy->stream_mode == WD_STREAM_MODE_TILES)
+    else if (planned_resume_action == WD_PLANNED_VIDEO_RESUME_ENTER && policy->stream_mode == WD_STREAM_MODE_TILES)
     {
-        const enum wd_stream_mode source_mode = (enum wd_stream_mode)policy->planned_recovery_source_mode;
-        policy->planned_recovery_resume_video = false;
-        policy->planned_recovery_source_mode  = WD_STREAM_MODE_TILES;
-        policy->video_candidate_seconds       = 0;
-        policy->tile_recovery_seconds         = 0;
-        policy->tile_refresh_pending           = false;
+        const enum wd_stream_mode source_mode      = (enum wd_stream_mode)policy->planned_recovery_source_mode;
+        policy->planned_recovery_resume_video      = false;
+        policy->planned_recovery_source_mode       = WD_STREAM_MODE_TILES;
+        policy->video_candidate_seconds            = 0;
+        policy->tile_recovery_seconds              = 0;
+        policy->tile_refresh_pending               = false;
         policy->tile_recovery_live_damage_deferred = false;
-        wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_VIDEO_READY, WD_VIDEO_RECOVERY_NONE,
-                                         source_mode == WD_STREAM_MODE_VIDEO_READY ? "resume selected video after resize"
-                                                                                   : "resume video after resize",
-                                         dirty_avg_pct, dirty_peak_pct, budget_pressure_pct,
-                                         video_channel_connected, video_encoder_available);
+        wd_stream_policy_set_mode_locked(
+            policy, WD_STREAM_MODE_VIDEO_READY, WD_VIDEO_RECOVERY_NONE,
+            source_mode == WD_STREAM_MODE_VIDEO_READY ? "resume selected video after resize" : "resume video after resize", dirty_avg_pct,
+            dirty_peak_pct, budget_pressure_pct, video_channel_connected, video_encoder_available);
         return;
     }
-    const bool video_entry_candidate =
-        !video_disabled && wd_video_entry_allowed(policy->video_bootstrap_pending, false, video_retry_cooldown_active ? 1u : 0u, video_forced,
-                               (enum wd_video_recovery_class)policy->video_recovery_class) &&
-        (video_forced || auto_entry.candidate);
+    const bool video_entry_candidate = !video_disabled &&
+                                       wd_video_entry_allowed(policy->video_bootstrap_pending, false, video_retry_cooldown_active ? 1u : 0u,
+                                                              video_forced, (enum wd_video_recovery_class)policy->video_recovery_class) &&
+                                       (video_forced || auto_entry.candidate);
 
     if (auto_entry.candidate && policy->stream_mode != WD_STREAM_MODE_VIDEO_ACTIVE)
     {
@@ -803,14 +789,15 @@ void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const 
         const uint16_t enter_seconds = policy->video_enter_seconds != 0 ? policy->video_enter_seconds : WD_VIDEO_ENTER_SECONDS_DEFAULT;
         if (video_forced || policy->video_candidate_seconds >= enter_seconds)
         {
-            wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_VIDEO_READY, WD_VIDEO_RECOVERY_NONE, video_forced ? "video forced" : "sustained tile cost",
-                                             dirty_avg_pct, dirty_peak_pct, budget_pressure_pct, video_channel_connected,
-                                             video_encoder_available);
+            wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_VIDEO_READY, WD_VIDEO_RECOVERY_NONE,
+                                             video_forced ? "video forced" : "sustained tile cost", dirty_avg_pct, dirty_peak_pct,
+                                             budget_pressure_pct, video_channel_connected, video_encoder_available);
         }
         else
         {
-            wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_VIDEO_CANDIDATE, WD_VIDEO_RECOVERY_NONE, "sustained tile cost observed", dirty_avg_pct,
-                                             dirty_peak_pct, budget_pressure_pct, video_channel_connected, video_encoder_available);
+            wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_VIDEO_CANDIDATE, WD_VIDEO_RECOVERY_NONE, "sustained tile cost observed",
+                                             dirty_avg_pct, dirty_peak_pct, budget_pressure_pct, video_channel_connected,
+                                             video_encoder_available);
         }
         return;
     }
@@ -843,26 +830,27 @@ void wd_stream_policy_update_mode_locked(struct wd_stream_policy* policy, const 
 
     if (policy->tile_recovery_seconds >= exit_seconds)
     {
-        wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_TILE_RECOVERY, WD_VIDEO_RECOVERY_PLANNED, "tile exit criteria stable", dirty_avg_pct, dirty_peak_pct,
-                                         budget_pressure_pct, video_channel_connected, video_encoder_available);
+        wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_TILE_RECOVERY, WD_VIDEO_RECOVERY_PLANNED, "tile exit criteria stable",
+                                         dirty_avg_pct, dirty_peak_pct, budget_pressure_pct, video_channel_connected,
+                                         video_encoder_available);
         policy->tile_recovery_seconds = 0;
     }
 }
 
-void wd_stream_policy_set_link_rate(struct wd_stream_policy* policy, uint64_t bytes_per_second,
-                                    bool audio_enabled, uint32_t audio_bitrate_bits_per_second) {
+void wd_stream_policy_set_link_rate(struct wd_stream_policy* policy, uint64_t bytes_per_second, bool audio_enabled,
+                                    uint32_t audio_bitrate_bits_per_second) {
     if (!policy)
     {
         return;
     }
 
-    const uint64_t rate = wd_stream_clamp_link_rate(bytes_per_second);
-    policy->safe_link_bytes_per_second = rate;
+    const uint64_t rate                  = wd_stream_clamp_link_rate(bytes_per_second);
+    policy->safe_link_bytes_per_second   = rate;
     policy->recent_link_bytes_per_second = rate;
-    policy->bandwidth_audio_enabled = audio_enabled;
-    policy->bandwidth_audio_bitrate = audio_enabled ? audio_bitrate_bits_per_second : 0;
-    policy->link_good_seconds = 0;
-    policy->link_loss_seconds = 0;
+    policy->bandwidth_audio_enabled      = audio_enabled;
+    policy->bandwidth_audio_bitrate      = audio_enabled ? audio_bitrate_bits_per_second : 0;
+    policy->link_good_seconds            = 0;
+    policy->link_loss_seconds            = 0;
     wd_stream_policy_rebuild_bandwidth_plan_locked(policy, WD_BANDWIDTH_MODE_TILES);
     wd_stream_policy_reset_tokens(policy);
 }
@@ -943,8 +931,7 @@ uint16_t wd_stream_policy_capture_pacing_fps_locked(const struct wd_stream_polic
     {
         /* Limit redundant readback/copy work, not the negotiated framerate:
          * changing config.target_fps would repeatedly reopen libaom. */
-        fps = wd_video_encode_pacing_cap(fps, policy->video_encode_ewma_ns,
-                                         policy->video_encode_pacing_samples);
+        fps = wd_video_encode_pacing_cap(fps, policy->video_encode_ewma_ns, policy->video_encode_pacing_samples);
     }
 
     if (policy && !policy->client_render_visible && fps > WD_STREAM_HIDDEN_CLIENT_FPS)
@@ -1135,8 +1122,8 @@ static void wd_stream_policy_update_tile_media_rate_locked(struct wd_stream_poli
         if (policy->tile_media_bytes_per_second != old_rate)
         {
             stats->rate_decreases++;
-            WD_LOG_DEBUG("stream tile-media budget down: %llu -> %llu KiB/s due to UDP send pressure", (unsigned long long)(old_rate / 1024ull),
-                         (unsigned long long)(policy->tile_media_bytes_per_second / 1024ull));
+            WD_LOG_DEBUG("stream tile-media budget down: %llu -> %llu KiB/s due to UDP send pressure",
+                         (unsigned long long)(old_rate / 1024ull), (unsigned long long)(policy->tile_media_bytes_per_second / 1024ull));
         }
         return;
     }
@@ -1173,55 +1160,50 @@ static void wd_stream_policy_update_tile_media_rate_locked(struct wd_stream_poli
 }
 
 static void wd_stream_policy_update_video_frame_rate_locked(struct wd_stream_policy* policy, struct wd_stats* stats,
-                                                              enum wd_client_video_health_class health) {
+                                                            enum wd_client_video_health_class health) {
     if (!policy || !stats)
     {
         return;
     }
-    const uint16_t current_fps = wd_stream_policy_effective_fps_locked(policy);
-    uint64_t average_decode_ns = 0;
+    const uint16_t current_fps       = wd_stream_policy_effective_fps_locked(policy);
+    uint64_t       average_decode_ns = 0;
     if (stats->client_video_decode_samples != 0)
     {
         average_decode_ns = stats->client_video_decode_sum_ns / stats->client_video_decode_samples;
     }
     if (average_decode_ns != 0)
     {
-        policy->video_decode_ewma_ns = wd_video_decode_ewma_update(
-            policy->video_decode_ewma_ns, average_decode_ns,
-            WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR,
-            WD_STREAM_VIDEO_DECODE_EWMA_DENOMINATOR);
+        policy->video_decode_ewma_ns =
+            wd_video_decode_ewma_update(policy->video_decode_ewma_ns, average_decode_ns, WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR,
+                                        WD_STREAM_VIDEO_DECODE_EWMA_DENOMINATOR);
     }
 
-    const uint16_t safe_decode_fps = wd_video_safe_decode_fps(
-        policy->video_decode_ewma_ns, policy->requested_session_fps,
-        WD_STREAM_VIDEO_DECODE_HEADROOM_PERCENT);
+    const uint16_t safe_decode_fps =
+        wd_video_safe_decode_fps(policy->video_decode_ewma_ns, policy->requested_session_fps, WD_STREAM_VIDEO_DECODE_HEADROOM_PERCENT);
     policy->video_decode_safe_fps = safe_decode_fps;
 
-    const bool sustained_present_pressure = wd_video_present_overflow_pressure(
-        stats->client_video_queue_overflow_drops, stats->client_video_frames_presented);
-    const bool decode_queue_pressure = wd_video_decode_queue_pressure(
-        stats->client_video_decode_queue_depth_max, stats->client_video_decode_queue_capacity);
+    const bool sustained_present_pressure =
+        wd_video_present_overflow_pressure(stats->client_video_queue_overflow_drops, stats->client_video_frames_presented);
+    const bool decode_queue_pressure =
+        wd_video_decode_queue_pressure(stats->client_video_decode_queue_depth_max, stats->client_video_decode_queue_capacity);
     const bool cadence_pressure = wd_video_cadence_window_pressure(
-        policy->client_render_visible, policy->client_window_focused,
-        sustained_present_pressure, decode_queue_pressure,
+        policy->client_render_visible, policy->client_window_focused, sustained_present_pressure, decode_queue_pressure,
         stats->client_video_decode_queue_drops != 0 || health == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED);
-    const uint16_t downshift_target = wd_video_cadence_downshift_target(
-        current_fps, policy->requested_session_fps, safe_decode_fps, cadence_pressure,
-        WD_STREAM_FPS_MIN, WD_STREAM_VIDEO_FPS_DEADBAND,
-        WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT);
+    const uint16_t downshift_target =
+        wd_video_cadence_downshift_target(current_fps, policy->requested_session_fps, safe_decode_fps, cadence_pressure, WD_STREAM_FPS_MIN,
+                                          WD_STREAM_VIDEO_FPS_DEADBAND, WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT);
     if (downshift_target < current_fps)
     {
         policy->video_frame_rate_good_seconds = 0;
-        policy->adaptive_capture_fps = downshift_target;
+        policy->adaptive_capture_fps          = downshift_target;
         wd_frame_pacing_reset(&policy->frame_pacing);
         stats->frame_rate_downshifts++;
-        WD_LOG_DEBUG("stream video cadence down: %u -> %u fps reason=%s decode_ewma_ms=%.2f safe_fps=%u",
-                     current_fps, downshift_target,
-                     health == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED ? "decoder overload" :
-                     sustained_present_pressure ? "sustained presentation replacements" :
-                     decode_queue_pressure ? "decode queue pressure" : "decode capacity",
-                     (double)policy->video_decode_ewma_ns / 1000000.0,
-                     safe_decode_fps);
+        WD_LOG_DEBUG("stream video cadence down: %u -> %u fps reason=%s decode_ewma_ms=%.2f safe_fps=%u", current_fps, downshift_target,
+                     health == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED ? "decoder overload"
+                     : sustained_present_pressure                        ? "sustained presentation replacements"
+                     : decode_queue_pressure                             ? "decode queue pressure"
+                                                                         : "decode capacity",
+                     (double)policy->video_decode_ewma_ns / 1000000.0, safe_decode_fps);
         return;
     }
     if (!wd_video_cadence_window_can_upshift(policy->client_render_visible, policy->client_window_focused) ||
@@ -1236,17 +1218,15 @@ static void wd_stream_policy_update_video_frame_rate_locked(struct wd_stream_pol
         return;
     }
     policy->video_frame_rate_good_seconds = 0;
-    const uint16_t next = wd_video_cadence_upshift_target(
-        current_fps, policy->requested_session_fps, safe_decode_fps,
-        WD_STREAM_VIDEO_FPS_DEADBAND, WD_STREAM_VIDEO_FPS_INCREASE_STEP);
+    const uint16_t next = wd_video_cadence_upshift_target(current_fps, policy->requested_session_fps, safe_decode_fps,
+                                                          WD_STREAM_VIDEO_FPS_DEADBAND, WD_STREAM_VIDEO_FPS_INCREASE_STEP);
     if (next != current_fps)
     {
         policy->adaptive_capture_fps = next;
         wd_frame_pacing_reset(&policy->frame_pacing);
         stats->frame_rate_upshifts++;
-        WD_LOG_DEBUG("stream video cadence up: %u -> %u fps after sustained decoder health decode_ewma_ms=%.2f safe_fps=%u",
-                     current_fps, next, (double)policy->video_decode_ewma_ns / 1000000.0,
-                     safe_decode_fps);
+        WD_LOG_DEBUG("stream video cadence up: %u -> %u fps after sustained decoder health decode_ewma_ms=%.2f safe_fps=%u", current_fps,
+                     next, (double)policy->video_decode_ewma_ns / 1000000.0, safe_decode_fps);
     }
 }
 
@@ -1277,19 +1257,18 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
 
     if (policy->stream_mode == WD_STREAM_MODE_TILE_RECOVERY)
     {
-        const enum wd_tile_recovery_action recovery_action =
-            wd_tile_recovery_decide(policy->tile_recovery_refresh_sent, policy->tile_recovery_content_epoch,
-                                    stats->client_tile_content_epoch_presented, policy->tile_recovery_wait_seconds,
-                                    WD_STREAM_TILE_RECOVERY_TIMEOUT_SECONDS);
+        const enum wd_tile_recovery_action recovery_action = wd_tile_recovery_decide(
+            policy->tile_recovery_refresh_sent, policy->tile_recovery_content_epoch, stats->client_tile_content_epoch_presented,
+            policy->tile_recovery_wait_seconds, WD_STREAM_TILE_RECOVERY_TIMEOUT_SECONDS);
         if (recovery_action != WD_TILE_RECOVERY_WAIT)
         {
-            const bool resume_planned_video = recovery_action == WD_TILE_RECOVERY_COMPLETE_PRESENTED &&
-                                              policy->video_recovery_class == WD_VIDEO_RECOVERY_PLANNED &&
-                                              policy->planned_recovery_resume_video;
+            const bool resume_planned_video      = recovery_action == WD_TILE_RECOVERY_COMPLETE_PRESENTED &&
+                                                   policy->video_recovery_class == WD_VIDEO_RECOVERY_PLANNED &&
+                                                   policy->planned_recovery_resume_video;
             policy->video_retry_cooldown_seconds = resume_planned_video ? 0 : WD_STREAM_VIDEO_RETRY_COOLDOWN_SECONDS;
             if (recovery_action == WD_TILE_RECOVERY_COMPLETE_TIMEOUT)
             {
-                policy->video_recovery_class = WD_VIDEO_RECOVERY_FAILURE;
+                policy->video_recovery_class          = WD_VIDEO_RECOVERY_FAILURE;
                 policy->planned_recovery_resume_video = false;
                 policy->planned_recovery_source_mode  = WD_STREAM_MODE_TILES;
             }
@@ -1348,27 +1327,23 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
     if (video_frame_mode)
     {
         const uint32_t immediate_feedback_flags = policy->video_feedback_flags;
-        policy->video_feedback_pending = false;
-        policy->video_feedback_flags   = 0;
+        policy->video_feedback_pending          = false;
+        policy->video_feedback_flags            = 0;
 
-        const enum wd_video_feedback_action immediate_feedback_action =
-            wd_video_feedback_action_classify(immediate_feedback_flags);
-        if (policy->stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE &&
-            immediate_feedback_action == WD_VIDEO_FEEDBACK_ACTION_FALLBACK_TILES)
+        const enum wd_video_feedback_action immediate_feedback_action = wd_video_feedback_action_classify(immediate_feedback_flags);
+        if (policy->stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE && immediate_feedback_action == WD_VIDEO_FEEDBACK_ACTION_FALLBACK_TILES)
         {
-            wd_stream_log_video_health_decision_locked(policy, stats, WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE, 1,
-                                                       immediate_feedback_flags, "fallback-tiles");
+            wd_stream_log_video_health_decision_locked(policy, stats, WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE, 1, immediate_feedback_flags,
+                                                       "fallback-tiles");
             wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_TILE_RECOVERY, WD_VIDEO_RECOVERY_FAILURE,
                                              "client reported a hard video failure", 0.0, 0.0, 0.0, true, true);
             return;
         }
 
-        if (policy->stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE &&
-            immediate_feedback_action == WD_VIDEO_FEEDBACK_ACTION_RECOVER_IN_VIDEO)
+        if (policy->stream_mode == WD_STREAM_MODE_VIDEO_ACTIVE && immediate_feedback_action == WD_VIDEO_FEEDBACK_ACTION_RECOVER_IN_VIDEO)
         {
-            wd_stream_policy_update_video_frame_rate_locked(policy, stats,
-                                                             WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED);
-            policy->video_frame_rate_good_seconds   = 0;
+            wd_stream_policy_update_video_frame_rate_locked(policy, stats, WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED);
+            policy->video_frame_rate_good_seconds  = 0;
             policy->video_recovery_attempts        = 1;
             policy->video_recovery_wait_seconds    = 0;
             policy->video_recovery_keyframe_queued = false;
@@ -1383,9 +1358,8 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
         if (policy->stream_mode == WD_STREAM_MODE_VIDEO_RECOVERING)
         {
             const enum wd_video_recovery_action action = wd_video_recovery_decide(
-                policy->video_recovery_keyframe_queued, policy->video_recovery_keyframe_id,
-                stats->client_video_last_frame_id_presented, policy->video_recovery_wait_seconds,
-                WD_STREAM_VIDEO_RECOVERY_TIMEOUT_SECONDS, policy->video_recovery_attempts,
+                policy->video_recovery_keyframe_queued, policy->video_recovery_keyframe_id, stats->client_video_last_frame_id_presented,
+                policy->video_recovery_wait_seconds, WD_STREAM_VIDEO_RECOVERY_TIMEOUT_SECONDS, policy->video_recovery_attempts,
                 WD_STREAM_VIDEO_RECOVERY_MAX_ATTEMPTS);
             if (action == WD_VIDEO_RECOVERY_ACTION_PRESENTED)
             {
@@ -1411,7 +1385,7 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
                                                            policy->video_recovery_wait_seconds, 0, "fallback-tiles");
                 wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_TILE_RECOVERY, WD_VIDEO_RECOVERY_FAILURE,
                                                  "video recovery keyframe was not presented", 0.0, 0.0, 0.0, true, true);
-                policy->video_recovery_attempts = 0;
+                policy->video_recovery_attempts     = 0;
                 policy->video_recovery_wait_seconds = 0;
             }
             else if (policy->video_recovery_wait_seconds < UINT32_MAX)
@@ -1423,33 +1397,31 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
         }
 
         const struct wd_client_video_health_metrics video_health_metrics = {
-            .server_frames_tx           = stats->video_frames_tx,
-            .client_reports             = stats->client_stats_rx,
-            .client_frames_seen         = stats->client_video_data_frames_rx + stats->client_video_frames_rx,
-            .client_frames_decoded      = stats->client_video_frames_decoded,
-            .client_frames_presented    = stats->client_video_frames_presented,
-            .client_decode_failures     = stats->client_video_decode_failed,
-            .client_publish_failures    = stats->client_video_publish_failed,
-            .client_need_keyframe_drops = stats->client_video_need_keyframe_drops,
-            .client_audio_video_sync_holds    = stats->client_audio_video_sync_holds,
-            .client_decode_queue_drops         = stats->client_video_decode_queue_drops,
-            .client_decode_queue_depth         = stats->client_video_decode_queue_depth,
-            .client_decode_queue_depth_max     = stats->client_video_decode_queue_depth_max,
-            .client_decode_queue_capacity      = stats->client_video_decode_queue_capacity,
-            .client_audio_video_startup_timeouts = stats->client_audio_video_startup_timeouts,
-            .client_audio_video_startup_hold_ms  = stats->client_audio_video_startup_hold_ms,
-            .client_audio_playback_state         = stats->client_audio_playback_state,
-            .client_queue_depth         = stats->client_video_queue_depth,
-            .client_queue_depth_max     = stats->client_video_queue_depth_max,
+            .server_frames_tx                        = stats->video_frames_tx,
+            .client_reports                          = stats->client_stats_rx,
+            .client_frames_seen                      = stats->client_video_data_frames_rx + stats->client_video_frames_rx,
+            .client_frames_decoded                   = stats->client_video_frames_decoded,
+            .client_frames_presented                 = stats->client_video_frames_presented,
+            .client_decode_failures                  = stats->client_video_decode_failed,
+            .client_publish_failures                 = stats->client_video_publish_failed,
+            .client_need_keyframe_drops              = stats->client_video_need_keyframe_drops,
+            .client_audio_video_sync_holds           = stats->client_audio_video_sync_holds,
+            .client_decode_queue_drops               = stats->client_video_decode_queue_drops,
+            .client_decode_queue_depth               = stats->client_video_decode_queue_depth,
+            .client_decode_queue_depth_max           = stats->client_video_decode_queue_depth_max,
+            .client_decode_queue_capacity            = stats->client_video_decode_queue_capacity,
+            .client_audio_video_startup_timeouts     = stats->client_audio_video_startup_timeouts,
+            .client_audio_video_startup_hold_ms      = stats->client_audio_video_startup_hold_ms,
+            .client_audio_playback_state             = stats->client_audio_playback_state,
+            .client_queue_depth                      = stats->client_video_queue_depth,
+            .client_queue_depth_max                  = stats->client_video_queue_depth_max,
             .client_audio_video_sync_hold_current_ms = stats->client_audio_video_sync_hold_current_ms,
         };
         const enum wd_client_video_health_class video_health = wd_video_health_for_window(
-            wd_client_video_health_classify(&video_health_metrics),
-            policy->client_render_visible, policy->client_window_focused);
+            wd_client_video_health_classify(&video_health_metrics), policy->client_render_visible, policy->client_window_focused);
         wd_stream_policy_update_video_frame_rate_locked(policy, stats, video_health);
 
-        if (video_health == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED ||
-            video_health == WD_CLIENT_VIDEO_HEALTH_AWAITING_KEYFRAME)
+        if (video_health == WD_CLIENT_VIDEO_HEALTH_DECODER_OVERLOADED || video_health == WD_CLIENT_VIDEO_HEALTH_AWAITING_KEYFRAME)
         {
             policy->video_recovery_attempts        = 1;
             policy->video_recovery_wait_seconds    = 0;
@@ -1474,8 +1446,8 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
 
         if (policy->video_client_failure_seconds >= WD_STREAM_VIDEO_CLIENT_FAILURE_SECONDS)
         {
-            wd_stream_log_video_health_decision_locked(policy, stats, video_health,
-                                                       policy->video_client_failure_seconds, 0, "fallback-tiles");
+            wd_stream_log_video_health_decision_locked(policy, stats, video_health, policy->video_client_failure_seconds, 0,
+                                                       "fallback-tiles");
             wd_stream_policy_set_mode_locked(policy, WD_STREAM_MODE_TILE_RECOVERY, WD_VIDEO_RECOVERY_FAILURE,
                                              video_health == WD_CLIENT_VIDEO_HEALTH_HARD_FAILURE
                                                  ? "client video hard failure"
@@ -1548,7 +1520,7 @@ uint32_t wd_stream_frame_service_interval_ms(struct wd_server* server) {
 
     pthread_mutex_lock(&server->net.lock);
     const uint16_t output_refresh_hz = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
-    const uint16_t fps = wd_stream_policy_capture_pacing_fps_locked(&server->net.stream_policy, output_refresh_hz);
+    const uint16_t fps               = wd_stream_policy_capture_pacing_fps_locked(&server->net.stream_policy, output_refresh_hz);
     pthread_mutex_unlock(&server->net.lock);
 
     return wd_frame_service_interval_ms(fps, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS, WD_SERVER_FRAME_SERVICE_MAX_INTERVAL_MS);
@@ -1909,8 +1881,8 @@ enum wd_stream_bandwidth_class {
     WD_STREAM_BANDWIDTH_CONTROL,
 };
 
-static struct wd_bandwidth_bucket* wd_stream_bandwidth_bucket(struct wd_stream_policy* policy,
-                                                               enum wd_stream_bandwidth_class traffic_class) {
+static struct wd_bandwidth_bucket* wd_stream_bandwidth_bucket(struct wd_stream_policy*       policy,
+                                                              enum wd_stream_bandwidth_class traffic_class) {
     if (!policy)
     {
         return NULL;
@@ -1928,8 +1900,7 @@ static struct wd_bandwidth_bucket* wd_stream_bandwidth_bucket(struct wd_stream_p
     }
 }
 
-static uint64_t wd_stream_bandwidth_rate(const struct wd_stream_policy* policy,
-                                         enum wd_stream_bandwidth_class traffic_class) {
+static uint64_t wd_stream_bandwidth_rate(const struct wd_stream_policy* policy, enum wd_stream_bandwidth_class traffic_class) {
     if (!policy)
     {
         return 0;
@@ -1947,42 +1918,36 @@ static uint64_t wd_stream_bandwidth_rate(const struct wd_stream_policy* policy,
     }
 }
 
-static uint64_t wd_stream_class_budget_locked(struct wd_stream_policy* policy,
-                                               enum wd_stream_bandwidth_class traffic_class,
-                                               enum wd_stream_bandwidth_class borrow_class, bool allow_borrow,
-                                               uint64_t now_ns) {
-    struct wd_bandwidth_bucket* bucket = wd_stream_bandwidth_bucket(policy, traffic_class);
-    const uint64_t rate = wd_stream_bandwidth_rate(policy, traffic_class);
-    const uint64_t available = wd_bandwidth_bucket_available(bucket, rate, wd_stream_byte_burst_cap_for_rate(rate), now_ns);
+static uint64_t wd_stream_class_budget_locked(struct wd_stream_policy* policy, enum wd_stream_bandwidth_class traffic_class,
+                                              enum wd_stream_bandwidth_class borrow_class, bool allow_borrow, uint64_t now_ns) {
+    struct wd_bandwidth_bucket* bucket    = wd_stream_bandwidth_bucket(policy, traffic_class);
+    const uint64_t              rate      = wd_stream_bandwidth_rate(policy, traffic_class);
+    const uint64_t              available = wd_bandwidth_bucket_available(bucket, rate, wd_stream_byte_burst_cap_for_rate(rate), now_ns);
     if (!allow_borrow)
     {
         return available;
     }
 
     struct wd_bandwidth_bucket* borrow_bucket = wd_stream_bandwidth_bucket(policy, borrow_class);
-    const uint64_t borrow_rate = wd_stream_bandwidth_rate(policy, borrow_class);
-    const uint64_t borrowed = wd_bandwidth_bucket_available(
-        borrow_bucket, borrow_rate, wd_stream_byte_burst_cap_for_rate(borrow_rate), now_ns);
+    const uint64_t              borrow_rate   = wd_stream_bandwidth_rate(policy, borrow_class);
+    const uint64_t              borrowed =
+        wd_bandwidth_bucket_available(borrow_bucket, borrow_rate, wd_stream_byte_burst_cap_for_rate(borrow_rate), now_ns);
     return UINT64_MAX - available < borrowed ? UINT64_MAX : available + borrowed;
 }
 
-static void wd_stream_class_consume_locked(struct wd_stream_policy* policy,
-                                           enum wd_stream_bandwidth_class traffic_class,
-                                           enum wd_stream_bandwidth_class borrow_class, bool allow_borrow,
-                                           uint64_t bytes) {
-    struct wd_bandwidth_bucket* bucket = wd_stream_bandwidth_bucket(policy, traffic_class);
-    const uint64_t consumed = wd_bandwidth_bucket_consume(bucket, bytes);
+static void wd_stream_class_consume_locked(struct wd_stream_policy* policy, enum wd_stream_bandwidth_class traffic_class,
+                                           enum wd_stream_bandwidth_class borrow_class, bool allow_borrow, uint64_t bytes) {
+    struct wd_bandwidth_bucket* bucket   = wd_stream_bandwidth_bucket(policy, traffic_class);
+    const uint64_t              consumed = wd_bandwidth_bucket_consume(bucket, bytes);
     if (allow_borrow && consumed < bytes)
     {
         (void)wd_bandwidth_bucket_consume(wd_stream_bandwidth_bucket(policy, borrow_class), bytes - consumed);
     }
 }
 
-static void wd_stream_class_refund_locked(struct wd_stream_policy* policy,
-                                          enum wd_stream_bandwidth_class traffic_class, uint64_t bytes) {
+static void wd_stream_class_refund_locked(struct wd_stream_policy* policy, enum wd_stream_bandwidth_class traffic_class, uint64_t bytes) {
     const uint64_t rate = wd_stream_bandwidth_rate(policy, traffic_class);
-    wd_bandwidth_bucket_refund(wd_stream_bandwidth_bucket(policy, traffic_class), bytes,
-                               wd_stream_byte_burst_cap_for_rate(rate));
+    wd_bandwidth_bucket_refund(wd_stream_bandwidth_bucket(policy, traffic_class), bytes, wd_stream_byte_burst_cap_for_rate(rate));
 }
 
 static uint64_t wd_stream_tile_byte_budget_locked(struct wd_net_state* net, bool repair) {
@@ -1993,12 +1958,10 @@ static uint64_t wd_stream_tile_byte_budget_locked(struct wd_net_state* net, bool
     /* Budget checks within one send pass are interleaved with encoding and
      * packet submission. Sample the monotonic clock here so an outer loop cannot
      * reuse a timestamp older than a per-result check and reset the bucket. */
-    const uint64_t now_ns      = wd_now_ns();
+    const uint64_t now_ns       = wd_now_ns();
     const bool     allow_borrow = repair ? net->dirty_queue_count == 0 : net->retransmit_queue_count == 0;
-    return wd_stream_class_budget_locked(&net->stream_policy,
-                                         repair ? WD_STREAM_BANDWIDTH_REPAIR : WD_STREAM_BANDWIDTH_FRESH,
-                                         repair ? WD_STREAM_BANDWIDTH_FRESH : WD_STREAM_BANDWIDTH_REPAIR,
-                                         allow_borrow, now_ns);
+    return wd_stream_class_budget_locked(&net->stream_policy, repair ? WD_STREAM_BANDWIDTH_REPAIR : WD_STREAM_BANDWIDTH_FRESH,
+                                         repair ? WD_STREAM_BANDWIDTH_FRESH : WD_STREAM_BANDWIDTH_REPAIR, allow_borrow, now_ns);
 }
 
 static void wd_stream_consume_tile_bytes_locked(struct wd_net_state* net, bool repair, uint64_t bytes) {
@@ -2007,10 +1970,8 @@ static void wd_stream_consume_tile_bytes_locked(struct wd_net_state* net, bool r
         return;
     }
     const bool allow_borrow = repair ? net->dirty_queue_count == 0 : net->retransmit_queue_count == 0;
-    wd_stream_class_consume_locked(&net->stream_policy,
-                                   repair ? WD_STREAM_BANDWIDTH_REPAIR : WD_STREAM_BANDWIDTH_FRESH,
-                                   repair ? WD_STREAM_BANDWIDTH_FRESH : WD_STREAM_BANDWIDTH_REPAIR,
-                                   allow_borrow, bytes);
+    wd_stream_class_consume_locked(&net->stream_policy, repair ? WD_STREAM_BANDWIDTH_REPAIR : WD_STREAM_BANDWIDTH_FRESH,
+                                   repair ? WD_STREAM_BANDWIDTH_FRESH : WD_STREAM_BANDWIDTH_REPAIR, allow_borrow, bytes);
 }
 
 bool wd_stream_try_consume_tcp_control_budget_locked(struct wd_net_state* net, uint32_t bytes, uint64_t now_ns) {
@@ -2019,16 +1980,15 @@ bool wd_stream_try_consume_tcp_control_budget_locked(struct wd_net_state* net, u
         return true;
     }
 
-    uint64_t budget = wd_stream_class_budget_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL,
-                                                       WD_STREAM_BANDWIDTH_CONTROL, false, now_ns);
+    uint64_t budget =
+        wd_stream_class_budget_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL, WD_STREAM_BANDWIDTH_CONTROL, false, now_ns);
     if (budget < (uint64_t)bytes)
     {
         net->stats.tcp_budget_blocked++;
         return false;
     }
 
-    wd_stream_class_consume_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL,
-                                   WD_STREAM_BANDWIDTH_CONTROL, false, bytes);
+    wd_stream_class_consume_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL, WD_STREAM_BANDWIDTH_CONTROL, false, bytes);
     net->stats.tcp_control_bytes_sent += bytes;
     return true;
 }
@@ -2039,8 +1999,7 @@ void wd_stream_account_tcp_control_bytes_locked(struct wd_net_state* net, uint32
         return;
     }
 
-    wd_stream_class_consume_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL,
-                                   WD_STREAM_BANDWIDTH_CONTROL, false, bytes);
+    wd_stream_class_consume_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL, WD_STREAM_BANDWIDTH_CONTROL, false, bytes);
     net->stats.tcp_control_bytes_sent += bytes;
 }
 
@@ -2138,62 +2097,67 @@ static void wd_stream_seal_udp_tile_delivery(struct wd_udp_tile_delivery* delive
 
 #if WD_SECURITY_BACKEND_BUILT
 struct wd_secure_tile_fill {
-    struct wd_net_state* net;
+    struct wd_net_state*                     net;
     const struct wd_udp_tile_packet_decoded* header;
-    const struct wd_security_tile* tile;
-    struct wd_buffer* encoded_payload;
-    uint32_t* packet_size;
+    const struct wd_security_tile*           tile;
+    struct wd_buffer*                        encoded_payload;
+    uint32_t*                                packet_size;
 };
 
-static enum wd_async_udp_send_status wd_stream_fill_secure_tile(
-    void* context, uint8_t* output, size_t capacity, size_t* bytes) {
+static enum wd_async_udp_send_status wd_stream_fill_secure_tile(void* context, uint8_t* output, size_t capacity, size_t* bytes) {
     struct wd_secure_tile_fill* fill = context;
-    struct wd_net_state* net = fill->net;
-    const int rc = wd_security_tile_seal(net->secure_main_path, fill->tile, fill->encoded_payload, 0,
-        fill->header->tile_payload_size, fill->header->tile_pkt_id, output, capacity, bytes,
-        wd_now_ns() / WD_NSEC_PER_MSEC);
-    if (!rc) {
+    struct wd_net_state*        net  = fill->net;
+    const int rc = wd_security_tile_seal(net->secure_main_path, fill->tile, fill->encoded_payload, 0, fill->header->tile_payload_size,
+                                         fill->header->tile_pkt_id, output, capacity, bytes, wd_now_ns() / WD_NSEC_PER_MSEC);
+    if (!rc)
+    {
         *fill->packet_size = (uint32_t)*bytes;
         return WD_ASYNC_UDP_SEND_QUEUED;
     }
-    if (rc == -EAGAIN) {
+    if (rc == -EAGAIN)
+    {
         (void)wd_eventfd_signal(net->secure_wake_fd);
         return WD_ASYNC_UDP_SEND_SATURATED;
     }
-    if (rc == -ETIMEDOUT || rc == -EKEYEXPIRED) {
+    if (rc == -ETIMEDOUT || rc == -EKEYEXPIRED)
+    {
         net->secure_transport_failed = true;
         (void)wd_eventfd_signal(net->secure_wake_fd);
     }
     return WD_ASYNC_UDP_SEND_FAILED;
 }
 
-static enum wd_async_udp_send_status wd_stream_send_secure_tile_locked(struct wd_net_state* net,
-    const struct wd_udp_tile_packet_decoded* header, struct wd_udp_tile_delivery* delivery, uint32_t* packet_size) {
+static enum wd_async_udp_send_status wd_stream_send_secure_tile_locked(struct wd_net_state*                     net,
+                                                                       const struct wd_udp_tile_packet_decoded* header,
+                                                                       struct wd_udp_tile_delivery* delivery, uint32_t* packet_size) {
     if (!net->secure_main_path || !net->secure_control || net->config_update_pending)
         return WD_ASYNC_UDP_SEND_SATURATED;
     const struct wd_security_tile tile = {
-        .content_epoch = header->content_epoch, .generation = header->tile_generation,
-        .input_sequence = header->input_sequence, .tile_id = header->tile_id, .tile_size = header->tile_size,
-        .compressed = (header->flags & WD_UDP_TILE_FLAG_COMPRESSED) != 0,
+        .content_epoch  = header->content_epoch,
+        .generation     = header->tile_generation,
+        .input_sequence = header->input_sequence,
+        .tile_id        = header->tile_id,
+        .tile_size      = header->tile_size,
+        .compressed     = (header->flags & WD_UDP_TILE_FLAG_COMPRESSED) != 0,
     };
     int rc = wd_security_control_advance_tile_content(net->secure_control, tile.content_epoch);
-    if (rc) {
+    if (rc)
+    {
         net->secure_transport_failed = true;
         (void)wd_eventfd_signal(net->secure_wake_fd);
         return WD_ASYNC_UDP_SEND_FAILED;
     }
-    const uint32_t capacity = *packet_size + WD_SECURITY_UDP_OVERHEAD_BYTES;
-    struct wd_secure_tile_fill fill = {net, header, &tile, delivery->encoded_payload, packet_size};
-    return wd_async_udp_send_packet_generated(net->udp_tx, net->udp_fd, &net->client_udp_addr, capacity,
-        wd_stream_fill_secure_tile, &fill, wd_stream_udp_tile_packet_completion, delivery);
+    const uint32_t             capacity = *packet_size + WD_SECURITY_UDP_OVERHEAD_BYTES;
+    struct wd_secure_tile_fill fill     = {net, header, &tile, delivery->encoded_payload, packet_size};
+    return wd_async_udp_send_packet_generated(net->udp_tx, net->udp_fd, &net->client_udp_addr, capacity, wd_stream_fill_secure_tile, &fill,
+                                              wd_stream_udp_tile_packet_completion, delivery);
 }
 #endif
 
 static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, uint16_t tile_id, uint16_t tile_width, uint16_t tile_height,
                                                      uint64_t generation, uint64_t input_sequence, uint64_t input_inject_ns,
-                                                     struct wd_buffer** tile_payload_io,
-                                                     uint32_t tile_payload_size, bool compressed_payload,
-                                                     struct wd_udp_tile_send_result* result) {
+                                                     struct wd_buffer** tile_payload_io, uint32_t tile_payload_size,
+                                                     bool compressed_payload, struct wd_udp_tile_send_result* result) {
     struct wd_net_state* net          = &server->net;
     struct wd_buffer*    tile_owner   = tile_payload_io ? *tile_payload_io : NULL;
     const uint8_t*       tile_payload = tile_owner ? wd_buffer_const_data(tile_owner) : NULL;
@@ -2314,12 +2278,13 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         }
         enum wd_async_udp_send_status async_status;
 #if WD_SECURITY_BACKEND_BUILT
-        if (net->security) async_status = wd_stream_send_secure_tile_locked(net, &header, delivery, &packet_wire_size);
+        if (net->security)
+            async_status = wd_stream_send_secure_tile_locked(net, &header, delivery, &packet_wire_size);
         else
 #endif
-            async_status = wd_async_udp_send_packet_owned(
-                net->udp_tx, net->udp_fd, &net->client_udp_addr, header_buf, header_size,
-                delivery->encoded_payload, offset, payload_size, wd_stream_udp_tile_packet_completion, delivery);
+            async_status = wd_async_udp_send_packet_owned(net->udp_tx, net->udp_fd, &net->client_udp_addr, header_buf, header_size,
+                                                          delivery->encoded_payload, offset, payload_size,
+                                                          wd_stream_udp_tile_packet_completion, delivery);
         const bool async_queued = async_status == WD_ASYNC_UDP_SEND_QUEUED;
         if (!async_queued && delivery)
         {
@@ -2527,8 +2492,7 @@ bool wd_stream_queue_retransmit_tile_locked(struct wd_server* server, uint16_t t
 /* Consume the compositor-owned damage snapshot without touching the live
  * damage accumulator. The compositor may record the next frame while this
  * worker processes the previous one. */
-static uint16_t wd_stream_take_video_damage_sample_locked(const struct wd_server* server,
-                                                          const struct wd_stream_damage_view* damage) {
+static uint16_t wd_stream_take_video_damage_sample_locked(const struct wd_server* server, const struct wd_stream_damage_view* damage) {
     if (!server || !damage)
     {
         return 0;
@@ -2543,8 +2507,8 @@ static uint16_t wd_stream_take_video_damage_sample_locked(const struct wd_server
         return 0;
     }
 
-    uint64_t seen[(UINT16_MAX + 1u + 63u) / 64u] = {0};
-    uint16_t dirty_tiles = 0;
+    uint64_t       seen[(UINT16_MAX + 1u + 63u) / 64u] = {0};
+    uint16_t       dirty_tiles                         = 0;
     const uint32_t limit = damage->tile_count < server->total_base_tiles ? damage->tile_count : server->total_base_tiles;
     for (uint32_t base_tile_id = 0; base_tile_id < limit; ++base_tile_id)
     {
@@ -2715,8 +2679,7 @@ static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* serv
     return changed;
 }
 
-static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server, uint32_t base_tile_id,
-                                                   uint16_t* out_tile_id) {
+static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server, uint32_t base_tile_id, uint16_t* out_tile_id) {
     if (!server || !out_tile_id || base_tile_id >= server->total_base_tiles || server->base_tiles_x == 0)
     {
         return false;
@@ -2724,8 +2687,7 @@ static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server
 
     const uint32_t x = wd_tile_start_x_for_tile((uint16_t)base_tile_id, server->base_tiles_x, server->base_tile_width);
     const uint32_t y = wd_tile_start_y_for_tile((uint16_t)base_tile_id, server->base_tiles_x, server->base_tile_height);
-    return wd_tile_id_for_pixel(x, y, server->tiles_x, server->total_tiles, server->tile_width, server->tile_height,
-                                out_tile_id);
+    return wd_tile_id_for_pixel(x, y, server->tiles_x, server->total_tiles, server->tile_width, server->tile_height, out_tile_id);
 }
 
 bool wd_stream_frame_force_full_refresh(struct wd_server* server) {
@@ -2735,9 +2697,9 @@ bool wd_stream_frame_force_full_refresh(struct wd_server* server) {
     }
 
     pthread_mutex_lock(&server->net.lock);
-    const bool force = server->net.stream_policy.tile_refresh_pending ||
-                       (server->net.stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY &&
-                        !server->net.stream_policy.tile_recovery_refresh_started);
+    const bool force =
+        server->net.stream_policy.tile_refresh_pending ||
+        (server->net.stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY && !server->net.stream_policy.tile_recovery_refresh_started);
     pthread_mutex_unlock(&server->net.lock);
     return force;
 }
@@ -2757,13 +2719,12 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
      * Leave changed_tiles NULL: a concurrent mode handoff must request an
      * actual compositor-owned full refresh, never accept an empty analysis. */
     pthread_mutex_lock(&server->net.lock);
-    const bool video_owns_display = wd_stream_mode_video_owns_display(server->net.stream_policy.stream_mode);
-    const bool tile_refresh_pending = server->net.stream_policy.tile_refresh_pending;
+    const bool video_owns_display    = wd_stream_mode_video_owns_display(server->net.stream_policy.stream_mode);
+    const bool tile_refresh_pending  = server->net.stream_policy.tile_refresh_pending;
     const bool config_update_pending = server->net.config_update_pending;
-    const bool skip_shadow = wd_video_shadow_skip_diff(
-        video_owns_display, force_full_refresh, tile_refresh_pending, config_update_pending);
-    const bool cpu_capture_required = wd_video_shadow_cpu_capture_required(
-        video_owns_display, force_full_refresh, tile_refresh_pending, config_update_pending, cpu_framebuffer_refreshed);
+    const bool skip_shadow = wd_video_shadow_skip_diff(video_owns_display, force_full_refresh, tile_refresh_pending, config_update_pending);
+    const bool cpu_capture_required = wd_video_shadow_cpu_capture_required(video_owns_display, force_full_refresh, tile_refresh_pending,
+                                                                           config_update_pending, cpu_framebuffer_refreshed);
     pthread_mutex_unlock(&server->net.lock);
     if (skip_shadow)
     {
@@ -2781,11 +2742,11 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
     }
 
     memset(changed_tiles, 0, (size_t)server->total_base_tiles * sizeof(*changed_tiles));
-    const uint64_t diff_start_ns = wd_now_ns();
-    const bool shadow_valid = server->framebuffer_shadow_valid && !force_full_refresh;
-    const bool full_candidate_pass = !shadow_valid || !damage || damage->all_tiles || !damage->tiles;
-    const uint32_t damage_domain = full_candidate_pass || !damage ? server->total_base_tiles : damage->tile_count;
-    const uint32_t limit = damage_domain < server->total_base_tiles ? damage_domain : server->total_base_tiles;
+    const uint64_t diff_start_ns       = wd_now_ns();
+    const bool     shadow_valid        = server->framebuffer_shadow_valid && !force_full_refresh;
+    const bool     full_candidate_pass = !shadow_valid || !damage || damage->all_tiles || !damage->tiles;
+    const uint32_t damage_domain       = full_candidate_pass || !damage ? server->total_base_tiles : damage->tile_count;
+    const uint32_t limit               = damage_domain < server->total_base_tiles ? damage_domain : server->total_base_tiles;
 
     for (uint32_t base_tile_id = 0; base_tile_id < limit; ++base_tile_id)
     {
@@ -2825,8 +2786,7 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
     return true;
 }
 
-static uint16_t wd_stream_apply_frame_analysis_locked(struct wd_server* server,
-                                                       const struct wd_stream_frame_analysis* analysis) {
+static uint16_t wd_stream_apply_frame_analysis_locked(struct wd_server* server, const struct wd_stream_frame_analysis* analysis) {
     if (!server || !analysis || !analysis->changed_tiles)
     {
         return 0;
@@ -2972,16 +2932,16 @@ struct wd_encoder_worker_state {
 };
 
 struct wd_parallel_encode_batch {
-    struct wd_parallel_encode_job*     jobs;
-    uint16_t                           job_count;
-    uint16_t                           next_job;
-    uint16_t                           completed_jobs;
-    struct wd_encode_completion_queue  completions;
-    uint64_t                           completion_depth_samples;
-    uint64_t                           completion_depth_sum;
-    uint16_t                           completion_depth_peak;
-    uint16_t                           completion_push_failures;
-    bool                               active;
+    struct wd_parallel_encode_job*    jobs;
+    uint16_t                          job_count;
+    uint16_t                          next_job;
+    uint16_t                          completed_jobs;
+    struct wd_encode_completion_queue completions;
+    uint64_t                          completion_depth_samples;
+    uint64_t                          completion_depth_sum;
+    uint16_t                          completion_depth_peak;
+    uint16_t                          completion_push_failures;
+    bool                              active;
 };
 
 struct wd_encoder_pool {
@@ -3043,12 +3003,12 @@ static struct wd_encode_workspace* wd_stream_encode_workspace_ensure(struct wd_s
         {
             return NULL;
         }
-        next->tile_capacity  = next_tile_capacity;
-        next->batch_capacity = next_batch_capacity;
+        next->tile_capacity      = next_tile_capacity;
+        next->batch_capacity     = next_batch_capacity;
         next->regions            = calloc(next_tile_capacity, sizeof(*next->regions));
         next->completion_indices = calloc(next_batch_capacity, sizeof(*next->completion_indices));
         next->jobs               = calloc(next_batch_capacity, sizeof(*next->jobs));
-        next->results        = calloc((size_t)next_batch_capacity * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB, sizeof(*next->results));
+        next->results            = calloc((size_t)next_batch_capacity * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB, sizeof(*next->results));
         if (!next->regions || !next->completion_indices || !next->jobs || !next->results)
         {
             wd_stream_encode_workspace_free(next);
@@ -3193,8 +3153,8 @@ static bool wd_stream_encoder_pool_ensure(struct wd_server* server) {
     return true;
 }
 
-static bool wd_stream_encoder_pool_start(struct wd_server* server, struct wd_parallel_encode_batch* batch,
-                                         uint16_t* completion_storage, uint16_t* out_worker_threads) {
+static bool wd_stream_encoder_pool_start(struct wd_server* server, struct wd_parallel_encode_batch* batch, uint16_t* completion_storage,
+                                         uint16_t* out_worker_threads) {
     if (out_worker_threads)
     {
         *out_worker_threads = 0;
@@ -3739,7 +3699,7 @@ static bool wd_stream_append_snapshot_result(struct wd_parallel_encode_job* job,
     memset(result, 0, sizeof(*result));
     result->top_region_id          = job->top_region_id;
     result->framebuffer_generation = job->framebuffer_generation;
-    result->payload = wd_buffer_alloc(payload_size);
+    result->payload                = wd_buffer_alloc(payload_size);
     if (!result->payload)
     {
         return false;
@@ -3761,7 +3721,7 @@ static bool wd_stream_prediction_allows_candidate(struct wd_parallel_encode_job*
         return true;
     }
 
-    uint64_t wire_limit = job->remaining_byte_budget;
+    uint64_t   wire_limit  = job->remaining_byte_budget;
     const bool is_max_tile = tile_width == WD_WIRE_TILE_MAX_WIDTH && tile_height == WD_WIRE_TILE_MAX_HEIGHT;
     if (job->input_sequence != 0 || !is_max_tile || !job->network_happy)
     {
@@ -3781,10 +3741,10 @@ static bool wd_stream_prediction_allows_candidate(struct wd_parallel_encode_job*
         wd_tile_normalize_udp_payload_target(job->udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
     bool probe = false;
     job->candidate_prediction_evaluations++;
-    const bool attempt = wd_tile_payload_predictor_should_attempt(
-        &worker->payload_predictors[wd_stream_compression_advisor_index(tile_width, tile_height)], uncompressed_size,
-        (uint32_t)wire_limit, normalized_payload, WD_UDP_TILE_HEADER_MIN_SIZE,
-        job->input_sequence ? WD_UDP_TILE_HEADER_MAX_SIZE : WD_UDP_TILE_HEADER_MIN_SIZE, &probe);
+    const bool attempt =
+        wd_tile_payload_predictor_should_attempt(&worker->payload_predictors[wd_stream_compression_advisor_index(tile_width, tile_height)],
+                                                 uncompressed_size, (uint32_t)wire_limit, normalized_payload, WD_UDP_TILE_HEADER_MIN_SIZE,
+                                                 job->input_sequence ? WD_UDP_TILE_HEADER_MAX_SIZE : WD_UDP_TILE_HEADER_MIN_SIZE, &probe);
     if (probe)
     {
         job->candidate_prediction_probes++;
@@ -4107,9 +4067,8 @@ static bool wd_stream_capture_job_snapshot_locked(struct wd_parallel_encode_job*
     for (uint16_t i = 0; i < count; ++i)
     {
         const uint16_t base_id = ids[i];
-        const bool selected = source == WD_ENCODE_SELECTION_RETRANSMIT
-                                  ? wd_stream_retransmit_tile_selected_locked(server, base_id)
-                                  : (server->net.dirty_queued && server->net.dirty_queued[base_id]);
+        const bool selected    = source == WD_ENCODE_SELECTION_RETRANSMIT ? wd_stream_retransmit_tile_selected_locked(server, base_id)
+                                                                          : (server->net.dirty_queued && server->net.dirty_queued[base_id]);
         const uint64_t dirty_epoch = server->net.dirty_epochs ? server->net.dirty_epochs[base_id] : 0;
         if (!wd_tile_work_snapshot_add(&job->work_snapshot, base_id, selected, dirty_epoch))
         {
@@ -4443,9 +4402,8 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
         for (uint16_t i = 0; i < region_count && job_count < batch_capacity; ++i)
         {
             if (wd_stream_init_encode_job_locked(
-                    &jobs[job_count], server, regions[i], retx_input_sequence, token_budget, network_happy,
-                    WD_ENCODE_SELECTION_RETRANSMIT, &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB],
-                    (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
+                    &jobs[job_count], server, regions[i], retx_input_sequence, token_budget, network_happy, WD_ENCODE_SELECTION_RETRANSMIT,
+                    &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB], (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
             {
                 job_count++;
             }
@@ -4463,7 +4421,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
 
         const bool started = wd_stream_begin_encode_batch_locked(server, &batch, workspace->completion_indices);
 
-        bool     stop_sending = !started;
+        bool     stop_sending        = !started;
         uint16_t completed_job_index = 0;
         while (started && wd_stream_next_encode_completion_locked(server, &batch, &completed_job_index))
         {
@@ -4528,8 +4486,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
 
                 wd_stream_note_tile_choice_locked(net, result->candidate.compressed_size, result->candidate.uncompressed_size,
                                                   net->udp_payload_target, retx_input_sequence, result->candidate.compressed_payload,
-                                                  result->candidate.width, result->candidate.height,
-                                                  result->candidate.covered_base_count);
+                                                  result->candidate.width, result->candidate.height, result->candidate.covered_base_count);
 
                 for (uint16_t i = 0; i < result->candidate.covered_base_count; ++i)
                 {
@@ -4579,10 +4536,8 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
     }
 }
 
-static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damage,
-                                 const struct wd_stream_damage_view* damage,
-                                 const struct wd_stream_frame_analysis* analysis,
-                                 struct wd_stream_video_snapshot* video_snapshot) {
+static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damage, const struct wd_stream_damage_view* damage,
+                                 const struct wd_stream_frame_analysis* analysis, struct wd_stream_video_snapshot* video_snapshot) {
     struct wd_net_state* net = &server->net;
 
     if (!server->framebuffer_xrgb8888)
@@ -4608,8 +4563,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
 
     /* Video may have ceded ownership after the frame worker deliberately
      * skipped its shadow diff. Never publish an empty/stale tile analysis. */
-    if (detect_new_damage && analysis && !analysis->changed_tiles &&
-        !wd_stream_mode_video_owns_display(net->stream_policy.stream_mode))
+    if (detect_new_damage && analysis && !analysis->changed_tiles && !wd_stream_mode_video_owns_display(net->stream_policy.stream_mode))
     {
         wd_server_request_full_refresh(server);
         pthread_mutex_unlock(&net->lock);
@@ -4640,8 +4594,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         }
 
         const bool recovering_from_video = net->stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY;
-        const bool bootstrap_refresh = net->stream_policy.video_bootstrap_pending &&
-                                       !net->stream_policy.video_bootstrap_refresh_started;
+        const bool bootstrap_refresh = net->stream_policy.video_bootstrap_pending && !net->stream_policy.video_bootstrap_refresh_started;
         if (recovering_from_video && wd_net_video_ready(net) && net->video_tx)
         {
             (void)wd_stream_queue_video_control_frame_locked(server, WD_VIDEO_FRAME_END_OF_STREAM);
@@ -4657,10 +4610,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         net->stream_policy.tile_recovery_wait_seconds    = 0;
         if (recovering_from_video)
         {
-            net->stream_policy.tile_recovery_content_epoch = net->content_epoch;
+            net->stream_policy.tile_recovery_content_epoch          = net->content_epoch;
             net->stream_policy.tile_recovery_framebuffer_generation = server->framebuffer_generation;
-            net->stream_policy.tile_recovery_live_damage_deferred = false;
-            recovery_refresh_started_this_pass = true;
+            net->stream_policy.tile_recovery_live_damage_deferred   = false;
+            recovery_refresh_started_this_pass                      = true;
         }
         if (bootstrap_refresh)
         {
@@ -4671,10 +4624,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         }
         WD_LOG_INFO("stream mode ownership: owner=tiles refresh=%s epoch=%llu video_eos=%s "
                     "framebuffer_generation=%llu planned_resume=%s resume_from=%s",
-                    recovering_from_video ? "recovery" : (bootstrap_refresh ? "bootstrap" : "full"),
-                    (unsigned long long)net->content_epoch, recovering_from_video ? "sent" : "no",
+                    recovering_from_video ? "recovery" : (bootstrap_refresh ? "bootstrap" : "full"), (unsigned long long)net->content_epoch,
+                    recovering_from_video ? "sent" : "no",
                     (unsigned long long)(recovering_from_video ? net->stream_policy.tile_recovery_framebuffer_generation
-                                                              : server->framebuffer_generation),
+                                                               : server->framebuffer_generation),
                     net->stream_policy.planned_recovery_resume_video ? "yes" : "no",
                     wd_stream_mode_name((enum wd_stream_mode)net->stream_policy.planned_recovery_source_mode));
     }
@@ -4731,7 +4684,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
          * tile session. Coalesce later compositor damage while its tiles
          * drain; either the selected video stream supersedes it or a follow-up
          * tile refresh is requested if video is no longer available. */
-        process_new_damage = false;
+        process_new_damage                                    = false;
         net->stream_policy.tile_recovery_live_damage_deferred = true;
     }
 
@@ -4814,8 +4767,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
             const uint64_t job_input_sequence = tile_input_sequence;
             if (wd_stream_init_encode_job_locked(
                     &jobs[job_count], server, top_id, job_input_sequence, remaining_byte_budget, network_happy, WD_ENCODE_SELECTION_FRESH,
-                    &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB],
-                    (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
+                    &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB], (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
             {
                 job_count++;
             }
@@ -4844,10 +4796,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
             break;
         }
 
-        bool     stop_sending           = false;
-        uint64_t pending_input_sequence = tile_input_sequence;
+        bool     stop_sending            = false;
+        uint64_t pending_input_sequence  = tile_input_sequence;
         uint64_t pending_input_inject_ns = tile_input_inject_ns;
-        uint16_t completed_job_index    = 0;
+        uint16_t completed_job_index     = 0;
         while (wd_stream_next_encode_completion_locked(server, &batch, &completed_job_index))
         {
             struct wd_parallel_encode_job* completed_job = &jobs[completed_job_index];
@@ -4898,10 +4850,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                 const uint64_t next_generation = wd_stream_next_generation_for_result_locked(server, result);
 
                 struct wd_udp_tile_send_result send_result;
-                if (!wd_stream_send_tile_payload_sized_locked(
-                        server, result->candidate.tile_id, result->candidate.width, result->candidate.height, next_generation,
-                        send_input_sequence, send_input_inject_ns, &result->payload, result->payload_size,
-                        result->candidate.compressed_payload, &send_result))
+                if (!wd_stream_send_tile_payload_sized_locked(server, result->candidate.tile_id, result->candidate.width,
+                                                              result->candidate.height, next_generation, send_input_sequence,
+                                                              send_input_inject_ns, &result->payload, result->payload_size,
+                                                              result->candidate.compressed_payload, &send_result))
                 {
                     wd_stream_requeue_dirty_top_region_locked(server, result->top_region_id);
                     wd_stream_free_encode_result_payload(result);
@@ -4928,8 +4880,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
 
                 wd_stream_note_tile_choice_locked(net, result->candidate.compressed_size, result->candidate.uncompressed_size,
                                                   net->udp_payload_target, send_input_sequence, result->candidate.compressed_payload,
-                                                  result->candidate.width, result->candidate.height,
-                                                  result->candidate.covered_base_count);
+                                                  result->candidate.width, result->candidate.height, result->candidate.covered_base_count);
 
                 for (uint16_t i = 0; i < result->candidate.covered_base_count; ++i)
                 {
@@ -5001,31 +4952,28 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         }
         wd_stream_note_mode_frame_locked(net, dirty_frame_tiles, pending_tiles_at_frame_start, server->total_tiles,
                                          budget_pressure_this_frame, full_refresh_this_frame);
-
     }
 
     const enum wd_tile_recovery_generation_action recovery_generation_action =
         net->stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY
             ? wd_tile_recovery_generation_decide(net->stream_policy.tile_recovery_refresh_started,
                                                  net->stream_policy.tile_recovery_refresh_sent,
-                                                 net->stream_policy.tile_recovery_framebuffer_generation,
-                                                 server->framebuffer_generation,
+                                                 net->stream_policy.tile_recovery_framebuffer_generation, server->framebuffer_generation,
                                                  !wd_stream_has_queued_framebuffer_work_locked(server))
             : WD_TILE_RECOVERY_GENERATION_WAIT;
     if (recovery_generation_action == WD_TILE_RECOVERY_GENERATION_STALE)
     {
-        const uint64_t stale_recovery_generation = net->stream_policy.tile_recovery_framebuffer_generation;
-        net->stream_policy.tile_refresh_pending = true;
-        net->stream_policy.tile_recovery_refresh_started = false;
-        net->stream_policy.tile_recovery_refresh_sent = false;
-        net->stream_policy.tile_recovery_wait_seconds = 0;
-        net->stream_policy.tile_recovery_content_epoch = 0;
+        const uint64_t stale_recovery_generation                = net->stream_policy.tile_recovery_framebuffer_generation;
+        net->stream_policy.tile_refresh_pending                 = true;
+        net->stream_policy.tile_recovery_refresh_started        = false;
+        net->stream_policy.tile_recovery_refresh_sent           = false;
+        net->stream_policy.tile_recovery_wait_seconds           = 0;
+        net->stream_policy.tile_recovery_content_epoch          = 0;
         net->stream_policy.tile_recovery_framebuffer_generation = 0;
         wd_server_request_full_refresh(server);
         WD_LOG_DEBUG("discarded stale tile recovery generation: recovery=%llu current=%llu; "
                      "requesting current framebuffer refresh",
-                     (unsigned long long)stale_recovery_generation,
-                     (unsigned long long)server->framebuffer_generation);
+                     (unsigned long long)stale_recovery_generation, (unsigned long long)server->framebuffer_generation);
     }
     else if (recovery_generation_action == WD_TILE_RECOVERY_GENERATION_TRANSMITTED)
     {
@@ -5073,7 +5021,7 @@ struct wd_summary_completion {
     uint64_t                           server_timestamp_ns;
     uint64_t                           input_inject_ns;
     uint64_t                           summary_epoch;
-    struct wd_stream_epoch_identity     epoch;
+    struct wd_stream_epoch_identity    epoch;
     uint64_t                           budget_bytes;
     uint16_t                           entry_count;
     struct wd_summary_completion_entry entries[];
@@ -5107,8 +5055,8 @@ static void wd_stream_summary_completion(void* user_data, bool success) {
 
     if (completion->server)
     {
-        struct wd_server*    server = completion->server;
-        struct wd_net_state* net    = &server->net;
+        struct wd_server*                     server  = completion->server;
+        struct wd_net_state*                  net     = &server->net;
         const struct wd_stream_epoch_identity current = {
             .connection_epoch       = net->connection_epoch,
             .config_epoch           = net->config_epoch,
@@ -5280,15 +5228,15 @@ static bool wd_stream_send_generation_summary_kind_locked(struct wd_server* serv
     completion->server_timestamp_ns = header.server_timestamp_ns;
     completion->input_inject_ns =
         completion->input_sequence != 0 && completion->input_sequence == net->last_input_sequence ? net->last_input_inject_ns : 0;
-    completion->summary_epoch            = net->summary_epoch;
-    completion->epoch = (struct wd_stream_epoch_identity){
+    completion->summary_epoch = net->summary_epoch;
+    completion->epoch         = (struct wd_stream_epoch_identity){
         .connection_epoch       = net->connection_epoch,
         .config_epoch           = net->config_epoch,
         .content_epoch          = net->content_epoch,
         .framebuffer_generation = server->framebuffer_generation,
     };
-    completion->budget_bytes             = frame_size;
-    completion->entry_count              = entry_count;
+    completion->budget_bytes = frame_size;
+    completion->entry_count  = entry_count;
     for (uint16_t i = 0; i < entry_count; ++i)
     {
         completion->entries[i].tile_id         = entries[i].tile_id;

@@ -7,7 +7,7 @@
  * few interframes and all keyframes so startup/intra cost does not force
  * a long-lived low-FPS mode. The encoder worker supplies samples under
  * net->lock, and the compositor reads the cap under that same lock. */
-#define WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES 4u
+#define WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES   4u
 #define WD_VIDEO_ENCODE_PACING_HEADROOM_PERCENT 85u
 
 static inline uint64_t wd_video_encode_pacing_ewma(uint64_t previous_ns, uint64_t sample_ns) {
@@ -19,8 +19,7 @@ static inline uint64_t wd_video_encode_pacing_ewma(uint64_t previous_ns, uint64_
     {
         return sample_ns;
     }
-    return sample_ns >= previous_ns ? previous_ns + (sample_ns - previous_ns) / 4u
-                                    : previous_ns - (previous_ns - sample_ns) / 4u;
+    return sample_ns >= previous_ns ? previous_ns + (sample_ns - previous_ns) / 4u : previous_ns - (previous_ns - sample_ns) / 4u;
 }
 
 static inline uint16_t wd_video_encode_pacing_cap(uint16_t requested_fps, uint64_t avg_ns, uint32_t samples) {

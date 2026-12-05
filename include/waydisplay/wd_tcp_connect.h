@@ -2,9 +2,9 @@
 
 #include "waydisplay/wd_config.h"
 
+#include <netinet/in.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include <netinet/in.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,12 +16,12 @@ extern "C" {
 
 struct wd_tcp_connect_request {
     const char* label;
-    uint16_t message_type; /* zero: connect only */
-    const void* payload;   /* borrowed until batch returns */
-    uint32_t payload_size;
-    bool required;
-    int fd;                /* output: owned blocking fd or -1 */
-    int error;             /* output: positive errno on failure */
+    uint16_t    message_type; /* zero: connect only */
+    const void* payload;      /* borrowed until batch returns */
+    uint32_t    payload_size;
+    bool        required;
+    int         fd;    /* output: owned blocking fd or -1 */
+    int         error; /* output: positive errno on failure */
 };
 
 typedef bool (*wd_tcp_connect_configure_fn)(int fd, const char* label);
@@ -37,9 +37,8 @@ uint64_t wd_tcp_aux_accept_timeout_ns(uint16_t rtt_ms);
  * failure, all batch fds are closed; optional failures are independent.
  * Caller owns successful fds, and must not publish them until its remaining
  * local setup succeeds. No threads, heap allocation, or application reads. */
-bool wd_tcp_connect_batch(const struct sockaddr_in* peer, struct wd_tcp_connect_request* requests,
-                          size_t count, uint64_t timeout_ns, int control_fd,
-                          wd_tcp_connect_configure_fn configure);
+bool wd_tcp_connect_batch(const struct sockaddr_in* peer, struct wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
+                          int control_fd, wd_tcp_connect_configure_fn configure);
 
 #ifdef __cplusplus
 }

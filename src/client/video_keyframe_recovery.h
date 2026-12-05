@@ -20,7 +20,7 @@ enum wd_client_video_keyframe_result {
  * requires a sequence-header OBU and key-frame picture OBUs.
  * This intentionally does not inspect every steady-state inter-frame packet. */
 enum wd_client_video_keyframe_result wd_client_video_keyframe_validate(uint32_t codec, const uint8_t* data, uint32_t size);
-const char* wd_client_video_keyframe_result_name(enum wd_client_video_keyframe_result result);
+const char*                          wd_client_video_keyframe_result_name(enum wd_client_video_keyframe_result result);
 
 #ifdef __cplusplus
 }

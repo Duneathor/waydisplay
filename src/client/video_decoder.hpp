@@ -1,8 +1,8 @@
 #pragma once
 
-#include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_buffer.h"
 #include "waydisplay/wd_frame.h"
+#include "waydisplay/wd_protocol.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,32 +14,32 @@ namespace waydisplay {
 struct ClientVideoDecoder;
 
 struct ClientVideoDecoderConfig {
-    uint8_t  session_id       = 0;
-    uint64_t connection_token = 0;
-    uint64_t content_epoch    = 0;
-    uint16_t width            = 0;
-    uint16_t height           = 0;
-    uint16_t coded_width      = 0;
-    uint16_t coded_height     = 0;
-    uint16_t target_fps       = 0;
-    uint32_t codec            = 0;
+    uint8_t  session_id        = 0;
+    uint64_t connection_token  = 0;
+    uint64_t content_epoch     = 0;
+    uint16_t width             = 0;
+    uint16_t height            = 0;
+    uint16_t coded_width       = 0;
+    uint16_t coded_height      = 0;
+    uint16_t target_fps        = 0;
+    uint32_t codec             = 0;
     uint8_t  decode_mode       = WD_CLIENT_VIDEO_DECODER_AUTO;
     bool     prefer_gpu_output = false;
 };
 
 struct ClientVideoPacket {
     wd_video_frame_payload_header header{};
-    const uint8_t*                data  = nullptr;
+    const uint8_t*                data = nullptr;
     /* Non-owning pointer to the storage that contains data. The caller keeps
      * one reference for the duration of decode(); the decoder retains its own
      * reference while FFmpeg can observe the packet. Null preserves the
      * legacy copy path for standalone callers/tests. */
-    wd_buffer*                    owner = nullptr;
+    wd_buffer* owner = nullptr;
 };
 
 enum class ClientVideoPixelFormat : uint8_t {
-    None = 0,
-    IYUV = 1,
+    None     = 0,
+    IYUV     = 1,
     DRMPrime = 2,
 };
 
@@ -62,7 +62,7 @@ struct ClientVideoFrameBuffer {
         wd_frame_reset(&gpu_frame);
     }
 
-    ClientVideoFrameBuffer(const ClientVideoFrameBuffer&) = delete;
+    ClientVideoFrameBuffer(const ClientVideoFrameBuffer&)            = delete;
     ClientVideoFrameBuffer& operator=(const ClientVideoFrameBuffer&) = delete;
 
     ClientVideoFrameBuffer(ClientVideoFrameBuffer&& other) noexcept {
@@ -105,23 +105,19 @@ struct ClientVideoFrameBuffer {
     }
 
     bool cpu_valid() const {
-        if (format != ClientVideoPixelFormat::IYUV || width == 0 || height == 0 ||
-            y_pitch < width || uv_pitch < (width + 1u) / 2u)
+        if (format != ClientVideoPixelFormat::IYUV || width == 0 || height == 0 || y_pitch < width || uv_pitch < (width + 1u) / 2u)
         {
             return false;
         }
         const size_t y_size    = static_cast<size_t>(y_pitch) * height;
         const size_t uv_height = (height + 1u) / 2u;
         const size_t uv_size   = static_cast<size_t>(uv_pitch) * uv_height;
-        return u_offset == y_size && v_offset == y_size + uv_size &&
-               v_offset <= bytes.size() && uv_size <= bytes.size() - v_offset;
+        return u_offset == y_size && v_offset == y_size + uv_size && v_offset <= bytes.size() && uv_size <= bytes.size() - v_offset;
     }
 
     bool gpu_valid() const {
-        return format == ClientVideoPixelFormat::DRMPrime &&
-               wd_frame_valid(&gpu_frame) &&
-               gpu_frame.storage == WD_FRAME_STORAGE_DRM_PRIME &&
-               gpu_frame.width == width && gpu_frame.height == height;
+        return format == ClientVideoPixelFormat::DRMPrime && wd_frame_valid(&gpu_frame) &&
+               gpu_frame.storage == WD_FRAME_STORAGE_DRM_PRIME && gpu_frame.width == width && gpu_frame.height == height;
     }
 
     bool valid() const {

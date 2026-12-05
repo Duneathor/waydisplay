@@ -9,9 +9,9 @@ extern "C" {
 #endif
 
 enum wd_client_video_decode_queue_action {
-    WD_CLIENT_VIDEO_DECODE_QUEUE_ENQUEUE = 0,
+    WD_CLIENT_VIDEO_DECODE_QUEUE_ENQUEUE             = 0,
     WD_CLIENT_VIDEO_DECODE_QUEUE_DROP_UNTIL_KEYFRAME = 1,
-    WD_CLIENT_VIDEO_DECODE_QUEUE_RECOVER_OVERFLOW = 2,
+    WD_CLIENT_VIDEO_DECODE_QUEUE_RECOVER_OVERFLOW    = 2,
 };
 
 struct wd_client_video_decode_queue_plan {
@@ -21,8 +21,9 @@ struct wd_client_video_decode_queue_plan {
     bool                                     reset_decoder_before;
 };
 
-struct wd_client_video_decode_queue_plan wd_client_video_decode_queue_plan_compute(
-    uint32_t queued_packets, uint32_t capacity, bool waiting_for_keyframe, bool keyframe, bool control_frame);
+struct wd_client_video_decode_queue_plan wd_client_video_decode_queue_plan_compute(uint32_t queued_packets, uint32_t capacity,
+                                                                                   bool waiting_for_keyframe, bool keyframe,
+                                                                                   bool control_frame);
 
 #ifdef __cplusplus
 }

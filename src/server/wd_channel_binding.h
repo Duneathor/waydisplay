@@ -39,7 +39,7 @@ struct wd_aux_channel_policy {
 
 /* Validate one auxiliary-channel hello without mutating socket state. */
 enum wd_aux_channel_kind wd_aux_channel_validate_hello(uint16_t message_type, const void* payload, uint32_t payload_size,
-                                                        const struct wd_aux_channel_policy* policy);
+                                                       const struct wd_aux_channel_policy* policy);
 
 #ifdef __cplusplus
 }

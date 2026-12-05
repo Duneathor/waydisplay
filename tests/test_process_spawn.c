@@ -135,9 +135,9 @@ int main(void) {
     CHECK(!wd_spawn_shell_command(&invalid, "true", duplicate_changes, 2, &error_code));
     CHECK(error_code == EINVAL);
 
-    invalid.pid = 123;
+    invalid.pid           = 123;
     invalid.process_group = 456;
-    error_code = 0;
+    error_code            = 0;
     CHECK(!wd_spawn_shell_command(&invalid, "", NULL, 0, &error_code));
     CHECK(error_code == EINVAL);
     CHECK(invalid.pid == -1 && invalid.process_group == -1);

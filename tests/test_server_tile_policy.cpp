@@ -18,16 +18,11 @@ void require(bool condition, const char* message) {
     }
 }
 
-
 void test_encode_pipeline_capacity_keeps_workers_fed() {
-    require(wd_tile_encode_pipeline_capacity(100, 4, 4) == 16,
-            "completion-driven scheduling should queue several worker waves");
-    require(wd_tile_encode_pipeline_capacity(3, 4, 4) == 3,
-            "pipeline capacity should not exceed available work");
-    require(wd_tile_encode_pipeline_capacity(8, 0, 0) == 1,
-            "zero worker and wave inputs should degrade to one job");
-    require(wd_tile_encode_pipeline_capacity(0, 4, 4) == 0,
-            "no available jobs should produce no work");
+    require(wd_tile_encode_pipeline_capacity(100, 4, 4) == 16, "completion-driven scheduling should queue several worker waves");
+    require(wd_tile_encode_pipeline_capacity(3, 4, 4) == 3, "pipeline capacity should not exceed available work");
+    require(wd_tile_encode_pipeline_capacity(8, 0, 0) == 1, "zero worker and wave inputs should degrade to one job");
+    require(wd_tile_encode_pipeline_capacity(0, 4, 4) == 0, "no available jobs should produce no work");
 }
 
 void test_wire_bytes_account_for_one_extended_header() {
@@ -76,27 +71,26 @@ void test_auto_video_entry_uses_sustained_wire_cost() {
     const wd_video_auto_entry_result suppressed = wd_video_auto_entry_evaluate(&metrics);
     require(suppressed.candidate, "capture suppression should be a usable cost signal");
 
-    metrics.frame_samples = 60;
-    metrics.changed_frame_samples = 60;
-    metrics.dirty_coverage_per_mille_sum = 30000; // 50% average across all frames.
-    metrics.dirty_coverage_per_mille_peak = 500;
-    metrics.tile_wire_bytes = 0;
+    metrics.frame_samples                          = 60;
+    metrics.changed_frame_samples                  = 60;
+    metrics.dirty_coverage_per_mille_sum           = 30000; // 50% average across all frames.
+    metrics.dirty_coverage_per_mille_peak          = 500;
+    metrics.tile_wire_bytes                        = 0;
     metrics.estimated_tile_demand_bytes_per_second = 0;
-    metrics.adaptive_capture_fps = 120;
-    metrics.minimum_dirty_percent = 50;
+    metrics.adaptive_capture_fps                   = 120;
+    metrics.minimum_dirty_percent                  = 50;
     require(wd_video_auto_entry_evaluate(&metrics).candidate,
             "sustained 50 percent all-frame turnover should favor video without waiting for congestion");
 
-    metrics.dirty_coverage_per_mille_sum = 18000; // 30% average.
+    metrics.dirty_coverage_per_mille_sum           = 18000; // 30% average.
     metrics.estimated_tile_demand_bytes_per_second = 9u * 1024u * 1024u;
-    metrics.tile_budget_bytes_per_second = 10u * 1024u * 1024u;
+    metrics.tile_budget_bytes_per_second           = 10u * 1024u * 1024u;
     require(wd_video_auto_entry_evaluate(&metrics).candidate,
             "predicted tile demand above 85 percent should favor video below the content threshold");
 }
 
 void test_tile_demand_estimate_uses_all_frame_dirty_average() {
-    const uint64_t demand = wd_tile_estimate_demand_bytes_per_second(
-        60, 30000, 60000, 60, 1900, 120, 1100);
+    const uint64_t demand = wd_tile_estimate_demand_bytes_per_second(60, 30000, 60000, 60, 1900, 120, 1100);
     require(demand == 114000000u, "demand should scale average wire bytes by dirty coverage, tile count, and requested FPS");
     require(wd_tile_estimate_demand_bytes_per_second(0, 0, 0, 0, 1900, 120, 1100) == 0,
             "missing frame samples should produce no demand estimate");
@@ -107,10 +101,8 @@ void test_video_control_selection_is_authoritative() {
             "video off must block entry even when every transport prerequisite is ready");
     require(!wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, false, true, true),
             "forced video must still require successful negotiation");
-    require(!wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, true, false, true),
-            "forced video must still require the video channel");
-    require(!wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, true, true, false),
-            "forced video must still require an encoder");
+    require(!wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, true, false, true), "forced video must still require the video channel");
+    require(!wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, true, true, false), "forced video must still require an encoder");
     require(wd_video_control_allows_entry(WD_VIDEO_MODE_FORCE, true, true, true),
             "forced video may bypass content thresholds only after control prerequisites are satisfied");
 }
@@ -216,7 +208,7 @@ void test_compression_advisor_backs_off_and_resamples() {
 
 void test_payload_predictor_skips_bad_candidates_and_probes() {
     wd_tile_payload_predictor predictor{};
-    constexpr uint32_t raw_bytes = 128u * 64u * 4u;
+    constexpr uint32_t        raw_bytes = 128u * 64u * 4u;
     for (uint32_t i = 0; i < WD_STREAM_TILE_PREDICTOR_MIN_SAMPLES; ++i)
     {
         require(wd_tile_payload_predictor_should_attempt(&predictor, raw_bytes, 1500, 1400, 20, 28, nullptr),
@@ -241,8 +233,7 @@ void test_payload_predictor_skips_bad_candidates_and_probes() {
     {
         wd_tile_payload_predictor_record(&predictor, 512, raw_bytes);
     }
-    require(wd_tile_payload_predictor_predict(&predictor, raw_bytes) < 1800,
-            "compressible history should lower the predicted payload");
+    require(wd_tile_payload_predictor_predict(&predictor, raw_bytes) < 1800, "compressible history should lower the predicted payload");
     require(wd_tile_payload_predictor_should_attempt(&predictor, raw_bytes, 1500, 1400, 20, 28, nullptr),
             "compressible history should restore the large candidate");
 }
@@ -265,26 +256,28 @@ void test_tile_recovery_waits_for_client_presentation() {
     require(wd_tile_recovery_decide(true, 9, 8, 4, 5) == WD_TILE_RECOVERY_WAIT, "recovery should remain sticky before its timeout");
     require(wd_tile_recovery_decide(true, 9, 8, 5, 5) == WD_TILE_RECOVERY_COMPLETE_TIMEOUT,
             "recovery should have a bounded acknowledgement timeout");
-    require(!wd_video_entry_allowed(false, true, 0, true, WD_VIDEO_RECOVERY_PLANNED), "video entry must be blocked while tile recovery is active");
-    require(!wd_video_entry_allowed(false, false, 1, false, WD_VIDEO_RECOVERY_PLANNED), "video entry must respect the post-recovery cooldown");
+    require(!wd_video_entry_allowed(false, true, 0, true, WD_VIDEO_RECOVERY_PLANNED),
+            "video entry must be blocked while tile recovery is active");
+    require(!wd_video_entry_allowed(false, false, 1, false, WD_VIDEO_RECOVERY_PLANNED),
+            "video entry must respect the post-recovery cooldown");
     require(wd_video_entry_allowed(false, false, 0, false, WD_VIDEO_RECOVERY_NONE), "video entry may resume after recovery and cooldown");
 }
 
 void test_video_health_distinguishes_audio_wait_from_failure() {
     wd_client_video_health_metrics metrics{};
-    metrics.server_frames_tx        = 60;
-    metrics.client_reports          = 1;
-    metrics.client_frames_seen      = 60;
-    metrics.client_frames_decoded   = 60;
-    metrics.client_audio_video_sync_holds = 2;
-    metrics.client_audio_playback_state = WD_CLIENT_AUDIO_PLAYBACK_BUFFERING;
-    metrics.client_audio_video_startup_hold_ms = 500;
+    metrics.server_frames_tx                        = 60;
+    metrics.client_reports                          = 1;
+    metrics.client_frames_seen                      = 60;
+    metrics.client_frames_decoded                   = 60;
+    metrics.client_audio_video_sync_holds           = 2;
+    metrics.client_audio_playback_state             = WD_CLIENT_AUDIO_PLAYBACK_BUFFERING;
+    metrics.client_audio_video_startup_hold_ms      = 500;
     metrics.client_audio_video_sync_hold_current_ms = 500;
-    metrics.client_queue_depth      = 3;
+    metrics.client_queue_depth                      = 3;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_AUDIO_WAIT,
             "decoded frames queued behind audio should not be a video failure");
 
-    metrics.client_audio_video_startup_timeouts = 1;
+    metrics.client_audio_video_startup_timeouts     = 1;
     metrics.client_audio_video_sync_hold_current_ms = 0;
     require(wd_client_video_health_classify(&metrics) == WD_CLIENT_VIDEO_HEALTH_PIPELINE_STALL,
             "audio startup timeout should expose a presentation stall after the active hold is released");

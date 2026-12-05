@@ -39,10 +39,10 @@ uint32_t wd_bandwidth_audio_select_bitrate(uint64_t link_bytes_per_second, uint3
         return preferred_bitrate_bits_per_second;
     }
 
-    const uint64_t allowance = 100u + WD_BANDWIDTH_AUDIO_TRANSPORT_ALLOWANCE_PERCENT;
-    const __uint128_t scaled_cap = (__uint128_t)cap * 100u;
-    uint64_t payload_bytes_per_second = allowance != 0 ? (uint64_t)(scaled_cap / allowance) : 0;
-    uint64_t selected = payload_bytes_per_second > UINT32_MAX / 8u ? UINT32_MAX : payload_bytes_per_second * 8u;
+    const uint64_t    allowance                = 100u + WD_BANDWIDTH_AUDIO_TRANSPORT_ALLOWANCE_PERCENT;
+    const __uint128_t scaled_cap               = (__uint128_t)cap * 100u;
+    uint64_t          payload_bytes_per_second = allowance != 0 ? (uint64_t)(scaled_cap / allowance) : 0;
+    uint64_t          selected                 = payload_bytes_per_second > UINT32_MAX / 8u ? UINT32_MAX : payload_bytes_per_second * 8u;
     if (selected > preferred_bitrate_bits_per_second)
     {
         selected = preferred_bitrate_bits_per_second;
@@ -55,19 +55,19 @@ uint32_t wd_bandwidth_audio_select_bitrate(uint64_t link_bytes_per_second, uint3
     return selected >= minimum_bitrate_bits_per_second ? (uint32_t)selected : 0;
 }
 
-struct wd_bandwidth_plan wd_bandwidth_plan_build(uint64_t link_bytes_per_second, enum wd_bandwidth_mode mode,
-                                                  bool audio_enabled, uint32_t audio_bitrate_bits_per_second) {
+struct wd_bandwidth_plan wd_bandwidth_plan_build(uint64_t link_bytes_per_second, enum wd_bandwidth_mode mode, bool audio_enabled,
+                                                 uint32_t audio_bitrate_bits_per_second) {
     struct wd_bandwidth_plan plan;
     memset(&plan, 0, sizeof(plan));
 
-    plan.link_bytes_per_second     = link_bytes_per_second;
-    plan.overhead_bytes_per_second = wd_percent_of_u64(link_bytes_per_second, WD_BANDWIDTH_OVERHEAD_PERCENT);
-    plan.control_bytes_per_second  = wd_percent_of_u64(link_bytes_per_second, WD_BANDWIDTH_CONTROL_PERCENT);
+    plan.link_bytes_per_second      = link_bytes_per_second;
+    plan.overhead_bytes_per_second  = wd_percent_of_u64(link_bytes_per_second, WD_BANDWIDTH_OVERHEAD_PERCENT);
+    plan.control_bytes_per_second   = wd_percent_of_u64(link_bytes_per_second, WD_BANDWIDTH_CONTROL_PERCENT);
     plan.audio_cap_bytes_per_second = wd_percent_of_u64(link_bytes_per_second, WD_BANDWIDTH_AUDIO_PERCENT);
 
     if (audio_enabled)
     {
-        const uint64_t required = wd_bandwidth_audio_wire_bytes_per_second(audio_bitrate_bits_per_second);
+        const uint64_t required              = wd_bandwidth_audio_wire_bytes_per_second(audio_bitrate_bits_per_second);
         plan.audio_required_bytes_per_second = required;
         plan.audio_reserved_bytes_per_second = required < plan.audio_cap_bytes_per_second ? required : plan.audio_cap_bytes_per_second;
     }
@@ -109,7 +109,8 @@ bool wd_bandwidth_plan_is_valid(const struct wd_bandwidth_plan* plan, enum wd_ba
         return false;
     }
 
-    __uint128_t allocated = (__uint128_t)plan->overhead_bytes_per_second + plan->control_bytes_per_second + plan->audio_cap_bytes_per_second;
+    __uint128_t allocated =
+        (__uint128_t)plan->overhead_bytes_per_second + plan->control_bytes_per_second + plan->audio_cap_bytes_per_second;
     if (mode == WD_BANDWIDTH_MODE_VIDEO)
     {
         allocated += plan->video_bytes_per_second;
@@ -126,12 +127,12 @@ void wd_bandwidth_bucket_reset(struct wd_bandwidth_bucket* bucket) {
     {
         return;
     }
-    bucket->tokens = 0.0;
+    bucket->tokens         = 0.0;
     bucket->last_refill_ns = 0;
 }
 
-uint64_t wd_bandwidth_bucket_available(struct wd_bandwidth_bucket* bucket, uint64_t rate_bytes_per_second,
-                                       uint64_t burst_bytes, uint64_t now_ns) {
+uint64_t wd_bandwidth_bucket_available(struct wd_bandwidth_bucket* bucket, uint64_t rate_bytes_per_second, uint64_t burst_bytes,
+                                       uint64_t now_ns) {
     if (!bucket)
     {
         return UINT64_MAX;
@@ -143,12 +144,12 @@ uint64_t wd_bandwidth_bucket_available(struct wd_bandwidth_bucket* bucket, uint6
     if (bucket->last_refill_ns == 0 || now_ns < bucket->last_refill_ns)
     {
         bucket->last_refill_ns = now_ns;
-        bucket->tokens = 0.0;
+        bucket->tokens         = 0.0;
         return 0;
     }
 
     const uint64_t elapsed_ns = now_ns - bucket->last_refill_ns;
-    bucket->last_refill_ns = now_ns;
+    bucket->last_refill_ns    = now_ns;
     bucket->tokens += ((double)elapsed_ns / 1000000000.0) * (double)rate_bytes_per_second;
     if (bucket->tokens > (double)burst_bytes)
     {
@@ -162,9 +163,8 @@ uint64_t wd_bandwidth_bucket_consume(struct wd_bandwidth_bucket* bucket, uint64_
     {
         return 0;
     }
-    const uint64_t available = bucket->tokens <= 0.0 ? 0 :
-                               (bucket->tokens >= (double)UINT64_MAX ? UINT64_MAX : (uint64_t)bucket->tokens);
-    const uint64_t consumed = bytes < available ? bytes : available;
+    const uint64_t available = bucket->tokens <= 0.0 ? 0 : (bucket->tokens >= (double)UINT64_MAX ? UINT64_MAX : (uint64_t)bucket->tokens);
+    const uint64_t consumed  = bytes < available ? bytes : available;
     bucket->tokens -= (double)consumed;
     if (bucket->tokens < 0.0)
     {

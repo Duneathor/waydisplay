@@ -1,5 +1,5 @@
-#include "wd_readback_pixels.h"
 #include "test_check.h"
+#include "wd_readback_pixels.h"
 
 #include <string.h>
 
@@ -8,10 +8,10 @@
 static void test_layouts(void) {
     /* The high byte can be zero, alpha, or arbitrary padding. The already
      * composited RGB channels must survive without any alpha blending. */
-    const uint32_t rgb[] = {0x00123456u, 0x80112233u, 0xffabcdefu, 0x0100ff00u};
-    const uint32_t bgr[] = {0x00563412u, 0x80332211u, 0xffefcdabu, 0x0100ff00u};
+    const uint32_t rgb[]      = {0x00123456u, 0x80112233u, 0xffabcdefu, 0x0100ff00u};
+    const uint32_t bgr[]      = {0x00563412u, 0x80332211u, 0xffefcdabu, 0x0100ff00u};
     const uint32_t expected[] = {0xff123456u, 0xff112233u, 0xffabcdefu, 0xff00ff00u};
-    uint32_t output[4];
+    uint32_t       output[4];
     CHECK(wd_readback_copy_pixels(output, sizeof(output), 2, 2, rgb, 8, 2, 2, WD_READBACK_RGB8888));
     CHECK(memcmp(output, expected, sizeof(expected)) == 0);
     CHECK(wd_readback_copy_pixels(output, sizeof(output), 2, 2, bgr, 8, 2, 2, WD_READBACK_BGR8888));
@@ -31,12 +31,9 @@ static void test_stride_and_clipping(void) {
     for (size_t i = 0; i < 11; ++i)
         guarded[i] = 0xdeadbeefu;
     const uint32_t expected[] = {
-        0xff112233u, 0xff445566u, 0xff000000u,
-        0xff778899u, 0xffaabbccu, 0xff000000u,
-        0xff000000u, 0xff000000u, 0xff000000u,
+        0xff112233u, 0xff445566u, 0xff000000u, 0xff778899u, 0xffaabbccu, 0xff000000u, 0xff000000u, 0xff000000u, 0xff000000u,
     };
-    CHECK(wd_readback_copy_pixels(guarded + 1, sizeof(expected), 3, 3,
-                                  storage + 1, 11, 2, 2, WD_READBACK_RGB8888));
+    CHECK(wd_readback_copy_pixels(guarded + 1, sizeof(expected), 3, 3, storage + 1, 11, 2, 2, WD_READBACK_RGB8888));
     CHECK(memcmp(guarded + 1, expected, sizeof(expected)) == 0);
     CHECK(guarded[0] == 0xdeadbeefu && guarded[10] == 0xdeadbeefu);
     CHECK(memcmp(storage, original, sizeof(storage)) == 0);
@@ -52,11 +49,10 @@ static void test_stride_and_clipping(void) {
 }
 
 static void test_rejected_inputs(void) {
-    const uint32_t source[4] = {1, 2, 3, 4};
-    uint32_t output[4] = {5, 6, 7, 8};
+    const uint32_t source[4]   = {1, 2, 3, 4};
+    uint32_t       output[4]   = {5, 6, 7, 8};
     const uint32_t original[4] = {5, 6, 7, 8};
-    CHECK(!wd_readback_copy_pixels(output, sizeof(output), 2, 2, source, 8, 2, 2,
-                                   (enum wd_readback_pixel_layout)99));
+    CHECK(!wd_readback_copy_pixels(output, sizeof(output), 2, 2, source, 8, 2, 2, (enum wd_readback_pixel_layout)99));
     CHECK(!wd_readback_copy_pixels(output, sizeof(output), 2, 2, source, 7, 2, 2, WD_READBACK_RGB8888));
     CHECK(!wd_readback_copy_pixels(output, sizeof(output), 1, 2, source, 4, 2, 2, WD_READBACK_RGB8888));
     CHECK(!wd_readback_copy_pixels(output, sizeof(output) - 1, 2, 2, source, 8, 2, 2, WD_READBACK_RGB8888));

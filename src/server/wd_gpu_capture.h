@@ -12,5 +12,4 @@ struct wlr_buffer;
  * contents are released and replaced. All plane FDs in out_frame are independent
  * duplicates. The attributes returned by wlr_buffer_get_dmabuf() are borrowed
  * from wlroots and remain owned by the source wlr_buffer. */
-bool wd_gpu_capture_export_wlr_buffer(struct wlr_buffer* buffer, uint64_t pts_usec,
-                                      struct wd_frame* out_frame);
+bool wd_gpu_capture_export_wlr_buffer(struct wlr_buffer* buffer, uint64_t pts_usec, struct wd_frame* out_frame);

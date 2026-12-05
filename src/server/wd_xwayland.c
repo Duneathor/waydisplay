@@ -1,6 +1,6 @@
 #include "wd_server_internal.h"
-#include "wd_xwayland_policy.h"
 #include "wd_xwayland_lifecycle.h"
+#include "wd_xwayland_policy.h"
 
 #if WAYDISPLAY_ENABLE_XWAYLAND
 
@@ -15,14 +15,10 @@ enum wd_xwayland_decoration_part {
     WD_XWAYLAND_DECORATION_CLOSE,
 };
 
-static const float titlebar_color[4] = {
-    WD_XWAYLAND_TITLEBAR_COLOR_R, WD_XWAYLAND_TITLEBAR_COLOR_G, WD_XWAYLAND_TITLEBAR_COLOR_B, 1.0f};
-static const float close_color[4] = {
-    WD_XWAYLAND_CLOSE_COLOR_R, WD_XWAYLAND_CLOSE_COLOR_G, WD_XWAYLAND_CLOSE_COLOR_B, 1.0f};
-static const float maximize_color[4] = {
-    WD_XWAYLAND_MAXIMIZE_COLOR_R, WD_XWAYLAND_MAXIMIZE_COLOR_G, WD_XWAYLAND_MAXIMIZE_COLOR_B, 1.0f};
-static const float minimize_color[4] = {
-    WD_XWAYLAND_MINIMIZE_COLOR_R, WD_XWAYLAND_MINIMIZE_COLOR_G, WD_XWAYLAND_MINIMIZE_COLOR_B, 1.0f};
+static const float titlebar_color[4] = {WD_XWAYLAND_TITLEBAR_COLOR_R, WD_XWAYLAND_TITLEBAR_COLOR_G, WD_XWAYLAND_TITLEBAR_COLOR_B, 1.0f};
+static const float close_color[4]    = {WD_XWAYLAND_CLOSE_COLOR_R, WD_XWAYLAND_CLOSE_COLOR_G, WD_XWAYLAND_CLOSE_COLOR_B, 1.0f};
+static const float maximize_color[4] = {WD_XWAYLAND_MAXIMIZE_COLOR_R, WD_XWAYLAND_MAXIMIZE_COLOR_G, WD_XWAYLAND_MAXIMIZE_COLOR_B, 1.0f};
+static const float minimize_color[4] = {WD_XWAYLAND_MINIMIZE_COLOR_R, WD_XWAYLAND_MINIMIZE_COLOR_G, WD_XWAYLAND_MINIMIZE_COLOR_B, 1.0f};
 
 static bool listener_is_linked(struct wl_listener* listener) {
     return listener && listener->link.prev && listener->link.next && listener->link.prev != &listener->link &&
@@ -94,7 +90,7 @@ static uint16_t xwayland_content_width(struct wd_view* view) {
 
 bool wd_xwayland_view_has_decoration(struct wd_view* view) {
     return wd_xwayland_needs_decoration(xwayland_view_is_managed(view), view && view->xwayland_had_map_request,
-                                         view && view->xwayland_surface && (view->fullscreen || view->xwayland_surface->fullscreen));
+                                        view && view->xwayland_surface && (view->fullscreen || view->xwayland_surface->fullscreen));
 }
 
 static void xwayland_decoration_set_node_data(struct wlr_scene_rect* rect, struct wd_view* view) {
@@ -114,8 +110,7 @@ void wd_xwayland_view_update_scene_position(struct wd_view* view) {
 }
 
 static void xwayland_view_create_decoration(struct wd_view* view) {
-    if (!view->scene_tree || !xwayland_view_is_managed(view) || !view->xwayland_had_map_request ||
-        view->xwayland_titlebar_rect)
+    if (!view->scene_tree || !xwayland_view_is_managed(view) || !view->xwayland_had_map_request || view->xwayland_titlebar_rect)
     {
         return;
     }
@@ -131,8 +126,7 @@ static void xwayland_view_create_decoration(struct wd_view* view) {
         wlr_scene_rect_create(view->scene_tree, WD_XWAYLAND_BUTTON_SIZE, WD_XWAYLAND_BUTTON_SIZE, maximize_color);
     xwayland_decoration_set_node_data(view->xwayland_maximize_rect, view);
 
-    view->xwayland_close_rect =
-        wlr_scene_rect_create(view->scene_tree, WD_XWAYLAND_BUTTON_SIZE, WD_XWAYLAND_BUTTON_SIZE, close_color);
+    view->xwayland_close_rect = wlr_scene_rect_create(view->scene_tree, WD_XWAYLAND_BUTTON_SIZE, WD_XWAYLAND_BUTTON_SIZE, close_color);
     xwayland_decoration_set_node_data(view->xwayland_close_rect, view);
 }
 
@@ -150,10 +144,9 @@ static void xwayland_view_update_decoration(struct wd_view* view) {
     {
         view->xwayland_decoration_layout_valid = false;
     }
-    const bool decorated = wd_xwayland_view_has_decoration(view);
-    const uint16_t width = xwayland_content_width(view);
-    if (!wd_xwayland_decoration_layout_changed(view->xwayland_decoration_layout_valid,
-                                               view->xwayland_decoration_cached_width,
+    const bool     decorated = wd_xwayland_view_has_decoration(view);
+    const uint16_t width     = xwayland_content_width(view);
+    if (!wd_xwayland_decoration_layout_changed(view->xwayland_decoration_layout_valid, view->xwayland_decoration_cached_width,
                                                view->xwayland_decoration_cached_visible, width, decorated))
     {
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
@@ -164,8 +157,8 @@ static void xwayland_view_update_decoration(struct wd_view* view) {
 #endif
         return;
     }
-    view->xwayland_decoration_layout_valid = true;
-    view->xwayland_decoration_cached_width = width;
+    view->xwayland_decoration_layout_valid   = true;
+    view->xwayland_decoration_cached_width   = width;
     view->xwayland_decoration_cached_visible = decorated;
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
     if (view->server)
@@ -338,9 +331,8 @@ static void xwayland_view_clear_focus_and_grabs(struct wd_view* view) {
 static void xwayland_log_configure(struct wd_view* view, const char* reason, int x, int y, uint32_t width, uint32_t height) {
     WD_LOG_DEBUG("Xwayland configure reason=%s window=0x%08x (%u) view=%p "
                  "geom=%ux%u+%d+%d mapped=%d associated=%d",
-                 reason, (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, (unsigned)width, (unsigned)height, x, y, view->mapped ? 1 : 0,
-                 view->xwayland_surface->surface ? 1 : 0);
+                 reason, (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                 (unsigned)width, (unsigned)height, x, y, view->mapped ? 1 : 0, view->xwayland_surface->surface ? 1 : 0);
 }
 
 static void xwayland_view_configure_current_geometry(struct wd_view* view) {
@@ -365,8 +357,8 @@ void wd_xwayland_view_configure_position(struct wd_view* view) {
     }
 
     struct wlr_xwayland_surface* xsurface = view->xwayland_surface;
-    const uint16_t width  = xwayland_configure_width(view, xsurface->width);
-    const uint16_t height = xwayland_configure_height(view, xsurface->height);
+    const uint16_t               width    = xwayland_configure_width(view, xsurface->width);
+    const uint16_t               height   = xwayland_configure_height(view, xsurface->height);
     xwayland_log_configure(view, "interactive_move", view->x, view->y, width, height);
     wlr_xwayland_surface_configure(xsurface, view->x, view->y, width, height);
 }
@@ -396,8 +388,7 @@ static void xwayland_view_restore_saved_geometry(struct wd_view* view) {
     view->y = view->saved_y;
     wd_scene_set_view_position(view);
 
-    xwayland_log_configure(view, "restore_geometry", view->x, view->y, (uint16_t)view->saved_width,
-                           (uint16_t)view->saved_height);
+    xwayland_log_configure(view, "restore_geometry", view->x, view->y, (uint16_t)view->saved_width, (uint16_t)view->saved_height);
     wlr_xwayland_surface_configure(view->xwayland_surface, view->x, view->y, (uint16_t)view->saved_width, (uint16_t)view->saved_height);
     xwayland_view_update_decoration(view);
 }
@@ -471,7 +462,7 @@ static void xwayland_view_sync_parent(struct wd_view* view) {
         return;
     }
 
-    view->parent = NULL;
+    view->parent                           = NULL;
     struct wlr_xwayland_surface* requested = view->xwayland_surface->parent;
     if (!requested)
     {
@@ -502,8 +493,8 @@ static void xwayland_view_mark_mapped(struct wd_view* view, bool focus) {
     xwayland_view_sync_parent(view);
     xwayland_view_update_metadata(view);
 
-    view->x         = view->xwayland_surface->x;
-    view->y         = view->xwayland_surface->y;
+    view->x = view->xwayland_surface->x;
+    view->y = view->xwayland_surface->y;
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
     if (!view->mapped)
     {
@@ -564,8 +555,7 @@ static void handle_xwayland_ready(struct wl_listener* listener, void* data) {
     /* This runs on each ready event, including restarts. The environment
      * expresses a launch policy; it does not report the X server's backend. */
     const char* no_glamor = getenv("XWAYLAND_NO_GLAMOR");
-    WD_LOG_INFO("Xwayland ready: XWAYLAND_NO_GLAMOR=%s (requested policy, not observed acceleration)",
-                no_glamor ? no_glamor : "unset");
+    WD_LOG_INFO("Xwayland ready: XWAYLAND_NO_GLAMOR=%s (requested policy, not observed acceleration)", no_glamor ? no_glamor : "unset");
 }
 
 static void handle_xwayland_surface_commit(struct wl_listener* listener, void* data) {
@@ -598,10 +588,9 @@ static void handle_xwayland_surface_map(struct wl_listener* listener, void* data
 
     WD_LOG_DEBUG("Xwayland lifecycle event=surface_map window=0x%08x (%u) view=%p "
                  "geom=%dx%d+%d+%d title=%s class=%s",
-                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, (int)view->xwayland_surface->width, (int)view->xwayland_surface->height,
-                 (int)view->xwayland_surface->x, (int)view->xwayland_surface->y,
-                 view->title ? view->title : "", view->app_id ? view->app_id : "");
+                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                 (int)view->xwayland_surface->width, (int)view->xwayland_surface->height, (int)view->xwayland_surface->x,
+                 (int)view->xwayland_surface->y, view->title ? view->title : "", view->app_id ? view->app_id : "");
     xwayland_view_mark_mapped(view, true);
 }
 
@@ -616,8 +605,7 @@ static void handle_xwayland_surface_unmap(struct wl_listener* listener, void* da
 
     WD_LOG_DEBUG("Xwayland lifecycle event=surface_unmap window=0x%08x (%u) view=%p mapped=%d",
                  view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u,
-                 view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u,
-                 (void*)view, view->mapped ? 1 : 0);
+                 view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u, (void*)view, view->mapped ? 1 : 0);
     bool was_focused = view->server && view->server->focused_view == view;
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
     if (view->server && view->mapped)
@@ -652,8 +640,7 @@ static void xwayland_view_disassociate(struct wd_view* view) {
 
     WD_LOG_DEBUG("Xwayland lifecycle event=dissociate window=0x%08x (%u) view=%p mapped=%d",
                  view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u,
-                 view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u,
-                 (void*)view, view->mapped ? 1 : 0);
+                 view->xwayland_surface ? (unsigned)view->xwayland_surface->window_id : 0u, (void*)view, view->mapped ? 1 : 0);
     remove_listener_if_linked(&view->xwayland_map);
     remove_listener_if_linked(&view->xwayland_unmap);
     remove_listener_if_linked(&view->xwayland_commit);
@@ -662,12 +649,12 @@ static void xwayland_view_disassociate(struct wd_view* view) {
     {
         view->scene_tree->node.data = NULL;
         wlr_scene_node_destroy(&view->scene_tree->node);
-        view->scene_tree             = NULL;
-        view->xwayland_surface_tree  = NULL;
-        view->xwayland_titlebar_rect = NULL;
-        view->xwayland_close_rect    = NULL;
-        view->xwayland_maximize_rect = NULL;
-        view->xwayland_minimize_rect = NULL;
+        view->scene_tree                       = NULL;
+        view->xwayland_surface_tree            = NULL;
+        view->xwayland_titlebar_rect           = NULL;
+        view->xwayland_close_rect              = NULL;
+        view->xwayland_maximize_rect           = NULL;
+        view->xwayland_minimize_rect           = NULL;
         view->xwayland_decoration_layout_valid = false;
     }
 
@@ -720,16 +707,14 @@ static void xwayland_view_associate(struct wd_view* view) {
         return;
     }
 
-    WD_LOG_DEBUG("Xwayland lifecycle event=associate window=0x%08x (%u) view=%p mapped=%d",
-                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, view->mapped ? 1 : 0);
+    WD_LOG_DEBUG("Xwayland lifecycle event=associate window=0x%08x (%u) view=%p mapped=%d", (unsigned)view->xwayland_surface->window_id,
+                 (unsigned)view->xwayland_surface->window_id, (void*)view, view->mapped ? 1 : 0);
     if (!view->scene_tree)
     {
         view->scene_tree = wlr_scene_tree_create(view->server->scene_views);
         if (view->scene_tree)
         {
             view->scene_tree->node.data = view;
-
 
             view->xwayland_surface_tree = wlr_scene_subsurface_tree_create(view->scene_tree, view->xwayland_surface->surface);
             if (view->xwayland_surface_tree)
@@ -791,10 +776,9 @@ static void handle_xwayland_map_request(struct wl_listener* listener, void* data
 
     WD_LOG_DEBUG("Xwayland lifecycle event=map_request window=0x%08x (%u) view=%p "
                  "geom=%dx%d+%d+%d associated=%d",
-                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, (int)view->xwayland_surface->width, (int)view->xwayland_surface->height,
-                 (int)view->xwayland_surface->x, (int)view->xwayland_surface->y,
-                 view->xwayland_surface->surface ? 1 : 0);
+                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                 (int)view->xwayland_surface->width, (int)view->xwayland_surface->height, (int)view->xwayland_surface->x,
+                 (int)view->xwayland_surface->y, view->xwayland_surface->surface ? 1 : 0);
     view->xwayland_had_map_request = true;
 
     xwayland_view_configure_current_geometry(view);
@@ -805,10 +789,9 @@ static void handle_xwayland_map_request(struct wl_listener* listener, void* data
 
     WD_LOG_DEBUG("Xwayland lifecycle event=map_request_done window=0x%08x (%u) view=%p "
                  "requested=%dx%d+%d+%d configured=%ux%u pending_associate=%d",
-                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, (int)view->xwayland_surface->width, (int)view->xwayland_surface->height,
-                 (int)view->xwayland_surface->x, (int)view->xwayland_surface->y,
-                 (unsigned)xwayland_configure_width(view, view->xwayland_surface->width),
+                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                 (int)view->xwayland_surface->width, (int)view->xwayland_surface->height, (int)view->xwayland_surface->x,
+                 (int)view->xwayland_surface->y, (unsigned)xwayland_configure_width(view, view->xwayland_surface->width),
                  (unsigned)xwayland_configure_height(view, view->xwayland_surface->height), view->scene_tree ? 0 : 1);
 }
 
@@ -818,9 +801,9 @@ static void xwayland_view_apply_special_state(struct wd_view* view, bool maximiz
         return;
     }
 
-    struct wlr_xwayland_surface* xsurface = view->xwayland_surface;
-    const bool was_special = view->maximized || view->fullscreen;
-    const bool is_special  = maximized || fullscreen;
+    struct wlr_xwayland_surface* xsurface    = view->xwayland_surface;
+    const bool                   was_special = view->maximized || view->fullscreen;
+    const bool                   is_special  = maximized || fullscreen;
 
     if (is_special && !was_special)
     {
@@ -839,10 +822,9 @@ static void xwayland_view_apply_special_state(struct wd_view* view, bool maximiz
         view->x = 0;
         view->y = 0;
         wd_scene_set_view_position(view);
-        xwayland_log_configure(view, fullscreen ? "fullscreen" : "maximize", view->x, view->y,
-                               xwayland_view_display_width(view), xwayland_view_display_height(view));
-        wlr_xwayland_surface_configure(xsurface, view->x, view->y, xwayland_view_display_width(view),
-                                       xwayland_view_display_height(view));
+        xwayland_log_configure(view, fullscreen ? "fullscreen" : "maximize", view->x, view->y, xwayland_view_display_width(view),
+                               xwayland_view_display_height(view));
+        wlr_xwayland_surface_configure(xsurface, view->x, view->y, xwayland_view_display_width(view), xwayland_view_display_height(view));
         xwayland_view_update_decoration(view);
     }
     else if (was_special)
@@ -924,10 +906,9 @@ static void xwayland_view_set_minimized(struct wd_view* view, bool minimize) {
     wlr_xwayland_surface_set_minimized(view->xwayland_surface, minimize);
     if (view->scene_tree)
     {
-        const bool associated = view->xwayland_surface->surface != NULL;
+        const bool associated     = view->xwayland_surface->surface != NULL;
         const bool surface_mapped = associated && view->xwayland_surface->surface->mapped;
-        wlr_scene_node_set_enabled(&view->scene_tree->node,
-                                   wd_xwayland_should_show(associated, view->mapped && surface_mapped, minimize));
+        wlr_scene_node_set_enabled(&view->scene_tree->node, wd_xwayland_should_show(associated, view->mapped && surface_mapped, minimize));
     }
 
     if (minimize && view->server->focused_view == view)
@@ -981,7 +962,7 @@ static void handle_xwayland_request_move(struct wl_listener* listener, void* dat
 }
 
 static void handle_xwayland_request_resize(struct wl_listener* listener, void* data) {
-    struct wd_view*                    view  = wl_container_of(listener, view, xwayland_request_resize);
+    struct wd_view*                   view  = wl_container_of(listener, view, xwayland_request_resize);
     struct wlr_xwayland_resize_event* event = data;
     if (!view || !view->mapped || !event || event->edges == WLR_EDGE_NONE || view->maximized || view->fullscreen)
     {
@@ -1032,10 +1013,10 @@ static void handle_xwayland_request_configure(struct wl_listener* listener, void
     int old_x = view->x;
     int old_y = view->y;
 
-    int target_x = event->x;
-    int target_y = event->y;
-    uint16_t width  = xwayland_configure_width(view, event->width);
-    uint16_t height = xwayland_configure_height(view, event->height);
+    int      target_x = event->x;
+    int      target_y = event->y;
+    uint16_t width    = xwayland_configure_width(view, event->width);
+    uint16_t height   = xwayland_configure_height(view, event->height);
 
     /* Managed X11 windows can issue stale configure requests during display
      * mode changes. Keep fullscreen/maximized content in the output geometry. */
@@ -1043,14 +1024,13 @@ static void handle_xwayland_request_configure(struct wl_listener* listener, void
     {
         target_x = 0;
         target_y = 0;
-        width = xwayland_view_display_width(view);
-        height = xwayland_view_display_height(view);
+        width    = xwayland_view_display_width(view);
+        height   = xwayland_view_display_height(view);
     }
     WD_LOG_DEBUG("Xwayland lifecycle event=request_configure window=0x%08x (%u) view=%p "
                  "requested=%ux%u+%d+%d fullscreen=%d maximized=%d",
-                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                 (void*)view, (unsigned)event->width, (unsigned)event->height, event->x, event->y,
-                 view->fullscreen ? 1 : 0, view->maximized ? 1 : 0);
+                 (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                 (unsigned)event->width, (unsigned)event->height, event->x, event->y, view->fullscreen ? 1 : 0, view->maximized ? 1 : 0);
     view->x = target_x;
     view->y = target_y;
 
@@ -1078,8 +1058,7 @@ static void handle_xwayland_surface_destroy(struct wl_listener* listener, void* 
     WD_LOG_DEBUG("Xwayland lifecycle event=destroy window=0x%08x (%u) view=%p "
                  "mapped=%d associated=%d scene_tree=%p",
                  (unsigned)window_id, (unsigned)window_id, (void*)view, view->mapped ? 1 : 0,
-                 view->xwayland_surface && view->xwayland_surface->surface ? 1 : 0,
-                 (void*)view->scene_tree);
+                 view->xwayland_surface && view->xwayland_surface->surface ? 1 : 0, (void*)view->scene_tree);
     struct wd_server* server      = view->server;
     bool              was_focused = server && server->focused_view == view;
 
@@ -1132,17 +1111,16 @@ static void handle_xwayland_surface_destroy(struct wl_listener* listener, void* 
     {
         view->scene_tree->node.data = NULL;
         wlr_scene_node_destroy(&view->scene_tree->node);
-        view->scene_tree             = NULL;
-        view->xwayland_surface_tree  = NULL;
-        view->xwayland_titlebar_rect = NULL;
-        view->xwayland_close_rect    = NULL;
-        view->xwayland_maximize_rect = NULL;
-        view->xwayland_minimize_rect = NULL;
+        view->scene_tree                       = NULL;
+        view->xwayland_surface_tree            = NULL;
+        view->xwayland_titlebar_rect           = NULL;
+        view->xwayland_close_rect              = NULL;
+        view->xwayland_maximize_rect           = NULL;
+        view->xwayland_minimize_rect           = NULL;
         view->xwayland_decoration_layout_valid = false;
     }
 
-    WD_LOG_DEBUG("Xwayland lifecycle event=destroy_done window=0x%08x (%u) view=%p",
-                 (unsigned)window_id, (unsigned)window_id, (void*)view);
+    WD_LOG_DEBUG("Xwayland lifecycle event=destroy_done window=0x%08x (%u) view=%p", (unsigned)window_id, (unsigned)window_id, (void*)view);
     free(view->app_id);
     free(view->title);
     free(view);
@@ -1198,9 +1176,8 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
 
     WD_LOG_DEBUG("Xwayland lifecycle event=new_surface window=0x%08x (%u) view=%p "
                  "geom=%dx%d+%d+%d associated=%d",
-                 (unsigned)xsurface->window_id, (unsigned)xsurface->window_id,
-                 (void*)view, (int)xsurface->width, (int)xsurface->height, (int)xsurface->x, (int)xsurface->y,
-                 xsurface->surface ? 1 : 0);
+                 (unsigned)xsurface->window_id, (unsigned)xsurface->window_id, (void*)view, (int)xsurface->width, (int)xsurface->height,
+                 (int)xsurface->x, (int)xsurface->y, xsurface->surface ? 1 : 0);
 
     view->xwayland_destroy.notify = handle_xwayland_surface_destroy;
     wl_signal_add(&xsurface->events.destroy, &view->xwayland_destroy);
@@ -1242,7 +1219,6 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
     {
         xwayland_view_associate(view);
     }
-
 }
 
 bool wd_xwayland_view_decoration_at(struct wd_view* view, double sx, double sy) {

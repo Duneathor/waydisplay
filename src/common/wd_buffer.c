@@ -6,14 +6,14 @@
 #include <string.h>
 
 struct wd_buffer {
-    _Atomic uint32_t    refs;
-    uint8_t*            data;
-    size_t              size;
-    size_t              capacity;
+    _Atomic uint32_t     refs;
+    uint8_t*             data;
+    size_t               size;
+    size_t               capacity;
     wd_buffer_release_fn release;
-    void*               release_data;
-    bool                inline_storage;
-    bool                sensitive;
+    void*                release_data;
+    bool                 inline_storage;
+    bool                 sensitive;
     uint8_t              storage[];
 };
 
@@ -44,7 +44,8 @@ struct wd_buffer* wd_buffer_alloc_padded(size_t size, size_t padding) {
 
 struct wd_buffer* wd_buffer_alloc_sensitive(size_t size, size_t padding) {
     struct wd_buffer* buffer = wd_buffer_alloc_padded(size, padding);
-    if (buffer) buffer->sensitive = true;
+    if (buffer)
+        buffer->sensitive = true;
     return buffer;
 }
 
@@ -108,7 +109,8 @@ void wd_buffer_release(struct wd_buffer* buffer) {
     {
         buffer->release(buffer->release_data, buffer->data, buffer->size);
     }
-    if (buffer->sensitive && buffer->capacity) explicit_bzero(buffer->data, buffer->capacity);
+    if (buffer->sensitive && buffer->capacity)
+        explicit_bzero(buffer->data, buffer->capacity);
     free(buffer);
 }
 

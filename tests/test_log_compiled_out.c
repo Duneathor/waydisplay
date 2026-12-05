@@ -11,7 +11,7 @@ static int log_only_c(int* calls) {
 }
 
 int wd_test_log_compiled_out_c(void) {
-    int calls = 0;
+    int       calls      = 0;
     const int stats_only = 21;
     const int debug_only = 42;
     WD_LOG_STATS("stats=%d, function=%d", stats_only, log_only_c(&calls));

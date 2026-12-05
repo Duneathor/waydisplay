@@ -1,8 +1,9 @@
 #include "video_packet_validation.h"
 
-enum wd_client_video_packet_validation_result
-wd_client_video_packet_validate(const struct wd_video_frame_payload_header* header, uint32_t payload_size,
-                                const struct wd_client_video_packet_expectation* expected, bool* control_frame) {
+enum wd_client_video_packet_validation_result wd_client_video_packet_validate(const struct wd_video_frame_payload_header*      header,
+                                                                              uint32_t                                         payload_size,
+                                                                              const struct wd_client_video_packet_expectation* expected,
+                                                                              bool* control_frame) {
     if (control_frame)
     {
         *control_frame = false;
@@ -31,8 +32,8 @@ wd_client_video_packet_validate(const struct wd_video_frame_payload_header* head
     {
         return WD_CLIENT_VIDEO_PACKET_INVALID_GEOMETRY;
     }
-    if (!control && (header->width != expected->width || header->height != expected->height ||
-                     header->coded_width < header->width || header->coded_height < header->height))
+    if (!control && (header->width != expected->width || header->height != expected->height || header->coded_width < header->width ||
+                     header->coded_height < header->height))
     {
         return WD_CLIENT_VIDEO_PACKET_INVALID_GEOMETRY;
     }

@@ -46,8 +46,7 @@ std::vector<uint8_t> read_fixture(const char* name) {
 }
 
 AVCodecID av_codec_id(uint32_t codec) {
-    return codec == WD_VIDEO_CODEC_H264 ? AV_CODEC_ID_H264
-         : codec == WD_VIDEO_CODEC_AV1 ? AV_CODEC_ID_AV1 : AV_CODEC_ID_HEVC;
+    return codec == WD_VIDEO_CODEC_H264 ? AV_CODEC_ID_H264 : codec == WD_VIDEO_CODEC_AV1 ? AV_CODEC_ID_AV1 : AV_CODEC_ID_HEVC;
 }
 
 bool decoder_advertises_vaapi(uint32_t codec) {
@@ -223,7 +222,7 @@ bool decode_av1_in_software(uint8_t decode_mode) {
     if (passed)
     {
         const char* backend = waydisplay::client_video_decoder_backend_name(decoder);
-        passed = std::strcmp(backend, "libdav1d") == 0 || std::strcmp(backend, "libaom-av1") == 0;
+        passed              = std::strcmp(backend, "libdav1d") == 0 || std::strcmp(backend, "libaom-av1") == 0;
         if (!passed)
         {
             std::fprintf(stderr, "AV1 software decode selected incorrect backend: %s\n", backend);

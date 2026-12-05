@@ -4,20 +4,20 @@
 
 #include <stdio.h>
 
-#define CHECK(expr)                                                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(expr))                                                                                                   \
-        {                                                                                                              \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                         \
-            return 1;                                                                                                  \
-        }                                                                                                              \
+#define CHECK(expr)                                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(expr))                                                                                                                       \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                               \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
     } while (0)
 
 static int check_rate(uint16_t fps) {
-    struct wd_frame_pacing_state state = {0};
-    const uint64_t start = 10u * WD_NSEC_PER_SEC;
-    uint64_t frames = 0;
+    struct wd_frame_pacing_state state  = {0};
+    const uint64_t               start  = 10u * WD_NSEC_PER_SEC;
+    uint64_t                     frames = 0;
 
     /* Poll twice per millisecond to model frequent unrelated eventfd wakeups.
      * The absolute deadline must remain authoritative regardless of call rate. */
@@ -48,7 +48,7 @@ int main(void) {
     CHECK(wd_frame_service_interval_ms(2000, 1, 8) == 1);
 
     struct wd_frame_pacing_state state = {0};
-    const uint64_t start = 100u * WD_NSEC_PER_SEC;
+    const uint64_t               start = 100u * WD_NSEC_PER_SEC;
     CHECK(wd_frame_pacing_due(&state, start, 60));
     CHECK(!wd_frame_pacing_due(&state, start + 16u * WD_NSEC_PER_MSEC, 60));
     CHECK(wd_frame_pacing_due(&state, start + 17u * WD_NSEC_PER_MSEC, 60));

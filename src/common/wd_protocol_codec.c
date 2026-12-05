@@ -14,13 +14,12 @@ bool wd_tcp_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], const st
     return true;
 }
 
-bool wd_tcp_frame_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], uint16_t message_type,
-                                uint32_t wire_payload_size) {
+bool wd_tcp_frame_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], uint16_t message_type, uint32_t wire_payload_size) {
     const struct wd_tcp_header header = {
-        .magic = WD_TCP_MAGIC,
+        .magic            = WD_TCP_MAGIC,
         .protocol_version = WD_PROTOCOL_VERSION,
-        .message_type = message_type,
-        .payload_size = wire_payload_size,
+        .message_type     = message_type,
+        .payload_size     = wire_payload_size,
     };
     return wd_tcp_header_encode(destination, &header);
 }

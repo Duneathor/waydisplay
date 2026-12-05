@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
-#include "waydisplay/wd_tcp_connect.h"
-#include "waydisplay/wd_net.h"
 #include "test_check.h"
+#include "waydisplay/wd_net.h"
+#include "waydisplay/wd_tcp_connect.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -27,13 +27,13 @@ static bool configure(int fd, const char* label) {
 }
 
 static void test_batch(void) {
-    struct sockaddr_in peer;
-    const int listener = make_listener(&peer);
-    struct wd_input_channel_hello_payload input = {.session_id = 7, .connection_token = 12345};
-    struct wd_selection_channel_hello_payload selection = {.session_id = 7, .connection_token = 12345};
-    struct wd_video_channel_hello_payload video = {.session_id = 7, .connection_token = 12345};
-    struct wd_audio_channel_hello_payload audio = {.session_id = 7, .connection_token = 12345};
-    struct wd_tcp_connect_request requests[] = {
+    struct sockaddr_in                        peer;
+    const int                                 listener   = make_listener(&peer);
+    struct wd_input_channel_hello_payload     input      = {.session_id = 7, .connection_token = 12345};
+    struct wd_selection_channel_hello_payload selection  = {.session_id = 7, .connection_token = 12345};
+    struct wd_video_channel_hello_payload     video      = {.session_id = 7, .connection_token = 12345};
+    struct wd_audio_channel_hello_payload     audio      = {.session_id = 7, .connection_token = 12345};
+    struct wd_tcp_connect_request             requests[] = {
         {"input", WD_MSG_INPUT_CHANNEL_HELLO, &input, sizeof(input), true, -1, 0},
         {"selection", WD_MSG_SELECTION_CHANNEL_HELLO, &selection, sizeof(selection), true, -1, 0},
         {"video", WD_MSG_VIDEO_CHANNEL_HELLO, &video, sizeof(video), false, -1, 0},
@@ -41,7 +41,8 @@ static void test_batch(void) {
     };
     WD_TEST_CHECK(wd_tcp_connect_batch(&peer, requests, 4, wd_tcp_aux_connect_timeout_ns(250), -1, configure));
     unsigned seen = 0;
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < 4; ++i)
+    {
         WD_TEST_CHECK(requests[i].fd >= 0 && requests[i].error == 0);
         WD_TEST_CHECK(!(fcntl(requests[i].fd, F_GETFL) & O_NONBLOCK));
         WD_TEST_CHECK(fcntl(requests[i].fd, F_GETFD) & FD_CLOEXEC);
@@ -49,13 +50,15 @@ static void test_batch(void) {
         WD_TEST_CHECK(poll(&pfd, 1, 1000) == 1);
         int server = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
         WD_TEST_CHECK(server >= 0);
-        struct wd_tcp_reader reader;
+        struct wd_tcp_reader  reader;
         struct wd_tcp_message msg;
         wd_tcp_reader_init(&reader, 64);
-        WD_TEST_CHECK(wd_tcp_reader_wait_for_message(&reader, server, WD_NSEC_PER_SEC, WD_NSEC_PER_SEC,
-            wd_now_ns() + WD_NSEC_PER_SEC, 100, NULL, NULL, &msg) == WD_TCP_READER_MESSAGE);
+        WD_TEST_CHECK(wd_tcp_reader_wait_for_message(&reader, server, WD_NSEC_PER_SEC, WD_NSEC_PER_SEC, wd_now_ns() + WD_NSEC_PER_SEC, 100,
+                                                     NULL, NULL, &msg) == WD_TCP_READER_MESSAGE);
         size_t j;
-        for (j = 0; j < 4 && requests[j].message_type != msg.message_type; ++j) {}
+        for (j = 0; j < 4 && requests[j].message_type != msg.message_type; ++j)
+        {
+        }
         WD_TEST_CHECK(j < 4 && !(seen & (1u << j)));
         WD_TEST_CHECK(msg.payload_size == requests[j].payload_size);
         WD_TEST_CHECK(memcmp(msg.payload, requests[j].payload, msg.payload_size) == 0);
@@ -70,9 +73,9 @@ static void test_batch(void) {
 }
 
 static void test_failures(void) {
-    struct sockaddr_in peer;
-    int listener = make_listener(&peer);
-    struct wd_tcp_connect_request req[] = {
+    struct sockaddr_in            peer;
+    int                           listener = make_listener(&peer);
+    struct wd_tcp_connect_request req[]    = {
         {.label = "required", .required = true},
         {.label = "fail", .required = false},
     };
@@ -80,7 +83,7 @@ static void test_failures(void) {
     WD_TEST_CHECK(req[0].fd >= 0 && !req[0].error && req[1].fd == -1 && req[1].error == EIO);
     close(req[0].fd);
     close(listener);
-    listener = make_listener(&peer);
+    listener        = make_listener(&peer);
     req[1].required = true;
     WD_TEST_CHECK(!wd_tcp_connect_batch(&peer, req, 2, WD_NSEC_PER_SEC, -1, configure));
     WD_TEST_CHECK(req[0].fd == -1 && req[0].error && req[1].fd == -1 && req[1].error == EIO);

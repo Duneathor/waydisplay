@@ -1,6 +1,6 @@
+#include "test_check.h"
 #include "video_av1_tiles.h"
 
-#include "test_check.h"
 #include <string.h>
 
 int main(void) {

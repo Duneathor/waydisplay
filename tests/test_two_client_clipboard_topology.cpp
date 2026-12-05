@@ -171,7 +171,7 @@ void test_primary_is_independent() {
 }
 
 void test_maximum_selection_does_not_amplify() {
-    Topology topology;
+    Topology    topology;
     std::string maximum(WD_SELECTION_MAX_TEXT_BYTES, 'x');
     topology.queue_server_update(0, ClientSelectionKind::Clipboard, maximum);
     topology.drain();

@@ -11,8 +11,7 @@ extern "C" {
 
 bool wd_tcp_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], const struct wd_tcp_header* header);
 /* Encode the existing v2 frame header for a validated payload size. */
-bool wd_tcp_frame_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], uint16_t message_type,
-                                uint32_t wire_payload_size);
+bool wd_tcp_frame_header_encode(uint8_t destination[WD_TCP_HEADER_WIRE_SIZE], uint16_t message_type, uint32_t wire_payload_size);
 bool wd_tcp_header_decode(const uint8_t source[WD_TCP_HEADER_WIRE_SIZE], struct wd_tcp_header* header);
 
 /* Protocol v2 uses the packed little-endian payload structs directly on the

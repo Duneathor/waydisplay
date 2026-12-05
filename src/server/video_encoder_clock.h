@@ -1,7 +1,8 @@
 #pragma once
 
-#include <stdint.h>
 #include "waydisplay/wd_config.h"
+
+#include <stdint.h>
 
 /* Codec configuration describes the session's nominal stream clock, not a
  * transient adaptive capture cap.  Changing the codec framerate reopens

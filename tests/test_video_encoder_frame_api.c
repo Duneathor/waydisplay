@@ -1,9 +1,17 @@
-#include "wd_video_encoder.h"
 #include "waydisplay/wd_frame.h"
+#include "wd_video_encoder.h"
 
 #include <stdio.h>
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x);                                                                                \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
+    } while (0)
 
 int main(void) {
     struct wd_video_encoder* encoder = NULL;

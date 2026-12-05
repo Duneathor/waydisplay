@@ -1,9 +1,9 @@
-#include "wd_connection_admission.h"
-#include "wd_channel_binding.h"
-#include "wd_net_listener.h"
+#include "test_check.h"
 #include "waydisplay/wd_protocol_dispatch.h"
 #include "waydisplay/wd_tcp_connect.h"
-#include "test_check.h"
+#include "wd_channel_binding.h"
+#include "wd_connection_admission.h"
+#include "wd_net_listener.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -13,9 +13,9 @@
 
 struct accepted_channels {
     struct wd_aux_channel_policy policy;
-    int input;
-    int selection;
-    unsigned rejected;
+    int                          input;
+    int                          selection;
+    unsigned                     rejected;
 };
 
 static bool admit_aux(void* opaque, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message) {
@@ -26,11 +26,11 @@ static bool admit_aux(void* opaque, int fd, const struct sockaddr_in* peer, cons
     switch (wd_aux_channel_validate_hello(message->message_type, message->payload, message->payload_size, &channels->policy))
     {
     case WD_AUX_CHANNEL_INPUT:
-        channels->input = fd;
+        channels->input              = fd;
         channels->policy.input_bound = true;
         return true;
     case WD_AUX_CHANNEL_SELECTION:
-        channels->selection = fd;
+        channels->selection              = fd;
         channels->policy.selection_bound = true;
         return true;
     default:
@@ -40,8 +40,7 @@ static bool admit_aux(void* opaque, int fd, const struct sockaddr_in* peer, cons
 }
 
 static struct accepted_channels make_channels(void) {
-    return (struct accepted_channels){.policy.identity = {.session_id = 7, .connection_token = 12345},
-                                      .input = -1, .selection = -1};
+    return (struct accepted_channels){.policy.identity = {.session_id = 7, .connection_token = 12345}, .input = -1, .selection = -1};
 }
 
 static int connect_from(const struct wd_net_listener* listener, unsigned source) {
@@ -49,38 +48,38 @@ static int connect_from(const struct wd_net_listener* listener, unsigned source)
     WD_TEST_CHECK(fd >= 0);
     struct sockaddr_in local = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(0x7f000000u | source)};
     WD_TEST_CHECK(bind(fd, (struct sockaddr*)&local, sizeof(local)) == 0);
-    struct sockaddr_in remote = {.sin_family = AF_INET, .sin_port = htons(listener->tcp_port),
-                                 .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct sockaddr_in remote = {.sin_family = AF_INET, .sin_port = htons(listener->tcp_port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(connect(fd, (struct sockaddr*)&remote, sizeof(remote)) == 0);
     return fd;
 }
 
-static void turn(struct wd_connection_admission* pool, const struct wd_net_listener* listener,
-                 uint64_t now, int timeout, struct accepted_channels* channels) {
+static void turn(struct wd_connection_admission* pool, const struct wd_net_listener* listener, uint64_t now, int timeout,
+                 struct accepted_channels* channels) {
     struct pollfd pfds[1 + WD_NET_PENDING_CONNECTIONS];
-    const nfds_t count = wd_admission_pollfds(pool, listener->listen_fd, now, pfds);
+    const nfds_t  count = wd_admission_pollfds(pool, listener->listen_fd, now, pfds);
     WD_TEST_CHECK(poll(pfds, count, timeout) >= 0);
-    WD_TEST_CHECK(wd_admission_service(pool, pfds, now,
-        wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION,
-                                        WD_PROTOCOL_CLIENT_TO_SERVER), admit_aux, channels));
+    WD_TEST_CHECK(wd_admission_service(
+        pool, pfds, now,
+        wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_AUX_HANDSHAKE, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER),
+        admit_aux, channels));
 }
 
 static void test_parallel_and_lifetime(const struct wd_net_listener* listener, uint64_t lifetime_ns) {
     struct wd_connection_admission pool;
     wd_admission_init(&pool);
     WD_TEST_CHECK(pool.frame_lifetime_ns == WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS);
-    pool.frame_lifetime_ns = lifetime_ns;
+    pool.frame_lifetime_ns            = lifetime_ns;
     struct accepted_channels channels = make_channels();
-    const uint64_t start = 100 * WD_NSEC_PER_MSEC;
-    const uint64_t expiry = start + lifetime_ns;
-    const int silent = connect_from(listener, 1);
-    const int slow = connect_from(listener, 1);
-    const int fast = connect_from(listener, 1);
+    const uint64_t           start    = 100 * WD_NSEC_PER_MSEC;
+    const uint64_t           expiry   = start + lifetime_ns;
+    const int                silent   = connect_from(listener, 1);
+    const int                slow     = connect_from(listener, 1);
+    const int                fast     = connect_from(listener, 1);
     turn(&pool, listener, start, 1000, &channels);
     WD_TEST_CHECK(pool.count == 3);
     WD_TEST_CHECK(wd_admission_timeout_ms(&pool, start, -1) == (int)(lifetime_ns / WD_NSEC_PER_MSEC));
 
-    uint8_t header[WD_TCP_HEADER_WIRE_SIZE];
+    uint8_t                                   header[WD_TCP_HEADER_WIRE_SIZE];
     struct wd_selection_channel_hello_payload selection = {.session_id = 7, .connection_token = 12345};
     WD_TEST_CHECK(wd_tcp_frame_header_encode(header, WD_MSG_SELECTION_CHANNEL_HELLO, sizeof(selection)));
     WD_TEST_CHECK(wd_send_all(slow, header, 3));
@@ -100,7 +99,7 @@ static void test_parallel_and_lifetime(const struct wd_net_listener* listener, u
     /* Pending first frames and an established socket can be polled together;
      * partial admission cannot stall application traffic. */
     struct pollfd pfds[2 + WD_NET_PENDING_CONNECTIONS];
-    pfds[0] = (struct pollfd){.fd = channels.input, .events = POLLIN};
+    pfds[0]        = (struct pollfd){.fd = channels.input, .events = POLLIN};
     const nfds_t n = 1 + wd_admission_pollfds(&pool, listener->listen_fd, start + 3, pfds + 1);
     WD_TEST_CHECK(wd_send_all(fast, "y", 1));
     WD_TEST_CHECK(poll(pfds, n, 1000) > 0 && (pfds[0].revents & POLLIN));
@@ -129,8 +128,8 @@ static void test_invalid_and_limits(const struct wd_net_listener* listener) {
     struct wd_connection_admission pool;
     wd_admission_init(&pool);
     struct accepted_channels channels = make_channels();
-    const uint64_t start = 100 * WD_NSEC_PER_MSEC;
-    int clients[WD_NET_PENDING_CONNECTIONS + 1];
+    const uint64_t           start    = 100 * WD_NSEC_PER_MSEC;
+    int                      clients[WD_NET_PENDING_CONNECTIONS + 1];
     for (size_t i = 0; i < WD_NET_PENDING_PER_SOURCE + 1; ++i)
     {
         clients[i] = connect_from(listener, 1);

@@ -192,8 +192,7 @@ void wd_pointer_queue_event_locked(struct wd_net_state* net, const struct wd_poi
 
 void wd_pointer_queue_click_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* press,
                                    uint64_t server_rx_timestamp_ns) {
-    if (!net || !press || press->event_type != WD_POINTER_EVENT_BUTTON ||
-        press->button_state != WD_POINTER_BUTTON_PRESSED)
+    if (!net || !press || press->event_type != WD_POINTER_EVENT_BUTTON || press->button_state != WD_POINTER_BUTTON_PRESSED)
     {
         return;
     }
@@ -213,7 +212,7 @@ void wd_pointer_queue_click_locked(struct wd_net_state* net, const struct wd_poi
         if (evict == net->pointer_queue_count)
         {
             net->stats.pointer_events_dropped += net->pointer_queue_count;
-            net->pointer_queue_count = 0;
+            net->pointer_queue_count         = 0;
             net->pointer_state_reset_pending = true;
             break;
         }
@@ -228,15 +227,15 @@ void wd_pointer_queue_click_locked(struct wd_net_state* net, const struct wd_poi
     }
 
     struct wd_pointer_event_payload release = *press;
-    release.button_state = WD_POINTER_BUTTON_RELEASED;
+    release.button_state                    = WD_POINTER_BUTTON_RELEASED;
 
     struct wd_queued_pointer_event* down = &net->pointer_queue[net->pointer_queue_count++];
-    down->event = *press;
-    down->server_rx_timestamp_ns = server_rx_timestamp_ns;
+    down->event                          = *press;
+    down->server_rx_timestamp_ns         = server_rx_timestamp_ns;
 
     struct wd_queued_pointer_event* up = &net->pointer_queue[net->pointer_queue_count++];
-    up->event = release;
-    up->server_rx_timestamp_ns = server_rx_timestamp_ns;
+    up->event                          = release;
+    up->server_rx_timestamp_ns         = server_rx_timestamp_ns;
 
     net->stats.pointer_events_rx += 2u;
 }
@@ -807,9 +806,8 @@ void wd_pointer_update_resize(struct wd_server* server) {
     {
         WD_LOG_DEBUG("Xwayland configure reason=interactive_resize window=0x%08x (%u) view=%p "
                      "geom=%ux%u+%d+%d edges=0x%x mapped=%d",
-                     (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id,
-                     (void*)view, (unsigned)new_width, (unsigned)new_height, new_x, new_y,
-                     (unsigned)edges, view->mapped ? 1 : 0);
+                     (unsigned)view->xwayland_surface->window_id, (unsigned)view->xwayland_surface->window_id, (void*)view,
+                     (unsigned)new_width, (unsigned)new_height, new_x, new_y, (unsigned)edges, view->mapped ? 1 : 0);
         wlr_xwayland_surface_configure(view->xwayland_surface, new_x, new_y, (uint32_t)new_width, (uint32_t)new_height);
     }
 #endif
@@ -1036,12 +1034,11 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
                 const int      ilx            = (int)lx;
                 const int      ily            = (int)ly;
                 const bool     target_changed = last_logged_motion_surface != NULL || last_logged_motion_view != NULL;
-                const bool moved_enough =
-                    last_logged_motion_x < 0 || last_logged_motion_y < 0 ||
-                    ilx < last_logged_motion_x - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                    ilx > last_logged_motion_x + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                    ily < last_logged_motion_y - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                    ily > last_logged_motion_y + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX;
+                const bool     moved_enough   = last_logged_motion_x < 0 || last_logged_motion_y < 0 ||
+                                                ilx < last_logged_motion_x - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                                ilx > last_logged_motion_x + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                                ily < last_logged_motion_y - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                                ily > last_logged_motion_y + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX;
                 const bool     old_enough     = now_ns - last_motion_log_ns > WD_SERVER_POINTER_LOG_INTERVAL_NS;
 
                 if (target_changed || (moved_enough && old_enough))
@@ -1078,13 +1075,12 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
             const int      ilx            = (int)lx;
             const int      ily            = (int)ly;
             const bool     target_changed = target_surface != last_logged_motion_surface || target_view != last_logged_motion_view;
-            const bool moved_enough =
-                last_logged_motion_x < 0 || last_logged_motion_y < 0 ||
-                ilx < last_logged_motion_x - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                ilx > last_logged_motion_x + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                ily < last_logged_motion_y - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
-                ily > last_logged_motion_y + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX;
-            const bool old_enough   = now_ns - last_motion_log_ns > WD_SERVER_POINTER_LOG_INTERVAL_NS;
+            const bool     moved_enough   = last_logged_motion_x < 0 || last_logged_motion_y < 0 ||
+                                            ilx < last_logged_motion_x - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                            ilx > last_logged_motion_x + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                            ily < last_logged_motion_y - WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX ||
+                                            ily > last_logged_motion_y + WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX;
+            const bool     old_enough     = now_ns - last_motion_log_ns > WD_SERVER_POINTER_LOG_INTERVAL_NS;
 
             if (target_changed || (moved_enough && old_enough))
             {

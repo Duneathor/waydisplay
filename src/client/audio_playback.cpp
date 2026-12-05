@@ -3,8 +3,8 @@
 #include "audio_playback_clock.hpp"
 #include "audio_startup_state.hpp"
 #include "audio_video_sync.h"
-#include "waydisplay/wd_time.h"
 #include "waydisplay/wd_log.h"
+#include "waydisplay/wd_time.h"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -32,26 +32,26 @@ struct ClientAudioPlayback {
 #if WAYDISPLAY_HAVE_OPUS_AUDIO
     OpusDecoder* decoder = nullptr;
 #endif
-    wd_audio_config_payload config{};
-    bool                        configured = false;
-    bool                        playing    = false;
+    wd_audio_config_payload     config{};
+    bool                        configured  = false;
+    bool                        playing     = false;
     bool                        eos_pending = false;
     ClientAudioStartupGateState startup_gate{};
-    uint64_t                expected_sequence       = 0;
-    uint64_t                expected_pts_samples    = 0;
-    bool                    have_expected_pts       = false;
-    uint64_t                playback_start_pts      = 0;
-    bool                    have_playback_start_pts = false;
-    uint64_t                submitted_end_pts       = 0;
-    uint16_t                target_latency_ms       = WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
-    uint16_t                pre_skip_remaining      = 0;
-    uint64_t                segment_start_pts       = 0;
-    bool                    have_segment_start_pts  = false;
-    uint64_t                output_rebases          = 0;
-    uint64_t                underflows              = 0;
-    uint64_t                late_drops              = 0;
-    uint64_t                discontinuities         = 0;
-    std::vector<float>      decode_buffer;
+    uint64_t                    expected_sequence       = 0;
+    uint64_t                    expected_pts_samples    = 0;
+    bool                        have_expected_pts       = false;
+    uint64_t                    playback_start_pts      = 0;
+    bool                        have_playback_start_pts = false;
+    uint64_t                    submitted_end_pts       = 0;
+    uint16_t                    target_latency_ms       = WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
+    uint16_t                    pre_skip_remaining      = 0;
+    uint64_t                    segment_start_pts       = 0;
+    bool                        have_segment_start_pts  = false;
+    uint64_t                    output_rebases          = 0;
+    uint64_t                    underflows              = 0;
+    uint64_t                    late_drops              = 0;
+    uint64_t                    discontinuities         = 0;
+    std::vector<float>          decode_buffer;
 };
 
 namespace {
@@ -103,10 +103,9 @@ uint64_t device_playhead_locked(const ClientAudioPlayback* playback) {
     {
         return 0;
     }
-    return client_audio_device_playhead_queued(playback->playback_start_pts, playback->submitted_end_pts,
-                                               playback->device_mixed_samples_fp.load(std::memory_order_acquire),
-                                               playback->device_buffer_samples.load(std::memory_order_acquire),
-                                               queued_samples_locked(playback));
+    return client_audio_device_playhead_queued(
+        playback->playback_start_pts, playback->submitted_end_pts, playback->device_mixed_samples_fp.load(std::memory_order_acquire),
+        playback->device_buffer_samples.load(std::memory_order_acquire), queued_samples_locked(playback));
 }
 
 void reset_device_clock_locked(ClientAudioPlayback* playback) {
@@ -289,7 +288,7 @@ bool clear_for_output_gap_locked(ClientAudioPlayback* playback) {
         destroy_stream_locked(playback);
         return false;
     }
-    playback->playing = false;
+    playback->playing     = false;
     playback->eos_pending = false;
     client_audio_startup_gate_release(playback->startup_gate);
     reset_device_clock_locked(playback);
@@ -310,7 +309,7 @@ bool clear_for_discontinuity_locked(ClientAudioPlayback* playback) {
         return false;
     }
     (void)reset_decoder_locked(playback);
-    playback->playing = false;
+    playback->playing     = false;
     playback->eos_pending = false;
     client_audio_startup_gate_reset(playback->startup_gate);
     reset_device_clock_locked(playback);
@@ -415,11 +414,11 @@ bool client_audio_playback_configure(ClientAudioPlayback* playback, const wd_aud
             CLIENT_AUDIO_CLOCK_FRACTION_BITS,
         std::memory_order_release);
 
-    playback->target_latency_ms       = target_latency_ms;
-    playback->pre_skip_remaining      = config.codec_delay_samples;
-    playback->segment_start_pts       = 0;
-    playback->have_segment_start_pts  = false;
-    playback->configured              = true;
+    playback->target_latency_ms      = target_latency_ms;
+    playback->pre_skip_remaining     = config.codec_delay_samples;
+    playback->segment_start_pts      = 0;
+    playback->have_segment_start_pts = false;
+    playback->configured             = true;
     /* A configured stream may have no PCM for minutes (a muted application).
      * Do not stall video until valid PCM has actually entered the output FIFO. */
     client_audio_startup_gate_reset(playback->startup_gate);
@@ -539,8 +538,8 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
     (void)handle_device_starvation_locked(playback);
     const uint64_t current_playhead = device_playhead_locked(playback);
     const uint64_t late_limit       = (WD_AUDIO_SAMPLE_RATE_DEFAULT * WD_CLIENT_AUDIO_LATE_PACKET_MS) / WD_MSEC_PER_SEC;
-    const bool late = playback->playing && decoded_range.end_pts <= UINT64_MAX - late_limit &&
-                      decoded_range.end_pts + late_limit < current_playhead;
+    const bool     late =
+        playback->playing && decoded_range.end_pts <= UINT64_MAX - late_limit && decoded_range.end_pts + late_limit < current_playhead;
     if (late)
     {
         /* Opus is stateful. Decode the late packet to advance the decoder, but
@@ -557,9 +556,8 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
     const int queued_frames = decoded - skip;
     if (queued_frames > 0)
     {
-        const uint64_t queued_samples = queued_samples_locked(playback);
-        const uint64_t max_queued_samples =
-            client_audio_max_queued_samples(playback->config.sample_rate, playback->target_latency_ms);
+        const uint64_t queued_samples     = queued_samples_locked(playback);
+        const uint64_t max_queued_samples = client_audio_max_queued_samples(playback->config.sample_rate, playback->target_latency_ms);
         if (client_audio_output_rebase_needed(queued_samples, static_cast<uint64_t>(queued_frames), max_queued_samples))
         {
             /* PCM is arriving faster than the playback device consumes it.
@@ -653,10 +651,9 @@ bool client_audio_playback_video_gate(ClientAudioPlayback* playback, uint64_t no
     const uint64_t elapsed_ms = client_audio_startup_gate_elapsed_ms(playback->startup_gate, now_ns);
     if (hold_age_ms)
         *hold_age_ms = static_cast<uint32_t>(std::min<uint64_t>(elapsed_ms, UINT32_MAX));
-    const enum wd_client_audio_startup_gate_decision decision =
-        wd_client_audio_startup_gate_decide(playback->configured, playback->playing,
-                                            client_audio_startup_gate_waiting(playback->startup_gate), elapsed_ms,
-                                            WD_CLIENT_AUDIO_VIDEO_STARTUP_HOLD_MAX_MS);
+    const enum wd_client_audio_startup_gate_decision decision = wd_client_audio_startup_gate_decide(
+        playback->configured, playback->playing, client_audio_startup_gate_waiting(playback->startup_gate), elapsed_ms,
+        WD_CLIENT_AUDIO_VIDEO_STARTUP_HOLD_MAX_MS);
     if (decision == WD_CLIENT_AUDIO_STARTUP_TIMEOUT)
     {
         client_audio_startup_gate_release(playback->startup_gate);

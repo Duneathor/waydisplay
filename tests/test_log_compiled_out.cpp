@@ -13,7 +13,7 @@ int log_only_cpp(int& calls) {
 } // namespace
 
 int main() {
-    int calls = 0;
+    int       calls      = 0;
     const int stats_only = 21;
     const int debug_only = 42;
     WD_LOG_STATS("stats=%d, function=%d", stats_only, log_only_cpp(calls));

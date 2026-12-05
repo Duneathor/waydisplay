@@ -9,7 +9,7 @@
     {                                                                                                                                      \
         if (!(expr))                                                                                                                       \
         {                                                                                                                                  \
-            fprintf(stderr, "FAIL:%s:%d: %s\n", __FILE__, __LINE__, #expr);                                                             \
+            fprintf(stderr, "FAIL:%s:%d: %s\n", __FILE__, __LINE__, #expr);                                                                \
             exit(EXIT_FAILURE);                                                                                                            \
         }                                                                                                                                  \
     } while (0)

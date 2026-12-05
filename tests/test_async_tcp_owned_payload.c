@@ -18,7 +18,7 @@
     {                                                                                                                                      \
         if (!(condition))                                                                                                                  \
         {                                                                                                                                  \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                        \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #condition);                                                          \
             return false;                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -67,18 +67,15 @@ static struct wd_buffer* make_hevc_regression_buffer(size_t size, struct release
     uint32_t state = UINT32_C(0x6d2b79f5);
     for (size_t i = 0; i < size; ++i)
     {
-        state = state * UINT32_C(1664525) + UINT32_C(1013904223);
+        state   = state * UINT32_C(1664525) + UINT32_C(1013904223);
         data[i] = (uint8_t)(state >> 24u);
     }
 
     static const uint8_t hevc_prefix[] = {
-        0x00, 0x00, 0x00, 0x01, 0x40, 0x01, /* VPS */
-        0x0c, 0x01, 0xff, 0xff,
-        0x00, 0x00, 0x00, 0x01, 0x42, 0x01, /* SPS */
-        0x01, 0x60, 0x00, 0x00, 0x03, 0x00,
-        0x00, 0x00, 0x00, 0x01, 0x44, 0x01, /* PPS */
-        0xc0, 0x73, 0xc0, 0x89,
-        0x00, 0x00, 0x00, 0x01, 0x26, 0x01, /* IDR */
+        0x00, 0x00, 0x00, 0x01, 0x40, 0x01,                                     /* VPS */
+        0x0c, 0x01, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x42, 0x01,             /* SPS */
+        0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, /* PPS */
+        0xc0, 0x73, 0xc0, 0x89, 0x00, 0x00, 0x00, 0x01, 0x26, 0x01,             /* IDR */
     };
     if (size < sizeof(hevc_prefix) + 16u)
     {
@@ -88,12 +85,9 @@ static struct wd_buffer* make_hevc_regression_buffer(size_t size, struct release
     memcpy(data, hevc_prefix, sizeof(hevc_prefix));
 
     /* Preserve emulation-prevention-shaped bytes exactly across transport. */
-    const size_t marker = size / 2u;
+    const size_t  marker              = size / 2u;
     const uint8_t escaped_sequences[] = {
-        0x00, 0x00, 0x03, 0x00,
-        0x00, 0x00, 0x03, 0x01,
-        0x00, 0x00, 0x03, 0x02,
-        0x00, 0x00, 0x03, 0x03,
+        0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x01, 0x00, 0x00, 0x03, 0x02, 0x00, 0x00, 0x03, 0x03,
     };
     memcpy(data + marker, escaped_sequences, sizeof(escaped_sequences));
 
@@ -105,10 +99,9 @@ static struct wd_buffer* make_hevc_regression_buffer(size_t size, struct release
     return buffer;
 }
 
-static bool recv_exact_with_progress(struct wd_async_tcp_sender* sender, int fd,
-                                     void* destination, size_t size) {
-    uint8_t* bytes = destination;
-    size_t received = 0;
+static bool recv_exact_with_progress(struct wd_async_tcp_sender* sender, int fd, void* destination, size_t size) {
+    uint8_t* bytes    = destination;
+    size_t   received = 0;
     for (unsigned attempts = 0; received < size && attempts < 2000; ++attempts)
     {
         const ssize_t rc = recv(fd, bytes + received, size - received, MSG_DONTWAIT);
@@ -160,26 +153,25 @@ static bool test_owned_slice_wire_and_lifetime(void) {
     CHECK(setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
 
     struct release_probe probe = {0};
-    struct wd_buffer* owner = make_external_buffer(512, &probe);
+    struct wd_buffer*    owner = make_external_buffer(512, &probe);
     CHECK(owner != NULL);
-    const size_t offset = 19;
+    const size_t   offset    = 19;
     const uint32_t data_size = 257;
 
     struct wd_video_frame_payload_header prefix = {0};
-    prefix.session_id       = 9;
-    prefix.connection_token = UINT64_C(0x123456789abcdef0);
-    prefix.content_epoch    = 4;
-    prefix.codec            = WD_VIDEO_CODEC_H264;
-    prefix.frame_id         = 77;
-    prefix.pts_usec         = 987654;
-    prefix.width            = 65;
-    prefix.height           = 49;
-    prefix.coded_width      = 66;
-    prefix.coded_height     = 50;
-    prefix.data_size        = data_size;
+    prefix.session_id                           = 9;
+    prefix.connection_token                     = UINT64_C(0x123456789abcdef0);
+    prefix.content_epoch                        = 4;
+    prefix.codec                                = WD_VIDEO_CODEC_H264;
+    prefix.frame_id                             = 77;
+    prefix.pts_usec                             = 987654;
+    prefix.width                                = 65;
+    prefix.height                               = 49;
+    prefix.coded_width                          = 66;
+    prefix.coded_height                         = 50;
+    prefix.data_size                            = data_size;
 
-    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix),
-                                          owner, offset, data_size));
+    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix), owner, offset, data_size));
     /* Sender owns a reference from this point forward. */
     wd_buffer_release(owner);
     owner = NULL;
@@ -242,12 +234,11 @@ static bool test_hevc_owned_payload_wire_integrity(void) {
      * logical segment without changing the correctness requirement.
      */
     int send_buffer_size = 4096;
-    CHECK(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer_size,
-                     sizeof(send_buffer_size)) == 0);
+    CHECK(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer_size, sizeof(send_buffer_size)) == 0);
 
-    const uint32_t data_size = 512u * 1024u;
-    struct release_probe probe = {0};
-    struct wd_buffer* owner = make_hevc_regression_buffer(data_size, &probe);
+    const uint32_t       data_size = 512u * 1024u;
+    struct release_probe probe     = {0};
+    struct wd_buffer*    owner     = make_hevc_regression_buffer(data_size, &probe);
     CHECK(owner != NULL);
 
     const uint8_t* original = wd_buffer_const_data(owner);
@@ -257,21 +248,20 @@ static bool test_hevc_owned_payload_wire_integrity(void) {
     memcpy(expected, original, data_size);
 
     struct wd_video_frame_payload_header prefix = {0};
-    prefix.session_id       = 23;
-    prefix.connection_token = UINT64_C(0x8877665544332211);
-    prefix.content_epoch    = 19;
-    prefix.codec            = WD_VIDEO_CODEC_H265;
-    prefix.flags            = WD_VIDEO_FRAME_KEYFRAME | WD_VIDEO_FRAME_CONFIG;
-    prefix.frame_id         = 901;
-    prefix.pts_usec         = UINT64_C(123456789);
-    prefix.width            = 3840;
-    prefix.height           = 2160;
-    prefix.coded_width      = 3840;
-    prefix.coded_height     = 2160;
-    prefix.data_size        = data_size;
+    prefix.session_id                           = 23;
+    prefix.connection_token                     = UINT64_C(0x8877665544332211);
+    prefix.content_epoch                        = 19;
+    prefix.codec                                = WD_VIDEO_CODEC_H265;
+    prefix.flags                                = WD_VIDEO_FRAME_KEYFRAME | WD_VIDEO_FRAME_CONFIG;
+    prefix.frame_id                             = 901;
+    prefix.pts_usec                             = UINT64_C(123456789);
+    prefix.width                                = 3840;
+    prefix.height                               = 2160;
+    prefix.coded_width                          = 3840;
+    prefix.coded_height                         = 2160;
+    prefix.data_size                            = data_size;
 
-    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME,
-                                          &prefix, sizeof(prefix), owner, 0, data_size));
+    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix), owner, 0, data_size));
 
     /* The sender must be the only remaining owner while bytes are in flight. */
     wd_buffer_release(owner);
@@ -320,23 +310,21 @@ static bool test_invalid_ranges_and_overflow_release_temporary_refs(void) {
     CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
 
     struct wd_video_frame_payload_header prefix = {0};
-    prefix.data_size = 32;
+    prefix.data_size                            = 32;
 
     struct release_probe invalid_probe = {0};
-    struct wd_buffer* invalid_owner = make_external_buffer(32, &invalid_probe);
+    struct wd_buffer*    invalid_owner = make_external_buffer(32, &invalid_probe);
     CHECK(invalid_owner != NULL);
-    CHECK(!wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix),
-                                           invalid_owner, 16, 32));
+    CHECK(!wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix), invalid_owner, 16, 32));
     CHECK(invalid_probe.calls == 0);
     wd_buffer_release(invalid_owner);
     CHECK(invalid_probe.calls == 1);
 
     struct release_probe overflow_probe = {0};
-    struct wd_buffer* overflow_owner = make_external_buffer(64, &overflow_probe);
+    struct wd_buffer*    overflow_owner = make_external_buffer(64, &overflow_probe);
     CHECK(overflow_owner != NULL);
     wd_async_tcp_sender_set_max_pending_bytes(sender, 1);
-    CHECK(!wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix),
-                                           overflow_owner, 0, 32));
+    CHECK(!wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix), overflow_owner, 0, 32));
     /* Failed enqueue dropped only the sender's temporary retain. */
     CHECK(overflow_probe.calls == 0);
     wd_buffer_release(overflow_owner);
@@ -362,19 +350,18 @@ static bool test_drop_unsubmitted_releases_owner(void) {
 
     const uint32_t large_size = 512u * 1024u;
     const uint32_t first_size = (uint32_t)sizeof(struct wd_video_frame_payload_header) + large_size;
-    uint8_t* first = calloc(1, first_size);
+    uint8_t*       first      = calloc(1, first_size);
     CHECK(first != NULL);
     ((struct wd_video_frame_payload_header*)first)->data_size = large_size;
     CHECK(wd_async_tcp_send_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, first, first_size));
     free(first);
 
     struct release_probe probe = {0};
-    struct wd_buffer* owner = make_external_buffer(64, &probe);
+    struct wd_buffer*    owner = make_external_buffer(64, &probe);
     CHECK(owner != NULL);
     struct wd_video_frame_payload_header prefix = {0};
-    prefix.data_size = 64;
-    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix),
-                                          owner, 0, 64));
+    prefix.data_size                            = 64;
+    CHECK(wd_async_tcp_send_owned_message(sender, sockets[0], WD_MSG_VIDEO_FRAME, &prefix, sizeof(prefix), owner, 0, 64));
     wd_buffer_release(owner);
     CHECK(probe.calls == 0);
 
@@ -399,22 +386,22 @@ static bool test_sender_rotation_isolates_session_state(void) {
     int send_buffer = 4096;
     CHECK(setsockopt(old_sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) == 0);
 
-    const uint32_t large_size = 512u * 1024u;
-    struct release_probe old_probe = {0};
-    struct wd_buffer* old_owner = make_external_buffer(large_size, &old_probe);
+    const uint32_t       large_size = 512u * 1024u;
+    struct release_probe old_probe  = {0};
+    struct wd_buffer*    old_owner  = make_external_buffer(large_size, &old_probe);
     CHECK(old_owner != NULL);
     struct wd_video_frame_payload_header old_prefix = {0};
-    old_prefix.session_id = 1;
-    old_prefix.content_epoch = 1;
-    old_prefix.codec = WD_VIDEO_CODEC_H265;
-    old_prefix.frame_id = 1;
-    old_prefix.width = 1920;
-    old_prefix.height = 1080;
-    old_prefix.coded_width = 1920;
-    old_prefix.coded_height = 1080;
-    old_prefix.data_size = large_size;
-    CHECK(wd_async_tcp_send_owned_message(old_sender, old_sockets[0], WD_MSG_VIDEO_FRAME,
-                                          &old_prefix, sizeof(old_prefix), old_owner, 0, large_size));
+    old_prefix.session_id                           = 1;
+    old_prefix.content_epoch                        = 1;
+    old_prefix.codec                                = WD_VIDEO_CODEC_H265;
+    old_prefix.frame_id                             = 1;
+    old_prefix.width                                = 1920;
+    old_prefix.height                               = 1080;
+    old_prefix.coded_width                          = 1920;
+    old_prefix.coded_height                         = 1080;
+    old_prefix.data_size                            = large_size;
+    CHECK(wd_async_tcp_send_owned_message(old_sender, old_sockets[0], WD_MSG_VIDEO_FRAME, &old_prefix, sizeof(old_prefix), old_owner, 0,
+                                          large_size));
     wd_buffer_release(old_owner);
     CHECK(old_probe.calls == 0);
 
@@ -432,20 +419,20 @@ static bool test_sender_rotation_isolates_session_state(void) {
     CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, new_sockets) == 0);
 
     struct release_probe new_probe = {0};
-    struct wd_buffer* new_owner = make_external_buffer(64, &new_probe);
+    struct wd_buffer*    new_owner = make_external_buffer(64, &new_probe);
     CHECK(new_owner != NULL);
     struct wd_video_frame_payload_header new_prefix = {0};
-    new_prefix.session_id = 2;
-    new_prefix.content_epoch = 2;
-    new_prefix.codec = WD_VIDEO_CODEC_H265;
-    new_prefix.frame_id = 1;
-    new_prefix.width = 64;
-    new_prefix.height = 64;
-    new_prefix.coded_width = 64;
-    new_prefix.coded_height = 64;
-    new_prefix.data_size = 64;
-    CHECK(wd_async_tcp_send_owned_message(new_sender, new_sockets[0], WD_MSG_VIDEO_FRAME,
-                                          &new_prefix, sizeof(new_prefix), new_owner, 0, 64));
+    new_prefix.session_id                           = 2;
+    new_prefix.content_epoch                        = 2;
+    new_prefix.codec                                = WD_VIDEO_CODEC_H265;
+    new_prefix.frame_id                             = 1;
+    new_prefix.width                                = 64;
+    new_prefix.height                               = 64;
+    new_prefix.coded_width                          = 64;
+    new_prefix.coded_height                         = 64;
+    new_prefix.data_size                            = 64;
+    CHECK(
+        wd_async_tcp_send_owned_message(new_sender, new_sockets[0], WD_MSG_VIDEO_FRAME, &new_prefix, sizeof(new_prefix), new_owner, 0, 64));
     wd_buffer_release(new_owner);
 
     uint8_t wire_header[WD_TCP_HEADER_WIRE_SIZE] = {0};
@@ -479,10 +466,8 @@ int main(void) {
     }
     wd_async_tcp_sender_destroy(probe);
 
-    if (!test_owned_slice_wire_and_lifetime() ||
-        !test_hevc_owned_payload_wire_integrity() ||
-        !test_invalid_ranges_and_overflow_release_temporary_refs() ||
-        !test_drop_unsubmitted_releases_owner() ||
+    if (!test_owned_slice_wire_and_lifetime() || !test_hevc_owned_payload_wire_integrity() ||
+        !test_invalid_ranges_and_overflow_release_temporary_refs() || !test_drop_unsubmitted_releases_owner() ||
         !test_sender_rotation_isolates_session_state())
     {
         return 1;

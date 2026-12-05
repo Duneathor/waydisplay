@@ -6,7 +6,15 @@
 #include <cstdlib>
 #include <limits>
 
-#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL: %s\n", #expr); std::exit(1); } } while (0)
+#define CHECK(expr)                                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(expr))                                                                                                                       \
+        {                                                                                                                                  \
+            std::fprintf(stderr, "FAIL: %s\n", #expr);                                                                                     \
+            std::exit(1);                                                                                                                  \
+        }                                                                                                                                  \
+    } while (0)
 
 int main() {
     CHECK(wd_async_tcp_can_enqueue(10, 10, 20));
@@ -59,12 +67,10 @@ int main() {
         wd_async_tcp_owned_send_plan resumed{};
         CHECK(wd_async_tcp_plan_owned_send(kInlineSize, kPayloadSize, sent_bytes, &resumed));
 
-        const size_t expected_inline_offset = sent_bytes < kInlineSize ? sent_bytes : 0;
-        const size_t expected_inline_size =
-            sent_bytes < kInlineSize ? kInlineSize - sent_bytes : 0;
-        const size_t expected_payload_offset =
-            sent_bytes > kInlineSize ? sent_bytes - kInlineSize : 0;
-        const size_t expected_payload_size = kPayloadSize - expected_payload_offset;
+        const size_t expected_inline_offset  = sent_bytes < kInlineSize ? sent_bytes : 0;
+        const size_t expected_inline_size    = sent_bytes < kInlineSize ? kInlineSize - sent_bytes : 0;
+        const size_t expected_payload_offset = sent_bytes > kInlineSize ? sent_bytes - kInlineSize : 0;
+        const size_t expected_payload_size   = kPayloadSize - expected_payload_offset;
 
         CHECK(resumed.inline_offset == expected_inline_offset);
         CHECK(resumed.inline_size == expected_inline_size);
@@ -73,8 +79,7 @@ int main() {
         CHECK(resumed.inline_size + resumed.payload_size == kTotalSize - sent_bytes);
     }
 
-    CHECK(!wd_async_tcp_plan_owned_send(
-        std::numeric_limits<size_t>::max(), 1, 0, &plan));
+    CHECK(!wd_async_tcp_plan_owned_send(std::numeric_limits<size_t>::max(), 1, 0, &plan));
     CHECK(!wd_async_tcp_plan_owned_send(80, 257, 0, nullptr));
 
     CHECK(wd_async_tcp_submit_result(1) == WD_ASYNC_TCP_SUBMIT_ACCEPTED);

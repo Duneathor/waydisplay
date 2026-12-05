@@ -28,7 +28,7 @@ int main(void) {
     struct in_addr loopback;
     CHECK(inet_pton(AF_INET, "127.0.0.1", &loopback) == 1);
 
-    struct wd_net_listener     first;
+    struct wd_net_listener first;
     wd_net_listener_init(&first);
     enum wd_net_listener_stage stage      = WD_NET_LISTENER_STAGE_NONE;
     int                        error_code = 0;
@@ -47,8 +47,8 @@ int main(void) {
 
     const int first_tcp_fd = first.listen_fd;
     const int first_udp_fd = first.udp_fd;
-    stage = WD_NET_LISTENER_STAGE_NONE;
-    error_code = 0;
+    stage                  = WD_NET_LISTENER_STAGE_NONE;
+    error_code             = 0;
     CHECK(!wd_net_listener_open(&first, 0, &loopback, &stage, &error_code));
     CHECK(error_code == EALREADY);
     CHECK(first.listen_fd == first_tcp_fd && first.udp_fd == first_udp_fd);

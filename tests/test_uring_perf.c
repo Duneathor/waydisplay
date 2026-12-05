@@ -1,7 +1,13 @@
 #include "waydisplay/wd_uring_perf.h"
+
 #include <stdlib.h>
 
-#define CHECK(x) do { if (!(x)) abort(); } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+            abort();                                                                                                                       \
+    } while (0)
 int main(void) {
     struct wd_uring_perf p = {0};
     wd_uring_perf_record(&p.prep, 10, 30);

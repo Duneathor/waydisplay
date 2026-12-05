@@ -1,13 +1,13 @@
-#include "waydisplay/wd_security.h"
-#include "waydisplay/wd_protocol.h"
 #include "../test_check.h"
+#include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_security.h"
 
-#include <openssl/evp.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <stddef.h>
 
 int main(void) {
-    struct wd_security_backend* first = NULL;
+    struct wd_security_backend* first  = NULL;
     struct wd_security_backend* second = NULL;
     WD_TEST_CHECK(wd_security_backend_create(NULL) == WD_SECURITY_BACKEND_INVALID_ARGUMENT);
     wd_security_backend_destroy(NULL);

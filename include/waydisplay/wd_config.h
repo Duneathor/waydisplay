@@ -60,9 +60,9 @@ extern "C" {
 /* Encoded surfaces may be padded beyond the visible output for codec block
  * alignment, but remain within a small, explicit protocol envelope. */
 #define WD_VIDEO_CODED_ALIGNMENT_MAX 64u
-#define WD_MAX_VIDEO_CODED_WIDTH \
+#define WD_MAX_VIDEO_CODED_WIDTH                                                                                                           \
     ((((WD_MAX_RENDER_WIDTH) + WD_VIDEO_CODED_ALIGNMENT_MAX - 1u) / WD_VIDEO_CODED_ALIGNMENT_MAX) * WD_VIDEO_CODED_ALIGNMENT_MAX)
-#define WD_MAX_VIDEO_CODED_HEIGHT \
+#define WD_MAX_VIDEO_CODED_HEIGHT                                                                                                          \
     ((((WD_MAX_RENDER_HEIGHT) + WD_VIDEO_CODED_ALIGNMENT_MAX - 1u) / WD_VIDEO_CODED_ALIGNMENT_MAX) * WD_VIDEO_CODED_ALIGNMENT_MAX)
 
 #define WD_TILE_WIDTH                                     16u
@@ -70,8 +70,8 @@ extern "C" {
 #define WD_SERVER_TILE_COMPRESSION_BENCHMARK_MODE_DEFAULT 0u
 #define WD_ZSTD_LEVEL                                     1 /* Zstd level for tile payloads; higher uses more CPU. */
 
-#define WD_BASE_TILE_WIDTH  16u
-#define WD_BASE_TILE_HEIGHT 16u
+#define WD_BASE_TILE_WIDTH         16u
+#define WD_BASE_TILE_HEIGHT        16u
 #define WD_MAX_RENDER_BASE_TILES_X (((WD_MAX_RENDER_WIDTH) + WD_BASE_TILE_WIDTH - 1u) / WD_BASE_TILE_WIDTH)
 #define WD_MAX_RENDER_BASE_TILES_Y (((WD_MAX_RENDER_HEIGHT) + WD_BASE_TILE_HEIGHT - 1u) / WD_BASE_TILE_HEIGHT)
 #define WD_MAX_RENDER_BASE_TILES   (WD_MAX_RENDER_BASE_TILES_X * WD_MAX_RENDER_BASE_TILES_Y)
@@ -82,47 +82,46 @@ extern "C" {
 
 #define WD_BYTES_PER_PIXEL 4u
 
-
 /* Core network defaults and hard limits.
  * The TCP port is CLI-overridable.  Timeouts bound handshake/send operations;
  * payload and socket-buffer sizes cap memory and datagram behavior.  Probe
  * target/duration control how much traffic is spent estimating link capacity. */
-#define WD_DEFAULT_TCP_PORT              5000u
-#define WD_CLIENT_DEFAULT_UDP_PORT       6000u
-#define WD_TCP_HANDSHAKE_TIMEOUT_MS      3000L
-#define WD_TCP_NEGOTIATION_TIMEOUT_MS    15000L
-#define WD_TCP_NEGOTIATION_POLL_SLICE_MS 100u
-#define WD_TCP_CONNECTED_SEND_TIMEOUT_MS 3000L
-#define WD_TCP_KEEPALIVE_IDLE_SEC        15
-#define WD_TCP_KEEPALIVE_INTERVAL_SEC    5
-#define WD_TCP_KEEPALIVE_PROBES          3
-#define WD_TCP_USER_TIMEOUT_MS           15000
+#define WD_DEFAULT_TCP_PORT                      5000u
+#define WD_CLIENT_DEFAULT_UDP_PORT               6000u
+#define WD_TCP_HANDSHAKE_TIMEOUT_MS              3000L
+#define WD_TCP_NEGOTIATION_TIMEOUT_MS            15000L
+#define WD_TCP_NEGOTIATION_POLL_SLICE_MS         100u
+#define WD_TCP_CONNECTED_SEND_TIMEOUT_MS         3000L
+#define WD_TCP_KEEPALIVE_IDLE_SEC                15
+#define WD_TCP_KEEPALIVE_INTERVAL_SEC            5
+#define WD_TCP_KEEPALIVE_PROBES                  3
+#define WD_TCP_USER_TIMEOUT_MS                   15000
 #define WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS ((uint64_t)WD_TCP_HANDSHAKE_TIMEOUT_MS * WD_NSEC_PER_MSEC)
-#define WD_TCP_FRAME_IDLE_TIMEOUT_NS      (3000ull * WD_NSEC_PER_MSEC)
-#define WD_TCP_FRAME_MAX_LIFETIME_NS      (30000ull * WD_NSEC_PER_MSEC)
-#define WD_TCP_MAX_PAYLOAD_SIZE          (2u * 1024u * 1024u)
-#define WD_UDP_PAYLOAD_TARGET            1400u
-#define WD_UDP_SOCKET_BUFFER_BYTES       (16 * 1024 * 1024)
-#define WD_MIN_PROBED_UDP_PAYLOAD        512u
-#define WD_THROUGHPUT_PROBE_DURATION_MS  1250u
+#define WD_TCP_FRAME_IDLE_TIMEOUT_NS             (3000ull * WD_NSEC_PER_MSEC)
+#define WD_TCP_FRAME_MAX_LIFETIME_NS             (30000ull * WD_NSEC_PER_MSEC)
+#define WD_TCP_MAX_PAYLOAD_SIZE                  (2u * 1024u * 1024u)
+#define WD_UDP_PAYLOAD_TARGET                    1400u
+#define WD_UDP_SOCKET_BUFFER_BYTES               (16 * 1024 * 1024)
+#define WD_MIN_PROBED_UDP_PAYLOAD                512u
+#define WD_THROUGHPUT_PROBE_DURATION_MS          1250u
 
 /* Async I/O ownership, memory, and queue sizing.
  * Ring-entry counts control concurrency.  Pending-byte/packet limits bound
  * retained memory.  Drain limits and sleeps bound shutdown latency.  Raising
  * these values may improve burst tolerance at the cost of memory and longer
  * teardown; lowering them increases backpressure and overflow risk. */
-#define WD_ASYNC_MIN_RING_ENTRIES                 8u
-#define WD_ASYNC_SENDER_DRAIN_LIMIT               250u
-#define WD_ASYNC_SENDER_DRAIN_SLEEP_US            2000u
-#define WD_SERVER_ASYNC_TCP_DEFAULT_PENDING_BYTES (4ull * 1024ull * 1024ull)
-#define WD_SERVER_ASYNC_UDP_PENDING_MULTIPLIER    4u
-#define WD_SERVER_ASYNC_UDP_PENDING_MIN_PACKETS   256u
-#define WD_SERVER_ASYNC_UDP_PENDING_MAX_PACKETS   4096u
-#define WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES (4ull * 1024ull * 1024ull)
-#define WD_CLIENT_ASYNC_UDP_DEFAULT_RING_ENTRIES  512u
-#define WD_CLIENT_ASYNC_UDP_DEFAULT_PACKET_BYTES  65536u
-#define WD_CLIENT_ASYNC_UDP_DEFAULT_DRAIN_BATCH   4096u
-#define WD_CLIENT_ASYNC_UDP_COMPLETION_RESERVE    512u
+#define WD_ASYNC_MIN_RING_ENTRIES                          8u
+#define WD_ASYNC_SENDER_DRAIN_LIMIT                        250u
+#define WD_ASYNC_SENDER_DRAIN_SLEEP_US                     2000u
+#define WD_SERVER_ASYNC_TCP_DEFAULT_PENDING_BYTES          (4ull * 1024ull * 1024ull)
+#define WD_SERVER_ASYNC_UDP_PENDING_MULTIPLIER             4u
+#define WD_SERVER_ASYNC_UDP_PENDING_MIN_PACKETS            256u
+#define WD_SERVER_ASYNC_UDP_PENDING_MAX_PACKETS            4096u
+#define WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES          (4ull * 1024ull * 1024ull)
+#define WD_CLIENT_ASYNC_UDP_DEFAULT_RING_ENTRIES           512u
+#define WD_CLIENT_ASYNC_UDP_DEFAULT_PACKET_BYTES           65536u
+#define WD_CLIENT_ASYNC_UDP_DEFAULT_DRAIN_BATCH            4096u
+#define WD_CLIENT_ASYNC_UDP_COMPLETION_RESERVE             512u
 #define WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES       512u
 #define WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_PAYLOAD_BYTES (16ull * 1024ull * 1024ull)
 #define WD_CLIENT_TILE_REASSEMBLY_MAX_RECYCLED_ENTRIES     64u
@@ -143,18 +142,18 @@ extern "C" {
 #define WD_CLIENT_UDP_RECV_SLACK_BYTES            512u
 #define WD_CLIENT_INPUT_TIMESTAMP_HISTORY_ENTRIES 256u
 #define WD_NET_LISTEN_BACKLOG                     16
-#define WD_NET_PENDING_CONNECTIONS               16u
-#define WD_NET_PENDING_PER_SOURCE                4u
-#define WD_NET_ADMISSION_ACCEPT_BUDGET           16u
-#define WD_NET_ADMISSION_ACCEPT_RETRY_NS         (100ull * WD_NSEC_PER_MSEC)
+#define WD_NET_PENDING_CONNECTIONS                16u
+#define WD_NET_PENDING_PER_SOURCE                 4u
+#define WD_NET_ADMISSION_ACCEPT_BUDGET            16u
+#define WD_NET_ADMISSION_ACCEPT_RETRY_NS          (100ull * WD_NSEC_PER_MSEC)
 
 /* Session establishment, probe, gap, and repair deadlines. */
-#define WD_NET_AUX_CONNECT_BASE_NS           (1000ull * WD_NSEC_PER_MSEC)
-#define WD_NET_AUX_CONNECT_MIN_NS            (3000ull * WD_NSEC_PER_MSEC)
-#define WD_NET_AUX_CONNECT_MAX_NS            (8000ull * WD_NSEC_PER_MSEC)
-#define WD_NET_AUX_CONNECT_RTT_MULTIPLIER    8u
-#define WD_NET_AUX_ACCEPT_MARGIN_NS          (500ull * WD_NSEC_PER_MSEC)
-#define WD_NET_AUX_ACCEPT_RTT_MULTIPLIER     2u
+#define WD_NET_AUX_CONNECT_BASE_NS            (1000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_MIN_NS             (3000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_MAX_NS             (8000ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_CONNECT_RTT_MULTIPLIER     8u
+#define WD_NET_AUX_ACCEPT_MARGIN_NS           (500ull * WD_NSEC_PER_MSEC)
+#define WD_NET_AUX_ACCEPT_RTT_MULTIPLIER      2u
 #define WD_NET_MTU_PROBE_CLIENT_DEADLINE_NS   (500ull * WD_NSEC_PER_MSEC)
 #define WD_NET_THROUGHPUT_DEADLINE_PADDING_MS 500u
 #define WD_NET_PROBE_STARTUP_DELAY_MS         10u
@@ -162,101 +161,101 @@ extern "C" {
 #define WD_NET_LINK_PROBE_COUNT               8u
 #define WD_NET_CLIENT_GAP_GRACE_NS            (50ull * WD_NSEC_PER_MSEC)
 #define WD_NET_CLIENT_REPAIR_RETRY_MIN_NS     (10ull * WD_NSEC_PER_MSEC)
-#define WD_SERVER_CONNECTION_RANDOM_ATTEMPTS   8u
+#define WD_SERVER_CONNECTION_RANDOM_ATTEMPTS  8u
 
 /* Optional security policy (security protocol v1; see docs/security/specification.md).
  * These are local build-time defaults and ceilings, not wire identifiers.
  * Security mode and identity/trust selection are connection-specific; do not
  * expose these tuning knobs through CLI or environment aliases. The security
  * module is not enabled by defining these values. */
-#define WD_SECURITY_IDENTITY_VALIDITY_DAYS          365u
-#define WD_SECURITY_IDENTITY_MAX_FILE_BYTES         (64u * 1024u)
-#define WD_SECURITY_DEFAULT_REQUIRED                 0u
-#define WD_SECURITY_PASSWORD_MAX_BYTES               1024u
-#define WD_SECURITY_ARGON2_MEMORY_KIB                65536u
-#define WD_SECURITY_ARGON2_ITERATIONS                3u
-#define WD_SECURITY_ARGON2_PARALLELISM               4u
-#define WD_SECURITY_ARGON2_MAX_MEMORY_KIB            262144u
-#define WD_SECURITY_ARGON2_MAX_ITERATIONS            10u
-#define WD_SECURITY_ARGON2_MAX_LANES                 16u
-#define WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES       256u
-#define WD_SECURITY_AUTH_WORKERS                    2u
-#define WD_SECURITY_AUTH_PENDING_ENTRIES            4u
-#define WD_SECURITY_PENDING_CONNECTIONS             WD_NET_PENDING_CONNECTIONS
-#define WD_SECURITY_PENDING_PER_SOURCE              WD_NET_PENDING_PER_SOURCE
-#define WD_SECURITY_AUTH_SOURCE_BURST               4u
-#define WD_SECURITY_AUTH_GLOBAL_BURST               16u
-#define WD_SECURITY_AUTH_SOURCE_REFILL_MS           5000u
-#define WD_SECURITY_AUTH_GLOBAL_REFILL_MS           1000u
-#define WD_SECURITY_AUTH_RATE_TABLE_ENTRIES         1024u
-#define WD_SECURITY_RUNTIME_PROBE_BATCH             32u
-#define WD_SECURITY_RUNTIME_POLL_MS                 5u
-#define WD_SECURITY_CONNECT_TIMEOUT_MS              10000u
-#define WD_SECURITY_HANDSHAKE_TIMEOUT_MS            10000u
-#define WD_SECURITY_AUTH_TIMEOUT_MS                 15000u
-#define WD_SECURITY_BIND_TIMEOUT_MS                 10000u
-#define WD_SECURITY_NEGOTIATION_TIMEOUT_MS          30000u
-#define WD_SECURITY_TCP_IO_CHUNK_BYTES             (32u * 1024u)
-#define WD_SECURITY_TLS_PENDING_BYTES               (256u * 1024u)
-#define WD_SECURITY_PATH_TIMEOUT_MS                 5000u
-#define WD_SECURITY_PATH_RETRY_MS                   1000u
-#define WD_SECURITY_PATH_MAX_ATTEMPTS               3u
-#define WD_SECURITY_REPLAY_MIN_PACKETS              1024u
-#define WD_SECURITY_REPLAY_DEFAULT_PACKETS          65536u
-#define WD_SECURITY_REPLAY_MAX_PACKETS              1048576u
-#define WD_SECURITY_REPLAY_REORDER_MS               250u
-#define WD_SECURITY_REPLAY_MARGIN                   2u
-#define WD_SECURITY_UDP_REKEY_SOFT_PACKETS          (1ull << 21)
-#define WD_SECURITY_UDP_REKEY_HARD_PACKETS          (1ull << 22)
-#define WD_SECURITY_UDP_REKEY_SOFT_BYTES            (1ull << 33)
-#define WD_SECURITY_UDP_REKEY_HARD_BYTES            (1ull << 34)
-#define WD_SECURITY_UDP_REKEY_SOFT_BLOCKS            (1ull << 29)
-#define WD_SECURITY_UDP_REKEY_HARD_BLOCKS            (1ull << 30)
-#define WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS      (1ull << 18)
-#define WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS       3300u
-#define WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS       3600u
-#define WD_SECURITY_UDP_REKEY_TIMEOUT_MS            10000u
-#define WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS      1000u
-#define WD_SECURITY_TLS_REKEY_SOFT_RECORDS          (1ull << 22)
-#define WD_SECURITY_TLS_REKEY_HARD_RECORDS          (1ull << 23)
-#define WD_SECURITY_TLS_REKEY_TIMEOUT_MS            10000u
+#define WD_SECURITY_IDENTITY_VALIDITY_DAYS      365u
+#define WD_SECURITY_IDENTITY_MAX_FILE_BYTES     (64u * 1024u)
+#define WD_SECURITY_DEFAULT_REQUIRED            0u
+#define WD_SECURITY_PASSWORD_MAX_BYTES          1024u
+#define WD_SECURITY_ARGON2_MEMORY_KIB           65536u
+#define WD_SECURITY_ARGON2_ITERATIONS           3u
+#define WD_SECURITY_ARGON2_PARALLELISM          4u
+#define WD_SECURITY_ARGON2_MAX_MEMORY_KIB       262144u
+#define WD_SECURITY_ARGON2_MAX_ITERATIONS       10u
+#define WD_SECURITY_ARGON2_MAX_LANES            16u
+#define WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES   256u
+#define WD_SECURITY_AUTH_WORKERS                2u
+#define WD_SECURITY_AUTH_PENDING_ENTRIES        4u
+#define WD_SECURITY_PENDING_CONNECTIONS         WD_NET_PENDING_CONNECTIONS
+#define WD_SECURITY_PENDING_PER_SOURCE          WD_NET_PENDING_PER_SOURCE
+#define WD_SECURITY_AUTH_SOURCE_BURST           4u
+#define WD_SECURITY_AUTH_GLOBAL_BURST           16u
+#define WD_SECURITY_AUTH_SOURCE_REFILL_MS       5000u
+#define WD_SECURITY_AUTH_GLOBAL_REFILL_MS       1000u
+#define WD_SECURITY_AUTH_RATE_TABLE_ENTRIES     1024u
+#define WD_SECURITY_RUNTIME_PROBE_BATCH         32u
+#define WD_SECURITY_RUNTIME_POLL_MS             5u
+#define WD_SECURITY_CONNECT_TIMEOUT_MS          10000u
+#define WD_SECURITY_HANDSHAKE_TIMEOUT_MS        10000u
+#define WD_SECURITY_AUTH_TIMEOUT_MS             15000u
+#define WD_SECURITY_BIND_TIMEOUT_MS             10000u
+#define WD_SECURITY_NEGOTIATION_TIMEOUT_MS      30000u
+#define WD_SECURITY_TCP_IO_CHUNK_BYTES          (32u * 1024u)
+#define WD_SECURITY_TLS_PENDING_BYTES           (256u * 1024u)
+#define WD_SECURITY_PATH_TIMEOUT_MS             5000u
+#define WD_SECURITY_PATH_RETRY_MS               1000u
+#define WD_SECURITY_PATH_MAX_ATTEMPTS           3u
+#define WD_SECURITY_REPLAY_MIN_PACKETS          1024u
+#define WD_SECURITY_REPLAY_DEFAULT_PACKETS      65536u
+#define WD_SECURITY_REPLAY_MAX_PACKETS          1048576u
+#define WD_SECURITY_REPLAY_REORDER_MS           250u
+#define WD_SECURITY_REPLAY_MARGIN               2u
+#define WD_SECURITY_UDP_REKEY_SOFT_PACKETS      (1ull << 21)
+#define WD_SECURITY_UDP_REKEY_HARD_PACKETS      (1ull << 22)
+#define WD_SECURITY_UDP_REKEY_SOFT_BYTES        (1ull << 33)
+#define WD_SECURITY_UDP_REKEY_HARD_BYTES        (1ull << 34)
+#define WD_SECURITY_UDP_REKEY_SOFT_BLOCKS       (1ull << 29)
+#define WD_SECURITY_UDP_REKEY_HARD_BLOCKS       (1ull << 30)
+#define WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS  (1ull << 18)
+#define WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS  3300u
+#define WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS  3600u
+#define WD_SECURITY_UDP_REKEY_TIMEOUT_MS        10000u
+#define WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS 1000u
+#define WD_SECURITY_TLS_REKEY_SOFT_RECORDS      (1ull << 22)
+#define WD_SECURITY_TLS_REKEY_HARD_RECORDS      (1ull << 23)
+#define WD_SECURITY_TLS_REKEY_TIMEOUT_MS        10000u
 /* Reserve a conservative upper bound on record headers one SSL call can
  * process from the fixed BIO pair plus OpenSSL record staging (read-ahead off).
  * Count even impossible five-byte records for the bound, not just valid TLS. */
-#define WD_SECURITY_TLS_REKEY_RECORD_RESERVE         (WD_SECURITY_TLS_PENDING_BYTES / 5u + 16384u)
+#define WD_SECURITY_TLS_REKEY_RECORD_RESERVE (WD_SECURITY_TLS_PENDING_BYTES / 5u + 16384u)
 
 /* Offline production performance harness defaults; not runtime deadlines. */
-#define WD_PERF_WARMUP_SECONDS       5u
-#define WD_PERF_MEASURE_SECONDS      30u
-#define WD_PERF_REPEATS              5u
-#define WD_PERF_MEDIA_SECONDS        300u
-#define WD_PERF_MEDIA_DRAIN_SECONDS  5u
-#define WD_PERF_VIDEO_FRAME_BYTES    (128u * 1024u)
-#define WD_PERF_AUDIO_PACKET_BYTES   256u
-#define WD_PERF_SOAK_SECONDS         1800u
-#define WD_PERF_MAX_SECONDS          3600u
-#define WD_PERF_MAX_REPEATS          100u
-#define WD_PERF_SAMPLE_INTERVAL      128u
-#define WD_PERF_LATENCY_BUCKETS       4096u
-#define WD_PERF_LATENCY_BUCKET_NS     1000u
-#define WD_PERF_UDP_PAYLOAD_BYTES     1168u
-#define WD_PERF_TRANSPORT_RING       256u
-#define WD_PERF_TRANSPORT_BATCH      64u
-#define WD_PERF_TRANSPORT_SOCKET_BYTES (1024u * 1024u)
+#define WD_PERF_WARMUP_SECONDS             5u
+#define WD_PERF_MEASURE_SECONDS            30u
+#define WD_PERF_REPEATS                    5u
+#define WD_PERF_MEDIA_SECONDS              300u
+#define WD_PERF_MEDIA_DRAIN_SECONDS        5u
+#define WD_PERF_VIDEO_FRAME_BYTES          (128u * 1024u)
+#define WD_PERF_AUDIO_PACKET_BYTES         256u
+#define WD_PERF_SOAK_SECONDS               1800u
+#define WD_PERF_MAX_SECONDS                3600u
+#define WD_PERF_MAX_REPEATS                100u
+#define WD_PERF_SAMPLE_INTERVAL            128u
+#define WD_PERF_LATENCY_BUCKETS            4096u
+#define WD_PERF_LATENCY_BUCKET_NS          1000u
+#define WD_PERF_UDP_PAYLOAD_BYTES          1168u
+#define WD_PERF_TRANSPORT_RING             256u
+#define WD_PERF_TRANSPORT_BATCH            64u
+#define WD_PERF_TRANSPORT_SOCKET_BYTES     (1024u * 1024u)
 #define WD_PERF_TRANSPORT_BATCH_TIMEOUT_MS 1000u
-#define WD_PERF_TRANSPORT_RX_GRACE_MS 10u
-#define WD_PERF_WORKLOAD_SEED        0x57445045u
+#define WD_PERF_TRANSPORT_RX_GRACE_MS      10u
+#define WD_PERF_WORKLOAD_SEED              0x57445045u
 
 /* Offline security benchmark defaults only; never used for runtime policy. */
-#define WD_SECURITY_BENCH_DEFAULT_WORKERS             1u
-#define WD_SECURITY_BENCH_MAX_WORKERS                 8u
-#define WD_SECURITY_BENCH_DEFAULT_PACKETS            32768u
-#define WD_SECURITY_BENCH_MAX_PACKETS                250000u
-#define WD_SECURITY_BENCH_WARMUP_PACKETS              1024u
-#define WD_SECURITY_BENCH_DEFAULT_REPEATS             3u
-#define WD_SECURITY_BENCH_MAX_REPEATS                 10u
-#define WD_SECURITY_BENCH_SAMPLE_INTERVAL             128u
-#define WD_SECURITY_BENCH_WORKING_SET_BYTES           (4u * 1024u * 1024u)
+#define WD_SECURITY_BENCH_DEFAULT_WORKERS   1u
+#define WD_SECURITY_BENCH_MAX_WORKERS       8u
+#define WD_SECURITY_BENCH_DEFAULT_PACKETS   32768u
+#define WD_SECURITY_BENCH_MAX_PACKETS       250000u
+#define WD_SECURITY_BENCH_WARMUP_PACKETS    1024u
+#define WD_SECURITY_BENCH_DEFAULT_REPEATS   3u
+#define WD_SECURITY_BENCH_MAX_REPEATS       10u
+#define WD_SECURITY_BENCH_SAMPLE_INTERVAL   128u
+#define WD_SECURITY_BENCH_WORKING_SET_BYTES (4u * 1024u * 1024u)
 
 /* IPv4 path-MTU discovery policy.
  * *_BYTES values are link MTU candidates; *_PAYLOAD_* values are conservative
@@ -340,16 +339,16 @@ extern "C" {
 /* Client-side link estimators.  Numerator/denominator pairs are EWMA
  * retention weights; deviation and jitter multipliers add conservative
  * headroom without changing protocol timers. */
-#define WD_CLIENT_TILE_REASSEMBLY_TIMEOUT_SLACK_NS                 (50ull * WD_NSEC_PER_MSEC)
-#define WD_CLIENT_TILE_REASSEMBLY_EWMA_OLD_NUMERATOR               7u
-#define WD_CLIENT_TILE_REASSEMBLY_EWMA_DENOMINATOR                 8u
-#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_OLD_NUMERATOR          3u
-#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR            4u
-#define WD_CLIENT_TILE_REASSEMBLY_INITIAL_DEVIATION_DIVISOR        2u
-#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_MULTIPLIER             2u
-#define WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT               75u
-#define WD_CLIENT_RETRANSMIT_JITTER_INITIAL_DEVIATION_DIVISOR      4u
-#define WD_CLIENT_RETRANSMIT_JITTER_STDDEV_MULTIPLIER              2u
+#define WD_CLIENT_TILE_REASSEMBLY_TIMEOUT_SLACK_NS            (50ull * WD_NSEC_PER_MSEC)
+#define WD_CLIENT_TILE_REASSEMBLY_EWMA_OLD_NUMERATOR          7u
+#define WD_CLIENT_TILE_REASSEMBLY_EWMA_DENOMINATOR            8u
+#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_OLD_NUMERATOR     3u
+#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR       4u
+#define WD_CLIENT_TILE_REASSEMBLY_INITIAL_DEVIATION_DIVISOR   2u
+#define WD_CLIENT_TILE_REASSEMBLY_DEVIATION_MULTIPLIER        2u
+#define WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT          75u
+#define WD_CLIENT_RETRANSMIT_JITTER_INITIAL_DEVIATION_DIVISOR 4u
+#define WD_CLIENT_RETRANSMIT_JITTER_STDDEV_MULTIPLIER         2u
 
 /* Audio and automatic-video product policy.
  * Audio values define the negotiated product defaults.  Video dirty coverage
@@ -385,35 +384,35 @@ extern "C" {
 #define WD_AUDIO_TX_RING_ENTRIES                    64u
 #define WD_AUDIO_TX_DRAIN_POLLS                     20u
 #define WD_AUDIO_TX_DRAIN_SLEEP_US                  1000u
-#define WD_CLIENT_AUDIO_DECODE_QUEUE_CAPACITY        32u
-#define WD_AUDIO_CAPTURE_CONNECT_TIMEOUT_SECONDS     3u
-#define WD_AUDIO_CAPTURE_PARAM_BUFFER_BYTES          1024u
-#define WD_AUDIO_CAPTURE_CHANNEL_TEXT_BYTES          8u
-#define WD_AUDIO_CAPTURE_RATE_TEXT_BYTES             16u
-#define WD_AUDIO_CAPTURE_NODE_RATE_TEXT_BYTES        24u
-#define WD_AUDIO_ROUTING_SINK_MAX                    96u
-#define WD_AUDIO_ROUTING_TARGET_MAX                  96u
-#define WD_AUDIO_ROUTING_SCOPE_MAX                   64u
-#define WD_AUDIO_ROUTING_PULSE_PROPS_MAX             256u
-#define WD_AUDIO_ROUTING_PIPEWIRE_PROPS_MAX          512u
-#define WD_AUDIO_ENCODER_ENABLE_VBR                   1
-#define WD_AUDIO_ENCODER_ENABLE_DTX                   0
-#define WD_AUDIO_ENCODER_ENABLE_INBAND_FEC            0
-#define WD_AUDIO_ENCODER_SIGNAL_MODE                  1u /* 0=auto, 1=music, 2=voice. */
+#define WD_CLIENT_AUDIO_DECODE_QUEUE_CAPACITY       32u
+#define WD_AUDIO_CAPTURE_CONNECT_TIMEOUT_SECONDS    3u
+#define WD_AUDIO_CAPTURE_PARAM_BUFFER_BYTES         1024u
+#define WD_AUDIO_CAPTURE_CHANNEL_TEXT_BYTES         8u
+#define WD_AUDIO_CAPTURE_RATE_TEXT_BYTES            16u
+#define WD_AUDIO_CAPTURE_NODE_RATE_TEXT_BYTES       24u
+#define WD_AUDIO_ROUTING_SINK_MAX                   96u
+#define WD_AUDIO_ROUTING_TARGET_MAX                 96u
+#define WD_AUDIO_ROUTING_SCOPE_MAX                  64u
+#define WD_AUDIO_ROUTING_PULSE_PROPS_MAX            256u
+#define WD_AUDIO_ROUTING_PIPEWIRE_PROPS_MAX         512u
+#define WD_AUDIO_ENCODER_ENABLE_VBR                 1
+#define WD_AUDIO_ENCODER_ENABLE_DTX                 0
+#define WD_AUDIO_ENCODER_ENABLE_INBAND_FEC          0
+#define WD_AUDIO_ENCODER_SIGNAL_MODE                1u /* 0=auto, 1=music, 2=voice. */
 /* Presentation should be near the audio playhead, not inside a 120 ms
  * window. Allow a little more late slack for render/vsync scheduling. */
-#define WD_CLIENT_VIDEO_AUDIO_EARLY_MS              15u
-#define WD_CLIENT_VIDEO_AUDIO_LATE_MS               30u
-#define WD_CLIENT_VIDEO_AUDIO_MAX_RETRY_MS          20u
-#define WD_CLIENT_AUDIO_LATE_PACKET_MS              120u
+#define WD_CLIENT_VIDEO_AUDIO_EARLY_MS     15u
+#define WD_CLIENT_VIDEO_AUDIO_LATE_MS      30u
+#define WD_CLIENT_VIDEO_AUDIO_MAX_RETRY_MS 20u
+#define WD_CLIENT_AUDIO_LATE_PACKET_MS     120u
 
 /* Clipboard and primary-selection capture.
  * INITIAL_BYTES is the first allocation for asynchronous reads; TIMEOUT_MS
  * prevents a selection owner from holding compositor resources indefinitely.
  * Protocol payload limits remain in wd_protocol.h. */
-#define WD_SELECTION_CAPTURE_INITIAL_BYTES 65536u
-#define WD_SELECTION_CAPTURE_TIMEOUT_MS    2000u
-#define WD_SELECTION_DELIVERY_TIMEOUT_MS   2000u
+#define WD_SELECTION_CAPTURE_INITIAL_BYTES     65536u
+#define WD_SELECTION_CAPTURE_TIMEOUT_MS        2000u
+#define WD_SELECTION_DELIVERY_TIMEOUT_MS       2000u
 #define WD_SELECTION_CAPTURE_GROWTH_MULTIPLIER 2u
 
 /* Encoder implementation policy.
@@ -427,36 +426,36 @@ extern "C" {
 #define WD_VIDEO_ENCODER_VAAPI_PROBE_BITRATE_KIB 2048u
 #define WD_VIDEO_ENCODER_VAAPI_FRAME_POOL_SIZE   8u
 #define WD_VIDEO_ENCODER_VAAPI_ASYNC_DEPTH       "1"
-#define WD_VIDEO_ENCODER_VAAPI_PROBE_WIDTH        256u
-#define WD_VIDEO_ENCODER_VAAPI_PROBE_HEIGHT       256u
-#define WD_VIDEO_ENCODER_FFMPEG_FRAME_ALIGNMENT   32u
-#define WD_VIDEO_ENCODER_MAX_B_FRAMES             0u
-#define WD_VIDEO_ENCODER_SOFTWARE_PRESET           "ultrafast"
-#define WD_VIDEO_ENCODER_SOFTWARE_TUNE             "zerolatency"
-#define WD_VIDEO_ENCODER_FORCE_IDR_OPTION          "1"
-#define WD_VIDEO_ENCODER_H264_PRIVATE_PARAMS       "repeat-headers=1:sliced-threads=1"
-#define WD_VIDEO_ENCODER_H265_PRIVATE_PARAMS       "repeat-headers=1:log-level=warning:pools=none:frame-threads=1"
-#define WD_VIDEO_SCALER_USE_FAST_BILINEAR          1
-#define WD_CLIENT_VIDEO_DECODER_THREADS            1u
+#define WD_VIDEO_ENCODER_VAAPI_PROBE_WIDTH       256u
+#define WD_VIDEO_ENCODER_VAAPI_PROBE_HEIGHT      256u
+#define WD_VIDEO_ENCODER_FFMPEG_FRAME_ALIGNMENT  32u
+#define WD_VIDEO_ENCODER_MAX_B_FRAMES            0u
+#define WD_VIDEO_ENCODER_SOFTWARE_PRESET         "ultrafast"
+#define WD_VIDEO_ENCODER_SOFTWARE_TUNE           "zerolatency"
+#define WD_VIDEO_ENCODER_FORCE_IDR_OPTION        "1"
+#define WD_VIDEO_ENCODER_H264_PRIVATE_PARAMS     "repeat-headers=1:sliced-threads=1"
+#define WD_VIDEO_ENCODER_H265_PRIVATE_PARAMS     "repeat-headers=1:log-level=warning:pools=none:frame-threads=1"
+#define WD_VIDEO_SCALER_USE_FAST_BILINEAR        1
+#define WD_CLIENT_VIDEO_DECODER_THREADS          1u
 
 /* Client request defaults and top-level stream budgets.
  * FPS and adaptive UDP rate bounds constrain client requests.  Throughput safety
  * reserves link headroom.  Video bitrate 0 in a request means derive from the
  * link; WD_VIDEO_DEFAULT_* is the fallback when a fixed estimate is required.
  * Hardware-decode values are enum-compatible client policy modes. */
-#define WD_DEFAULT_SESSION_FPS                       60u
-#define WD_MAX_SESSION_FPS                        240u
-#define WD_STREAM_TOKEN_BURST_DIVISOR                4u
-#define WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND  (1024ull * 1024ull)
-#define WD_UDP_RATE_MIN_BYTES_PER_SECOND      (25ull * 1024ull)
-#define WD_UDP_RATE_MAX_BYTES_PER_SECOND      (1000ull * 1024ull * 1024ull * 1024ull)
-#define WD_UDP_THROUGHPUT_SAFETY_PERCENT      85u
-#define WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND      8192u
-#define WD_VIDEO_DERIVED_BITRATE_MAX_KIB_PER_SECOND  100000u
-#define WD_CLIENT_VIDEO_DECODER_AUTO      0u
-#define WD_CLIENT_VIDEO_DECODER_SOFTWARE  1u
-#define WD_CLIENT_VIDEO_DECODER_VAAPI     2u
-#define WD_CLIENT_VIDEO_DECODER_OFF       3u
+#define WD_DEFAULT_SESSION_FPS                      60u
+#define WD_MAX_SESSION_FPS                          240u
+#define WD_STREAM_TOKEN_BURST_DIVISOR               4u
+#define WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND        (1024ull * 1024ull)
+#define WD_UDP_RATE_MIN_BYTES_PER_SECOND            (25ull * 1024ull)
+#define WD_UDP_RATE_MAX_BYTES_PER_SECOND            (1000ull * 1024ull * 1024ull * 1024ull)
+#define WD_UDP_THROUGHPUT_SAFETY_PERCENT            85u
+#define WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND     8192u
+#define WD_VIDEO_DERIVED_BITRATE_MAX_KIB_PER_SECOND 100000u
+#define WD_CLIENT_VIDEO_DECODER_AUTO                0u
+#define WD_CLIENT_VIDEO_DECODER_SOFTWARE            1u
+#define WD_CLIENT_VIDEO_DECODER_VAAPI               2u
+#define WD_CLIENT_VIDEO_DECODER_OFF                 3u
 
 /* Stream adaptation and link-health policy.
  * Loss/pressure streaks reduce rate or FPS; sustained good periods increase
@@ -496,32 +495,32 @@ extern "C" {
 #define WD_STREAM_DIRTY_REGION_STARVATION_NS           (100ull * WD_NSEC_PER_MSEC)
 #define WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_BYTES   64u
 #define WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT 3u
-#define WD_STREAM_TILE_PREDICTOR_MIN_SAMPLES             4u
-#define WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT     125u
-#define WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL            8u
-#define WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR        1u
-#define WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR          4u
+#define WD_STREAM_TILE_PREDICTOR_MIN_SAMPLES           4u
+#define WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT   125u
+#define WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL        8u
+#define WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR    1u
+#define WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR      4u
 #define WD_STREAM_VIDEO_CLIENT_FAILURE_SECONDS         4u
-#define WD_STREAM_VIDEO_RECOVERY_TIMEOUT_SECONDS        4u
-#define WD_STREAM_VIDEO_RECOVERY_MAX_ATTEMPTS           3u
-#define WD_STREAM_VIDEO_DECODE_HEADROOM_PERCENT          85u
-#define WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR         1u
-#define WD_STREAM_VIDEO_DECODE_EWMA_DENOMINATOR           4u
-#define WD_STREAM_VIDEO_FPS_DEADBAND                       3u
-#define WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT         90u
-#define WD_STREAM_VIDEO_FPS_INCREASE_STEP                  3u
-#define WD_STREAM_VIDEO_FPS_GOOD_SECONDS_TO_INCREASE      15u
+#define WD_STREAM_VIDEO_RECOVERY_TIMEOUT_SECONDS       4u
+#define WD_STREAM_VIDEO_RECOVERY_MAX_ATTEMPTS          3u
+#define WD_STREAM_VIDEO_DECODE_HEADROOM_PERCENT        85u
+#define WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR      1u
+#define WD_STREAM_VIDEO_DECODE_EWMA_DENOMINATOR        4u
+#define WD_STREAM_VIDEO_FPS_DEADBAND                   3u
+#define WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT      90u
+#define WD_STREAM_VIDEO_FPS_INCREASE_STEP              3u
+#define WD_STREAM_VIDEO_FPS_GOOD_SECONDS_TO_INCREASE   15u
 
 /* Connection-level bandwidth allocations. Percentages are nominal class
  * budgets derived from the safe throughput probe. Audio and control are
  * protected classes; unused capacity remains safety headroom unless a later
  * scheduler explicitly lends it to media. */
-#define WD_BANDWIDTH_VIDEO_PERCENT                    75u
+#define WD_BANDWIDTH_VIDEO_PERCENT                     75u
 #define WD_BANDWIDTH_TILE_FRESH_PERCENT                70u
-#define WD_BANDWIDTH_TILE_REPAIR_PERCENT                5u
+#define WD_BANDWIDTH_TILE_REPAIR_PERCENT               5u
 #define WD_BANDWIDTH_AUDIO_PERCENT                     10u
 #define WD_BANDWIDTH_CONTROL_PERCENT                   10u
-#define WD_BANDWIDTH_OVERHEAD_PERCENT                   5u
+#define WD_BANDWIDTH_OVERHEAD_PERCENT                  5u
 #define WD_BANDWIDTH_AUDIO_TRANSPORT_ALLOWANCE_PERCENT 20u
 
 /* Supported wire-tile ladder, largest to base.  Keep endpoints aligned with
@@ -572,7 +571,7 @@ extern "C" {
  * choose dirty rectangles versus bounding/full uploads.  Decoder queue
  * capacities are ordered metadata >= decoded >= present.  Context-menu and
  * wheel values are local UI geometry, not protocol policy. */
-#define WD_CLIENT_DEFAULT_SESSION_FPS               WD_DEFAULT_SESSION_FPS
+#define WD_CLIENT_DEFAULT_SESSION_FPS              WD_DEFAULT_SESSION_FPS
 #define WD_CLIENT_RESIZE_DEBOUNCE_NS               150000000ull
 #define WD_CLIENT_FRAME_DELAY_MS                   8
 #define WD_CLIENT_AUDIO_VIDEO_STARTUP_HOLD_MAX_MS  1000u
@@ -585,8 +584,8 @@ extern "C" {
 /* Render-cost calibration.  Fixed call costs are nanoseconds; per-pixel cost
  * uses Q16 fixed point and an EWMA with clamped samples. */
 #define WD_CLIENT_RENDER_COST_MIN_SAMPLES           4u
-#define WD_CLIENT_RENDER_DEFAULT_PIXEL_COST_Q16      (1ull << 16u)
-#define WD_CLIENT_RENDER_DEFAULT_SNAPSHOT_COST_Q16   (1ull << 16u)
+#define WD_CLIENT_RENDER_DEFAULT_PIXEL_COST_Q16     (1ull << 16u)
+#define WD_CLIENT_RENDER_DEFAULT_SNAPSHOT_COST_Q16  (1ull << 16u)
 #define WD_CLIENT_TEXTURE_UPDATE_CALL_COST_NS       16384ull
 #define WD_CLIENT_TEXTURE_LOCK_CALL_COST_NS         131072ull
 #define WD_CLIENT_RENDER_COST_EWMA_OLD_NUMERATOR    7u
@@ -598,46 +597,46 @@ extern "C" {
 #define WD_CLIENT_BOUNDS_UPLOAD_MIN_SAVINGS_PERCENT 15u
 #define WD_CLIENT_FULL_UPLOAD_MIN_SAVINGS_PERCENT   20u
 /* Client window, framebuffer, decoder, and local UI bounds. */
-#define WD_CLIENT_MIN_WINDOW_WIDTH              256
-#define WD_CLIENT_MIN_WINDOW_HEIGHT             256
-#define WD_CLIENT_MAX_FRAMEBUFFER_BYTES         (512ull * 1024ull * 1024ull)
-#define WD_CLIENT_VIDEO_METADATA_QUEUE_CAPACITY 64u
+#define WD_CLIENT_MIN_WINDOW_WIDTH                  256
+#define WD_CLIENT_MIN_WINDOW_HEIGHT                 256
+#define WD_CLIENT_MAX_FRAMEBUFFER_BYTES             (512ull * 1024ull * 1024ull)
+#define WD_CLIENT_VIDEO_METADATA_QUEUE_CAPACITY     64u
 #define WD_CLIENT_VIDEO_DECODE_INPUT_QUEUE_CAPACITY 4u
-#define WD_CLIENT_VIDEO_DECODED_QUEUE_CAPACITY  8u
-#define WD_CLIENT_VIDEO_PRESENT_QUEUE_CAPACITY  6u
-#define WD_CLIENT_WHEEL_AXIS_STEP               60
-#define WD_CLIENT_CONTEXT_MENU_PADDING_X        8
-#define WD_CLIENT_CONTEXT_MENU_PADDING_Y        7
-#define WD_CLIENT_CONTEXT_MENU_ITEM_HEIGHT      20
-#define WD_CLIENT_CONTEXT_MENU_WIDTH            184
-#define WD_CLIENT_CONTEXT_MENU_TEXT_SCALE       1
-#define WD_CLIENT_CONTEXT_MENU_TEXT_X           8
-#define WD_CLIENT_CONTEXT_MENU_TEXT_Y           6
-#define WD_CLIENT_FRAMEBUFFER_CLEAR_XRGB         0xff202020u
-#define WD_CLIENT_CONTEXT_MENU_SHADOW_OFFSET_PX  5
-#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_R    242u
-#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_G    242u
-#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_B    242u
-#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_R   135u
-#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_G   135u
-#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_B   135u
-#define WD_CLIENT_CONTEXT_MENU_SHADOW_ALPHA      150u
-#define WD_CLIENT_CONTEXT_MENU_BG_R              26u
-#define WD_CLIENT_CONTEXT_MENU_BG_G              29u
-#define WD_CLIENT_CONTEXT_MENU_BG_B              33u
-#define WD_CLIENT_CONTEXT_MENU_BG_ALPHA          248u
-#define WD_CLIENT_CONTEXT_MENU_BORDER_R          72u
-#define WD_CLIENT_CONTEXT_MENU_BORDER_G          78u
-#define WD_CLIENT_CONTEXT_MENU_BORDER_B          86u
-#define WD_CLIENT_CONTEXT_MENU_INNER_R           43u
-#define WD_CLIENT_CONTEXT_MENU_INNER_G           47u
-#define WD_CLIENT_CONTEXT_MENU_INNER_B           53u
-#define WD_CLIENT_CONTEXT_MENU_HOVER_R           56u
-#define WD_CLIENT_CONTEXT_MENU_HOVER_G           116u
-#define WD_CLIENT_CONTEXT_MENU_HOVER_B           186u
-#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_R       66u
-#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_G       70u
-#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_B       76u
+#define WD_CLIENT_VIDEO_DECODED_QUEUE_CAPACITY      8u
+#define WD_CLIENT_VIDEO_PRESENT_QUEUE_CAPACITY      6u
+#define WD_CLIENT_WHEEL_AXIS_STEP                   60
+#define WD_CLIENT_CONTEXT_MENU_PADDING_X            8
+#define WD_CLIENT_CONTEXT_MENU_PADDING_Y            7
+#define WD_CLIENT_CONTEXT_MENU_ITEM_HEIGHT          20
+#define WD_CLIENT_CONTEXT_MENU_WIDTH                184
+#define WD_CLIENT_CONTEXT_MENU_TEXT_SCALE           1
+#define WD_CLIENT_CONTEXT_MENU_TEXT_X               8
+#define WD_CLIENT_CONTEXT_MENU_TEXT_Y               6
+#define WD_CLIENT_FRAMEBUFFER_CLEAR_XRGB            0xff202020u
+#define WD_CLIENT_CONTEXT_MENU_SHADOW_OFFSET_PX     5
+#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_R       242u
+#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_G       242u
+#define WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_B       242u
+#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_R      135u
+#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_G      135u
+#define WD_CLIENT_CONTEXT_MENU_TEXT_DISABLED_B      135u
+#define WD_CLIENT_CONTEXT_MENU_SHADOW_ALPHA         150u
+#define WD_CLIENT_CONTEXT_MENU_BG_R                 26u
+#define WD_CLIENT_CONTEXT_MENU_BG_G                 29u
+#define WD_CLIENT_CONTEXT_MENU_BG_B                 33u
+#define WD_CLIENT_CONTEXT_MENU_BG_ALPHA             248u
+#define WD_CLIENT_CONTEXT_MENU_BORDER_R             72u
+#define WD_CLIENT_CONTEXT_MENU_BORDER_G             78u
+#define WD_CLIENT_CONTEXT_MENU_BORDER_B             86u
+#define WD_CLIENT_CONTEXT_MENU_INNER_R              43u
+#define WD_CLIENT_CONTEXT_MENU_INNER_G              47u
+#define WD_CLIENT_CONTEXT_MENU_INNER_B              53u
+#define WD_CLIENT_CONTEXT_MENU_HOVER_R              56u
+#define WD_CLIENT_CONTEXT_MENU_HOVER_G              116u
+#define WD_CLIENT_CONTEXT_MENU_HOVER_B              186u
+#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_R          66u
+#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_G          70u
+#define WD_CLIENT_CONTEXT_MENU_SEPARATOR_B          76u
 /* Client event-loop networking and runtime feedback cadence. */
 #define WD_CLIENT_UDP_DRAIN_BATCH                     256u
 #define WD_CLIENT_TCP_DRAIN_BATCH                     16u
@@ -652,28 +651,28 @@ extern "C" {
  * repair sampling control compositor work cadence.  Input capacities bound
  * queued events.  Repeat settings emulate a keyboard.  Process grace periods
  * bound TERM/KILL shutdown and polling. */
-#define WD_FALLBACK_MOVE_ZONE_HEIGHT        32.0
-#define WD_RESIZE_EDGE_ZONE                 8.0
-#define WD_MIN_WINDOW_WIDTH                 120u
-#define WD_MIN_WINDOW_HEIGHT                80u
-#define WD_XDG_ACTIVATION_TOKEN_TIMEOUT_MS  10000
-#define WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS 1u
-#define WD_SERVER_FRAME_SERVICE_MAX_INTERVAL_MS 8u
-#define WD_SERVER_READBACK_REGION_CAPACITY       16u
-#define WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY 16u
+#define WD_FALLBACK_MOVE_ZONE_HEIGHT                  32.0
+#define WD_RESIZE_EDGE_ZONE                           8.0
+#define WD_MIN_WINDOW_WIDTH                           120u
+#define WD_MIN_WINDOW_HEIGHT                          80u
+#define WD_XDG_ACTIVATION_TOKEN_TIMEOUT_MS            10000
+#define WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS       1u
+#define WD_SERVER_FRAME_SERVICE_MAX_INTERVAL_MS       8u
+#define WD_SERVER_READBACK_REGION_CAPACITY            16u
+#define WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY  16u
 #define WD_SERVER_DIRTY_REGION_HEAP_GROWTH_MULTIPLIER 2u
-#define WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX  24
-#define WD_SERVER_POINTER_LOG_INTERVAL_NS        (250ull * WD_NSEC_PER_MSEC)
-#define WD_SERVER_STALE_REPAIR_MIN_SAMPLES  16u
-#define WD_SERVER_KEY_QUEUE_CAPACITY        4096u
-#define WD_SERVER_POINTER_QUEUE_CAPACITY    4096u
-#define WD_SERVER_PRESSED_KEY_CAPACITY      256u
-#define WD_SERVER_PRESSED_BUTTON_CAPACITY   32u
-#define WD_SERVER_KEYBOARD_REPEAT_RATE_HZ   25u
-#define WD_SERVER_KEYBOARD_REPEAT_DELAY_MS  600u
-#define WD_SERVER_PROCESS_TERM_GRACE_MS     1000u
-#define WD_SERVER_PROCESS_KILL_GRACE_MS     1000u
-#define WD_SERVER_PROCESS_POLL_INTERVAL_MS  10u
+#define WD_SERVER_POINTER_LOG_MOVE_THRESHOLD_PX       24
+#define WD_SERVER_POINTER_LOG_INTERVAL_NS             (250ull * WD_NSEC_PER_MSEC)
+#define WD_SERVER_STALE_REPAIR_MIN_SAMPLES            16u
+#define WD_SERVER_KEY_QUEUE_CAPACITY                  4096u
+#define WD_SERVER_POINTER_QUEUE_CAPACITY              4096u
+#define WD_SERVER_PRESSED_KEY_CAPACITY                256u
+#define WD_SERVER_PRESSED_BUTTON_CAPACITY             32u
+#define WD_SERVER_KEYBOARD_REPEAT_RATE_HZ             25u
+#define WD_SERVER_KEYBOARD_REPEAT_DELAY_MS            600u
+#define WD_SERVER_PROCESS_TERM_GRACE_MS               1000u
+#define WD_SERVER_PROCESS_KILL_GRACE_MS               1000u
+#define WD_SERVER_PROCESS_POLL_INTERVAL_MS            10u
 
 /* Initial native-surface scene placement.
  * Margins/insets keep new windows visible, cascade values spread peers, and
@@ -703,18 +702,18 @@ extern "C" {
 #define WD_XWAYLAND_BUTTON_SIZE        18u
 #define WD_XWAYLAND_BUTTON_MARGIN      5u
 #define WD_XWAYLAND_BUTTON_GAP         5u
-#define WD_XWAYLAND_TITLEBAR_COLOR_R    0.14f
-#define WD_XWAYLAND_TITLEBAR_COLOR_G    0.16f
-#define WD_XWAYLAND_TITLEBAR_COLOR_B    0.18f
-#define WD_XWAYLAND_CLOSE_COLOR_R       0.80f
-#define WD_XWAYLAND_CLOSE_COLOR_G       0.18f
-#define WD_XWAYLAND_CLOSE_COLOR_B       0.16f
-#define WD_XWAYLAND_MAXIMIZE_COLOR_R    0.22f
-#define WD_XWAYLAND_MAXIMIZE_COLOR_G    0.62f
-#define WD_XWAYLAND_MAXIMIZE_COLOR_B    0.24f
-#define WD_XWAYLAND_MINIMIZE_COLOR_R    0.86f
-#define WD_XWAYLAND_MINIMIZE_COLOR_G    0.66f
-#define WD_XWAYLAND_MINIMIZE_COLOR_B    0.18f
+#define WD_XWAYLAND_TITLEBAR_COLOR_R   0.14f
+#define WD_XWAYLAND_TITLEBAR_COLOR_G   0.16f
+#define WD_XWAYLAND_TITLEBAR_COLOR_B   0.18f
+#define WD_XWAYLAND_CLOSE_COLOR_R      0.80f
+#define WD_XWAYLAND_CLOSE_COLOR_G      0.18f
+#define WD_XWAYLAND_CLOSE_COLOR_B      0.16f
+#define WD_XWAYLAND_MAXIMIZE_COLOR_R   0.22f
+#define WD_XWAYLAND_MAXIMIZE_COLOR_G   0.62f
+#define WD_XWAYLAND_MAXIMIZE_COLOR_B   0.24f
+#define WD_XWAYLAND_MINIMIZE_COLOR_R   0.86f
+#define WD_XWAYLAND_MINIMIZE_COLOR_G   0.66f
+#define WD_XWAYLAND_MINIMIZE_COLOR_B   0.18f
 
 /* Configuration invariants.  Keep these close to the defaults so invalid
  * combinations fail every C and C++ build instead of surfacing at runtime. */
@@ -724,15 +723,16 @@ extern "C" {
 #define WD_CONFIG_STATIC_ASSERT(condition, message) _Static_assert((condition), message)
 #endif
 
-WD_CONFIG_STATIC_ASSERT(WD_NET_PENDING_CONNECTIONS > 0u && WD_NET_PENDING_CONNECTIONS <= 1024u &&
-                            WD_NET_PENDING_PER_SOURCE > 0u && WD_NET_PENDING_PER_SOURCE <= WD_NET_PENDING_CONNECTIONS &&
-                            WD_NET_ADMISSION_ACCEPT_BUDGET > 0u && WD_NET_ADMISSION_ACCEPT_RETRY_NS > 0u,
+WD_CONFIG_STATIC_ASSERT(WD_NET_PENDING_CONNECTIONS > 0u && WD_NET_PENDING_CONNECTIONS <= 1024u && WD_NET_PENDING_PER_SOURCE > 0u &&
+                            WD_NET_PENDING_PER_SOURCE <= WD_NET_PENDING_CONNECTIONS && WD_NET_ADMISSION_ACCEPT_BUDGET > 0u &&
+                            WD_NET_ADMISSION_ACCEPT_RETRY_NS > 0u,
                         "connection admission limits must be bounded and nonzero");
 WD_CONFIG_STATIC_ASSERT(WD_NET_AUX_CONNECT_BASE_NS > 0u && WD_NET_AUX_CONNECT_MIN_NS >= WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS &&
-                            WD_NET_AUX_CONNECT_MIN_NS <= WD_NET_AUX_CONNECT_MAX_NS &&
-                            WD_NET_AUX_CONNECT_RTT_MULTIPLIER > 0u && WD_NET_AUX_ACCEPT_RTT_MULTIPLIER > 0u &&
+                            WD_NET_AUX_CONNECT_MIN_NS <= WD_NET_AUX_CONNECT_MAX_NS && WD_NET_AUX_CONNECT_RTT_MULTIPLIER > 0u &&
+                            WD_NET_AUX_ACCEPT_RTT_MULTIPLIER > 0u &&
                             WD_NET_AUX_CONNECT_MAX_NS + WD_NET_AUX_ACCEPT_MARGIN_NS +
-                                WD_NET_AUX_ACCEPT_RTT_MULTIPLIER * WD_LINK_RTT_MAX_NS <= (uint64_t)WD_TCP_NEGOTIATION_TIMEOUT_MS * WD_NSEC_PER_MSEC,
+                                    WD_NET_AUX_ACCEPT_RTT_MULTIPLIER * WD_LINK_RTT_MAX_NS <=
+                                (uint64_t)WD_TCP_NEGOTIATION_TIMEOUT_MS * WD_NSEC_PER_MSEC,
                         "invalid auxiliary connection deadline policy");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_IDENTITY_VALIDITY_DAYS > 0u && WD_SECURITY_IDENTITY_VALIDITY_DAYS <= 3650u &&
                             WD_SECURITY_IDENTITY_MAX_FILE_BYTES >= 16384u && WD_SECURITY_IDENTITY_MAX_FILE_BYTES <= 1048576u,
@@ -740,30 +740,27 @@ WD_CONFIG_STATIC_ASSERT(WD_SECURITY_IDENTITY_VALIDITY_DAYS > 0u && WD_SECURITY_I
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_DEFAULT_REQUIRED <= 1u, "security default must be off or required");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_PASSWORD_MAX_BYTES > 0u && WD_SECURITY_PASSWORD_MAX_BYTES <= 1024u,
                         "security password policy must fit the v1 wire limit");
-WD_CONFIG_STATIC_ASSERT(WD_SECURITY_ARGON2_MEMORY_KIB >= 8u * WD_SECURITY_ARGON2_PARALLELISM &&
-                            WD_SECURITY_ARGON2_ITERATIONS > 0u && WD_SECURITY_ARGON2_PARALLELISM > 0u &&
-                            WD_SECURITY_ARGON2_MEMORY_KIB <= WD_SECURITY_ARGON2_MAX_MEMORY_KIB &&
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_ARGON2_MEMORY_KIB >= 8u * WD_SECURITY_ARGON2_PARALLELISM && WD_SECURITY_ARGON2_ITERATIONS > 0u &&
+                            WD_SECURITY_ARGON2_PARALLELISM > 0u && WD_SECURITY_ARGON2_MEMORY_KIB <= WD_SECURITY_ARGON2_MAX_MEMORY_KIB &&
                             WD_SECURITY_ARGON2_ITERATIONS <= WD_SECURITY_ARGON2_MAX_ITERATIONS &&
                             WD_SECURITY_ARGON2_PARALLELISM <= WD_SECURITY_ARGON2_MAX_LANES &&
                             WD_SECURITY_ARGON2_MAX_MEMORY_KIB <= 262144u && WD_SECURITY_ARGON2_MAX_ITERATIONS <= 10u &&
                             WD_SECURITY_ARGON2_MAX_LANES <= 16u,
                         "Argon2 policy must fit the bounded verifier profile");
-WD_CONFIG_STATIC_ASSERT(WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES >= 128u &&
-                            WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES <= 4096u,
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES >= 128u && WD_SECURITY_CREDENTIAL_MAX_FILE_BYTES <= 4096u,
                         "credential file capacity must fit the PHC profile");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_AUTH_WORKERS > 0u && WD_SECURITY_AUTH_PENDING_ENTRIES > 0u &&
                             WD_SECURITY_AUTH_WORKERS + WD_SECURITY_AUTH_PENDING_ENTRIES <= WD_SECURITY_PENDING_CONNECTIONS &&
-                            WD_SECURITY_PENDING_PER_SOURCE > 0u &&
-                            WD_SECURITY_PENDING_PER_SOURCE <= WD_SECURITY_PENDING_CONNECTIONS &&
+                            WD_SECURITY_PENDING_PER_SOURCE > 0u && WD_SECURITY_PENDING_PER_SOURCE <= WD_SECURITY_PENDING_CONNECTIONS &&
                             WD_SECURITY_AUTH_SOURCE_BURST > 0u && WD_SECURITY_AUTH_GLOBAL_BURST > 0u &&
                             WD_SECURITY_AUTH_SOURCE_REFILL_MS > 0u && WD_SECURITY_AUTH_GLOBAL_REFILL_MS > 0u &&
                             WD_SECURITY_AUTH_RATE_TABLE_ENTRIES > 0u,
                         "security admission limits must be bounded and nonzero");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_CONNECT_TIMEOUT_MS > 0u && WD_SECURITY_HANDSHAKE_TIMEOUT_MS > 0u && WD_SECURITY_AUTH_TIMEOUT_MS > 0u &&
                             WD_SECURITY_BIND_TIMEOUT_MS > 0u && WD_SECURITY_NEGOTIATION_TIMEOUT_MS > 0u &&
-                            WD_SECURITY_TLS_PENDING_BYTES >= 65536u && WD_SECURITY_PATH_TIMEOUT_MS > 0u &&
-                            WD_SECURITY_PATH_RETRY_MS > 0u && WD_SECURITY_PATH_MAX_ATTEMPTS > 0u &&
-                            WD_SECURITY_UDP_REKEY_TIMEOUT_MS > 0u && WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS > 0u,
+                            WD_SECURITY_TLS_PENDING_BYTES >= 65536u && WD_SECURITY_PATH_TIMEOUT_MS > 0u && WD_SECURITY_PATH_RETRY_MS > 0u &&
+                            WD_SECURITY_PATH_MAX_ATTEMPTS > 0u && WD_SECURITY_UDP_REKEY_TIMEOUT_MS > 0u &&
+                            WD_SECURITY_UDP_PREVIOUS_EPOCH_GRACE_MS > 0u,
                         "security deadlines and buffer limits must allow progress");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_REPLAY_MIN_PACKETS >= 1024u &&
                             (WD_SECURITY_REPLAY_MIN_PACKETS & (WD_SECURITY_REPLAY_MIN_PACKETS - 1u)) == 0u &&
@@ -774,41 +771,32 @@ WD_CONFIG_STATIC_ASSERT(WD_SECURITY_REPLAY_MIN_PACKETS >= 1024u &&
                             (WD_SECURITY_REPLAY_MAX_PACKETS & (WD_SECURITY_REPLAY_MAX_PACKETS - 1u)) == 0u &&
                             WD_SECURITY_REPLAY_REORDER_MS > 0u && WD_SECURITY_REPLAY_MARGIN > 0u,
                         "security replay windows must be bounded powers of two");
-WD_CONFIG_STATIC_ASSERT(WD_SECURITY_UDP_REKEY_SOFT_PACKETS > 0u &&
-                            WD_SECURITY_UDP_REKEY_SOFT_PACKETS < WD_SECURITY_UDP_REKEY_HARD_PACKETS &&
-                            WD_SECURITY_UDP_REKEY_HARD_PACKETS <= (1ull << 22) &&
-                            WD_SECURITY_UDP_REKEY_SOFT_BYTES > 0u &&
-                            WD_SECURITY_UDP_REKEY_SOFT_BYTES < WD_SECURITY_UDP_REKEY_HARD_BYTES &&
-                            WD_SECURITY_UDP_REKEY_HARD_BYTES <= (1ull << 34) &&
-                            WD_SECURITY_UDP_REKEY_SOFT_BLOCKS > 0u &&
-                            WD_SECURITY_UDP_REKEY_SOFT_BLOCKS < WD_SECURITY_UDP_REKEY_HARD_BLOCKS &&
-                            WD_SECURITY_UDP_REKEY_HARD_BLOCKS <= (1ull << 30) &&
-                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS > 0u &&
-                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS <= (1ull << 18) &&
-                            WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS < WD_SECURITY_UDP_REKEY_HARD_PACKETS &&
-                            WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS > 0u &&
-                            WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS < WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS &&
-                            WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS <= 3600u,
-                        "UDP key usage must stay within the v1 profile ceilings");
+WD_CONFIG_STATIC_ASSERT(
+    WD_SECURITY_UDP_REKEY_SOFT_PACKETS > 0u && WD_SECURITY_UDP_REKEY_SOFT_PACKETS < WD_SECURITY_UDP_REKEY_HARD_PACKETS &&
+        WD_SECURITY_UDP_REKEY_HARD_PACKETS <= (1ull << 22) && WD_SECURITY_UDP_REKEY_SOFT_BYTES > 0u &&
+        WD_SECURITY_UDP_REKEY_SOFT_BYTES < WD_SECURITY_UDP_REKEY_HARD_BYTES && WD_SECURITY_UDP_REKEY_HARD_BYTES <= (1ull << 34) &&
+        WD_SECURITY_UDP_REKEY_SOFT_BLOCKS > 0u && WD_SECURITY_UDP_REKEY_SOFT_BLOCKS < WD_SECURITY_UDP_REKEY_HARD_BLOCKS &&
+        WD_SECURITY_UDP_REKEY_HARD_BLOCKS <= (1ull << 30) && WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS > 0u &&
+        WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS <= (1ull << 18) &&
+        WD_SECURITY_UDP_REKEY_MAX_FAILED_OPENS < WD_SECURITY_UDP_REKEY_HARD_PACKETS && WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS > 0u &&
+        WD_SECURITY_UDP_REKEY_SOFT_AGE_SECONDS < WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS && WD_SECURITY_UDP_REKEY_HARD_AGE_SECONDS <= 3600u,
+    "UDP key usage must stay within the v1 profile ceilings");
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_TLS_REKEY_SOFT_RECORDS > 0u &&
                             WD_SECURITY_TLS_REKEY_SOFT_RECORDS < WD_SECURITY_TLS_REKEY_HARD_RECORDS &&
                             WD_SECURITY_TLS_REKEY_HARD_RECORDS <= (1ull << 23) &&
-                            WD_SECURITY_TLS_REKEY_RECORD_RESERVE < WD_SECURITY_TLS_REKEY_HARD_RECORDS - WD_SECURITY_TLS_REKEY_SOFT_RECORDS &&
+                            WD_SECURITY_TLS_REKEY_RECORD_RESERVE <
+                                WD_SECURITY_TLS_REKEY_HARD_RECORDS - WD_SECURITY_TLS_REKEY_SOFT_RECORDS &&
                             WD_SECURITY_TLS_REKEY_TIMEOUT_MS > 0u,
                         "TLS record rotation must stay within the v1 profile ceiling");
 
-WD_CONFIG_STATIC_ASSERT(WD_SECURITY_BENCH_DEFAULT_WORKERS > 0u &&
-                            WD_SECURITY_BENCH_DEFAULT_WORKERS <= WD_SECURITY_BENCH_MAX_WORKERS &&
+WD_CONFIG_STATIC_ASSERT(WD_SECURITY_BENCH_DEFAULT_WORKERS > 0u && WD_SECURITY_BENCH_DEFAULT_WORKERS <= WD_SECURITY_BENCH_MAX_WORKERS &&
                             WD_SECURITY_BENCH_MAX_WORKERS <= 8u &&
                             (WD_SECURITY_BENCH_DEFAULT_WORKERS & (WD_SECURITY_BENCH_DEFAULT_WORKERS - 1u)) == 0u &&
                             (WD_SECURITY_BENCH_MAX_WORKERS & (WD_SECURITY_BENCH_MAX_WORKERS - 1u)) == 0u &&
-                            WD_SECURITY_BENCH_DEFAULT_PACKETS > 0u &&
-                            WD_SECURITY_BENCH_DEFAULT_PACKETS <= WD_SECURITY_BENCH_MAX_PACKETS &&
+                            WD_SECURITY_BENCH_DEFAULT_PACKETS > 0u && WD_SECURITY_BENCH_DEFAULT_PACKETS <= WD_SECURITY_BENCH_MAX_PACKETS &&
                             WD_SECURITY_BENCH_WARMUP_PACKETS > 0u &&
-                            (uint64_t)WD_SECURITY_BENCH_MAX_PACKETS + WD_SECURITY_BENCH_WARMUP_PACKETS <=
-                                (1ull << 18) &&
-                            WD_SECURITY_BENCH_DEFAULT_REPEATS > 0u &&
-                            WD_SECURITY_BENCH_DEFAULT_REPEATS <= WD_SECURITY_BENCH_MAX_REPEATS &&
+                            (uint64_t)WD_SECURITY_BENCH_MAX_PACKETS + WD_SECURITY_BENCH_WARMUP_PACKETS <= (1ull << 18) &&
+                            WD_SECURITY_BENCH_DEFAULT_REPEATS > 0u && WD_SECURITY_BENCH_DEFAULT_REPEATS <= WD_SECURITY_BENCH_MAX_REPEATS &&
                             WD_SECURITY_BENCH_SAMPLE_INTERVAL > 0u && WD_SECURITY_BENCH_WORKING_SET_BYTES > 0u,
                         "offline benchmark defaults must remain bounded");
 
@@ -825,9 +813,8 @@ WD_CONFIG_STATIC_ASSERT(WD_NET_MTU_PROBE_PAYLOAD_FLOOR >= WD_MIN_PROBED_UDP_PAYL
 WD_CONFIG_STATIC_ASSERT(WD_SERVER_MIN_OUTPUT_SCALE_MILLI > 0u && WD_SERVER_MIN_OUTPUT_SCALE_MILLI <= WD_SERVER_DEFAULT_OUTPUT_SCALE_MILLI &&
                             WD_SERVER_DEFAULT_OUTPUT_SCALE_MILLI <= WD_SERVER_MAX_OUTPUT_SCALE_MILLI,
                         "server output-scale defaults must be ordered");
-WD_CONFIG_STATIC_ASSERT(WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT <= 100u &&
-                            WD_TILE_AUTO_ENTRY_CHANGED_FRAMES_PERCENT <= 100u && WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT <= 100u &&
-                            WD_TILE_AUTO_ENTRY_FPS_PRESSURE_PERCENT <= 100u,
+WD_CONFIG_STATIC_ASSERT(WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT <= 100u && WD_TILE_AUTO_ENTRY_CHANGED_FRAMES_PERCENT <= 100u &&
+                            WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT <= 100u && WD_TILE_AUTO_ENTRY_FPS_PRESSURE_PERCENT <= 100u,
                         "stream percentages must be valid");
 WD_CONFIG_STATIC_ASSERT(WD_WIRE_TILE_MAX_WIDTH % WD_BASE_TILE_WIDTH == 0u && WD_WIRE_TILE_MAX_HEIGHT % WD_BASE_TILE_HEIGHT == 0u &&
                             WD_WIRE_TILE_MAX_BASE_TILES > 0u && WD_WIRE_TILE_MAX_BASE_TILES <= UINT16_MAX,
@@ -851,8 +838,8 @@ WD_CONFIG_STATIC_ASSERT(WD_VIDEO_ENTER_SECONDS_DEFAULT <= WD_VIDEO_ENTER_SECONDS
                         "video mode durations must be ordered");
 WD_CONFIG_STATIC_ASSERT(WD_CLIENT_FRAMEBUFFER_LOCK_EWMA_OLD_NUMERATOR < WD_CLIENT_FRAMEBUFFER_LOCK_EWMA_DENOMINATOR,
                         "framebuffer lock EWMA must retain some new samples");
-WD_CONFIG_STATIC_ASSERT(WD_SERVER_KEY_QUEUE_CAPACITY > 0u && WD_SERVER_POINTER_QUEUE_CAPACITY >= 2u && WD_SERVER_PRESSED_KEY_CAPACITY > 0u &&
-                            WD_SERVER_PRESSED_BUTTON_CAPACITY > 0u,
+WD_CONFIG_STATIC_ASSERT(WD_SERVER_KEY_QUEUE_CAPACITY > 0u && WD_SERVER_POINTER_QUEUE_CAPACITY >= 2u &&
+                            WD_SERVER_PRESSED_KEY_CAPACITY > 0u && WD_SERVER_PRESSED_BUTTON_CAPACITY > 0u,
                         "input queue capacities must support an atomic pointer click");
 WD_CONFIG_STATIC_ASSERT(WD_SERVER_PROCESS_TERM_GRACE_MS > 0u && WD_SERVER_PROCESS_KILL_GRACE_MS > 0u &&
                             WD_SERVER_PROCESS_POLL_INTERVAL_MS > 0u,
@@ -868,8 +855,7 @@ WD_CONFIG_STATIC_ASSERT(WD_MAX_RENDER_BASE_TILES > 0u && WD_MAX_RENDER_BASE_TILE
 WD_CONFIG_STATIC_ASSERT(WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT > 0u && WD_TILE_ADVISOR_MAX_UNIQUE_DENOMINATOR > 0u &&
                             WD_TILE_ADVISOR_REPEATED_DELTA_DIVISOR > 0u && WD_TILE_ADVISOR_BYPASS_PROBE_INTERVAL > 0u,
                         "tile advisor sample counts and divisors must be nonzero");
-WD_CONFIG_STATIC_ASSERT(WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR > 0u &&
-                            WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR > 0u &&
+WD_CONFIG_STATIC_ASSERT(WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR > 0u && WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR > 0u &&
                             WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR <= WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR,
                         "tile predictor EWMA weights must form a bounded nonzero ratio");
 WD_CONFIG_STATIC_ASSERT(WD_WIRE_TILE_MAX_WIDTH % WD_BASE_TILE_WIDTH == 0u && WD_WIRE_TILE_MAX_HEIGHT % WD_BASE_TILE_HEIGHT == 0u,
@@ -887,15 +873,16 @@ WD_CONFIG_STATIC_ASSERT(WD_UDP_THROUGHPUT_SAFETY_PERCENT <= 100u && WD_LINK_SUMM
 WD_CONFIG_STATIC_ASSERT(WD_AUDIO_BITRATE_MIN > 0u && WD_AUDIO_BITRATE_MIN <= WD_AUDIO_BITRATE_DEFAULT,
                         "audio bitrate bounds must be ordered and nonzero");
 WD_CONFIG_STATIC_ASSERT(WD_BANDWIDTH_VIDEO_PERCENT + WD_BANDWIDTH_AUDIO_PERCENT + WD_BANDWIDTH_CONTROL_PERCENT +
-                                WD_BANDWIDTH_OVERHEAD_PERCENT == 100u,
-                            "video bandwidth classes must consume exactly the safe-link budget");
+                                WD_BANDWIDTH_OVERHEAD_PERCENT ==
+                            100u,
+                        "video bandwidth classes must consume exactly the safe-link budget");
 WD_CONFIG_STATIC_ASSERT(WD_BANDWIDTH_TILE_FRESH_PERCENT + WD_BANDWIDTH_TILE_REPAIR_PERCENT + WD_BANDWIDTH_AUDIO_PERCENT +
-                                WD_BANDWIDTH_CONTROL_PERCENT + WD_BANDWIDTH_OVERHEAD_PERCENT == 100u,
-                            "tile bandwidth classes must consume exactly the safe-link budget");
+                                WD_BANDWIDTH_CONTROL_PERCENT + WD_BANDWIDTH_OVERHEAD_PERCENT ==
+                            100u,
+                        "tile bandwidth classes must consume exactly the safe-link budget");
 WD_CONFIG_STATIC_ASSERT(WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT < WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT,
                         "automatic video exit must remain below the entry threshold");
-WD_CONFIG_STATIC_ASSERT(WD_MAX_SESSION_FPS <= WD_SERVER_MAX_REFRESH_HZ,
-                        "client-selected cadence must fit the compositor refresh range");
+WD_CONFIG_STATIC_ASSERT(WD_MAX_SESSION_FPS <= WD_SERVER_MAX_REFRESH_HZ, "client-selected cadence must fit the compositor refresh range");
 WD_CONFIG_STATIC_ASSERT(WD_UDP_RATE_MIN_BYTES_PER_SECOND <= WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND &&
                             WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND <= WD_UDP_RATE_MAX_BYTES_PER_SECOND,
                         "UDP rate defaults must be ordered");
@@ -912,15 +899,12 @@ WD_CONFIG_STATIC_ASSERT(WD_CLIENT_RENDER_COST_EWMA_OLD_NUMERATOR < WD_CLIENT_REN
 WD_CONFIG_STATIC_ASSERT(WD_CLIENT_TILE_REASSEMBLY_EWMA_OLD_NUMERATOR < WD_CLIENT_TILE_REASSEMBLY_EWMA_DENOMINATOR &&
                             WD_CLIENT_TILE_REASSEMBLY_DEVIATION_OLD_NUMERATOR < WD_CLIENT_TILE_REASSEMBLY_DEVIATION_DENOMINATOR,
                         "tile reassembly EWMAs must retain new samples");
-WD_CONFIG_STATIC_ASSERT(WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT > 0u &&
-                            WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT < 100u,
+WD_CONFIG_STATIC_ASSERT(WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT > 0u && WD_CLIENT_TILE_REASSEMBLY_LOSS_DECAY_PERCENT < 100u,
                         "tile reassembly loss decay must reduce the timeout");
-WD_CONFIG_STATIC_ASSERT(WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES > 0u &&
-                            WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_PAYLOAD_BYTES > 0u &&
+WD_CONFIG_STATIC_ASSERT(WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES > 0u && WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_PAYLOAD_BYTES > 0u &&
                             WD_CLIENT_TILE_REASSEMBLY_INITIAL_RESERVE_ENTRIES <= WD_CLIENT_TILE_REASSEMBLY_MAX_ACTIVE_ENTRIES,
                         "tile reassembly resource bounds must be ordered");
-WD_CONFIG_STATIC_ASSERT(WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY > 0u &&
-                            WD_SERVER_DIRTY_REGION_HEAP_GROWTH_MULTIPLIER > 1u,
+WD_CONFIG_STATIC_ASSERT(WD_SERVER_DIRTY_REGION_HEAP_INITIAL_CAPACITY > 0u && WD_SERVER_DIRTY_REGION_HEAP_GROWTH_MULTIPLIER > 1u,
                         "dirty-region heap growth must make progress");
 WD_CONFIG_STATIC_ASSERT(WD_AUDIO_CAPTURE_CONNECT_TIMEOUT_SECONDS > 0u && WD_AUDIO_CAPTURE_PARAM_BUFFER_BYTES > 0u &&
                             WD_CLIENT_AUDIO_DECODE_QUEUE_CAPACITY > 0u,
@@ -930,20 +914,16 @@ WD_CONFIG_STATIC_ASSERT(WD_LINK_JITTER_MAX_RTT_DIVISOR > 0u && WD_LINK_PROBE_JIT
 WD_CONFIG_STATIC_ASSERT(WD_VIDEO_ENCODER_VAAPI_PROBE_WIDTH > 0u && WD_VIDEO_ENCODER_VAAPI_PROBE_HEIGHT > 0u &&
                             WD_VIDEO_ENCODER_FFMPEG_FRAME_ALIGNMENT > 0u,
                         "video encoder probe geometry must be nonzero");
-WD_CONFIG_STATIC_ASSERT(WD_AUDIO_ENCODER_SIGNAL_MODE <= 2u,
-                        "audio encoder signal mode must be auto, music, or voice");
+WD_CONFIG_STATIC_ASSERT(WD_AUDIO_ENCODER_SIGNAL_MODE <= 2u, "audio encoder signal mode must be auto, music, or voice");
 WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR > 0u &&
                             WD_STREAM_VIDEO_DECODE_EWMA_NEW_NUMERATOR < WD_STREAM_VIDEO_DECODE_EWMA_DENOMINATOR,
                         "video decode EWMA must retain both old and new samples");
-WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_FPS_DEADBAND < WD_MAX_SESSION_FPS &&
-                            WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT > 0u &&
+WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_FPS_DEADBAND < WD_MAX_SESSION_FPS && WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT > 0u &&
                             WD_STREAM_VIDEO_OVERLOAD_DECREASE_PERCENT < 100u,
                         "video cadence hysteresis and overload reduction must be bounded");
-WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_FPS_INCREASE_STEP > 0u &&
-                            WD_STREAM_VIDEO_FPS_GOOD_SECONDS_TO_INCREASE > 0u,
+WD_CONFIG_STATIC_ASSERT(WD_STREAM_VIDEO_FPS_INCREASE_STEP > 0u && WD_STREAM_VIDEO_FPS_GOOD_SECONDS_TO_INCREASE > 0u,
                         "video cadence recovery must make bounded forward progress");
-WD_CONFIG_STATIC_ASSERT(WD_CLIENT_VIDEO_DECODER_THREADS > 0u,
-                        "client video decoder thread count must be nonzero");
+WD_CONFIG_STATIC_ASSERT(WD_CLIENT_VIDEO_DECODER_THREADS > 0u, "client video decoder thread count must be nonzero");
 
 WD_CONFIG_STATIC_ASSERT(WD_SECURITY_TCP_IO_CHUNK_BYTES > 0u && WD_SECURITY_TCP_IO_CHUNK_BYTES <= WD_SECURITY_TLS_PENDING_BYTES / 2u,
                         "security socket staging must fit a BIO direction");

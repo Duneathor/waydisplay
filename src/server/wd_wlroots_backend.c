@@ -65,9 +65,9 @@ bool wd_wlroots_init_renderer(struct wd_server* server) {
         return false;
     }
 
-    const char* requested = getenv("WLR_RENDERER");
-    const bool automatic = !requested || requested[0] == '\0' || strcmp(requested, "auto") == 0;
-    const bool pixman_requested = !automatic && strcmp(requested, "pixman") == 0;
+    const char* requested        = getenv("WLR_RENDERER");
+    const bool  automatic        = !requested || requested[0] == '\0' || strcmp(requested, "auto") == 0;
+    const bool  pixman_requested = !automatic && strcmp(requested, "pixman") == 0;
 
     /* Pixman does not need an EGL device or a DRM render node. Do not ask
      * wlroots to discover a GPU when the software renderer was requested. */
@@ -104,8 +104,7 @@ bool wd_wlroots_init_renderer(struct wd_server* server) {
         return false;
     }
 
-    WD_LOG_INFO("wlroots renderer: active=%s requested=%s", wd_wlroots_renderer_name(server->renderer),
-                automatic ? "auto" : requested);
+    WD_LOG_INFO("wlroots renderer: active=%s requested=%s", wd_wlroots_renderer_name(server->renderer), automatic ? "auto" : requested);
 
 #if WAYDISPLAY_ENABLE_XWAYLAND
     /* Xwayland is lazy and may start (or restart) after initialization.
@@ -431,8 +430,7 @@ bool wd_wlroots_resize_headless_output_to(struct wd_server* server, uint32_t wid
         wlr_scene_output_set_position(server->scene_output, 0, 0);
     }
 
-    WD_LOG_INFO("updated headless output mode to %ux%u refresh=%.3fHz", width, height,
-                (double)server->output_refresh_mhz / 1000.0);
+    WD_LOG_INFO("updated headless output mode to %ux%u refresh=%.3fHz", width, height, (double)server->output_refresh_mhz / 1000.0);
 
     return true;
 }

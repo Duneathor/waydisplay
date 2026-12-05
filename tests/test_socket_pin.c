@@ -1,6 +1,6 @@
+#include "test_check.h"
 #include "waydisplay/wd_socket_pin.h"
 
-#include "test_check.h"
 #include <fcntl.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -38,8 +38,8 @@ int main(void) {
     WD_TEST_CHECK(!wd_socket_pin_matches(&pin, recycled_fd));
     WD_TEST_CHECK(wd_socket_pin_shutdown(&pin));
 
-    const uint8_t sent = 0x5a;
-    uint8_t received = 0;
+    const uint8_t sent     = 0x5a;
+    uint8_t       received = 0;
     WD_TEST_CHECK(send(new_pair[0], &sent, 1, MSG_NOSIGNAL) == 1);
     WD_TEST_CHECK(recv(new_pair[1], &received, 1, MSG_WAITALL) == 1);
     WD_TEST_CHECK(received == sent);

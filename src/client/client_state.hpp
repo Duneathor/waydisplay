@@ -6,12 +6,12 @@
 #include "render_wakeup.hpp"
 #include "selection_sync.hpp"
 #include "stream_ownership.h"
+#include "tile_present_queue.hpp"
 #include "video_decoder.hpp"
 #include "video_present_queue.hpp"
 #include "video_transition.h"
-#include "tile_present_queue.hpp"
-#include "waydisplay/wd_config.h"
 #include "waydisplay/wd_buffer.h"
+#include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_security_policy.h"
 
@@ -31,11 +31,11 @@ struct ClientSecureSession;
 struct ClientAsyncUdpReceiver;
 
 struct ClientMediaPacket {
-    uint16_t   message_type = 0;
-    wd_buffer* buffer       = nullptr;
-    uint32_t   payload_size = 0;
+    uint16_t   message_type               = 0;
+    wd_buffer* buffer                     = nullptr;
+    uint32_t   payload_size               = 0;
     bool       reset_video_decoder_before = false;
-    uint64_t   queued_ns = 0;
+    uint64_t   queued_ns                  = 0;
 };
 
 struct ClientAsyncTcpStatsSeen {
@@ -62,7 +62,7 @@ struct ClientAsyncUdpStatsSeen {
 struct ClientSessionRuntime {
     struct wd_client_session transport = WD_CLIENT_SESSION_INITIALIZER;
     std::atomic<bool>        running{false};
-    ClientSecureSession*     secure = nullptr;
+    ClientSecureSession*     secure         = nullptr;
     int                      secure_wake_fd = -1;
 
     ClientAsyncTcpSender*   control_tcp_sender   = nullptr;
@@ -70,19 +70,19 @@ struct ClientSessionRuntime {
     ClientAsyncTcpSender*   selection_tcp_sender = nullptr;
     ClientAsyncUdpReceiver* udp_receiver         = nullptr;
 
-    std::mutex        selection_tcp_mutex;
-    std::atomic<bool> selection_tcp_connected{false};
-    ClientVideoDecoder*     video_decoder        = nullptr;
-    ClientAudioPlayback*    audio_playback       = nullptr;
+    std::mutex           selection_tcp_mutex;
+    std::atomic<bool>    selection_tcp_connected{false};
+    ClientVideoDecoder*  video_decoder  = nullptr;
+    ClientAudioPlayback* audio_playback = nullptr;
 
-    std::mutex        video_decoder_mutex;
-    bool              video_decoder_needs_keyframe = true;
-    enum wd_client_video_phase  video_phase                  = WD_CLIENT_VIDEO_PHASE_TILES;
-    std::atomic<bool> video_tcp_connected{false};
-    std::atomic<bool> video_unavailable{false};
-    std::mutex        video_tcp_mutex;
-    std::atomic<bool> audio_tcp_connected{false};
-    std::mutex        audio_tcp_mutex;
+    std::mutex                 video_decoder_mutex;
+    bool                       video_decoder_needs_keyframe = true;
+    enum wd_client_video_phase video_phase                  = WD_CLIENT_VIDEO_PHASE_TILES;
+    std::atomic<bool>          video_tcp_connected{false};
+    std::atomic<bool>          video_unavailable{false};
+    std::mutex                 video_tcp_mutex;
+    std::atomic<bool>          audio_tcp_connected{false};
+    std::mutex                 audio_tcp_mutex;
 
     std::mutex              async_tcp_stats_mutex;
     std::mutex              async_udp_stats_mutex;
@@ -91,34 +91,34 @@ struct ClientSessionRuntime {
     ClientAsyncTcpStatsSeen selection_tcp_seen{};
     ClientAsyncUdpStatsSeen udp_seen{};
 
-    std::atomic<bool> media_workers_running{false};
-    std::mutex media_queue_mutex;
-    std::condition_variable video_decode_ready;
-    std::condition_variable audio_decode_ready;
+    std::atomic<bool>             media_workers_running{false};
+    std::mutex                    media_queue_mutex;
+    std::condition_variable       video_decode_ready;
+    std::condition_variable       audio_decode_ready;
     std::deque<ClientMediaPacket> video_decode_queue;
-    bool video_decode_wait_keyframe = false;
+    bool                          video_decode_wait_keyframe = false;
     std::deque<ClientMediaPacket> audio_decode_queue;
-    std::thread network_thread;
-    std::thread video_decode_thread;
-    std::thread audio_decode_thread;
+    std::thread                   network_thread;
+    std::thread                   video_decode_thread;
+    std::thread                   audio_decode_thread;
 };
 
 struct ClientStreamConfig {
-    wd_security_policy security_policy = WD_SECURITY_POLICY_OFF;
-    int security_password_fd = -1;
-    bool performance_trace = false;
-    uint16_t requested_session_fps                   = WD_CLIENT_DEFAULT_SESSION_FPS;
-    uint32_t link_cap_kib_per_second   = 0;
-    uint8_t  video_mode                   = WD_VIDEO_MODE_AUTO;
-    uint8_t  video_min_dirty_percent      = WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
-    uint16_t video_enter_seconds          = WD_VIDEO_ENTER_SECONDS_DEFAULT;
-    uint8_t  video_exit_dirty_percent     = WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
-    uint16_t video_exit_seconds           = WD_VIDEO_EXIT_SECONDS_DEFAULT;
-    uint32_t video_bitrate_kib_per_second = 0;
-    uint8_t  video_decoder_mode            = WD_CLIENT_VIDEO_DECODER_AUTO;
-    uint32_t video_codec_mask             = WD_VIDEO_CODEC_H265;
-    bool     disable_vsync                = false;
-    bool     disable_audio                = false;
+    wd_security_policy security_policy              = WD_SECURITY_POLICY_OFF;
+    int                security_password_fd         = -1;
+    bool               performance_trace            = false;
+    uint16_t           requested_session_fps        = WD_CLIENT_DEFAULT_SESSION_FPS;
+    uint32_t           link_cap_kib_per_second      = 0;
+    uint8_t            video_mode                   = WD_VIDEO_MODE_AUTO;
+    uint8_t            video_min_dirty_percent      = WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
+    uint16_t           video_enter_seconds          = WD_VIDEO_ENTER_SECONDS_DEFAULT;
+    uint8_t            video_exit_dirty_percent     = WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
+    uint16_t           video_exit_seconds           = WD_VIDEO_EXIT_SECONDS_DEFAULT;
+    uint32_t           video_bitrate_kib_per_second = 0;
+    uint8_t            video_decoder_mode           = WD_CLIENT_VIDEO_DECODER_AUTO;
+    uint32_t           video_codec_mask             = WD_VIDEO_CODEC_H265;
+    bool               disable_vsync                = false;
+    bool               disable_audio                = false;
 };
 
 struct ClientStats {
@@ -378,9 +378,9 @@ struct ClientStatsSnapshot {
     uint64_t video_gpu_present_fallbacks        = 0;
     uint64_t audio_video_sync_holds             = 0;
     uint64_t audio_video_sync_drops             = 0;
-    uint64_t audio_video_startup_timeouts        = 0;
-    uint32_t audio_video_startup_hold_ms         = 0;
-    uint8_t  audio_playback_state                = WD_CLIENT_AUDIO_PLAYBACK_DISABLED;
+    uint64_t audio_video_startup_timeouts       = 0;
+    uint32_t audio_video_startup_hold_ms        = 0;
+    uint8_t  audio_playback_state               = WD_CLIENT_AUDIO_PLAYBACK_DISABLED;
     uint64_t video_queue_overflow_drops         = 0;
     uint64_t video_decode_queue_drops           = 0;
     uint32_t video_decode_queue_depth           = 0;
@@ -395,8 +395,8 @@ struct ClientStatsSnapshot {
     uint64_t video_oldest_pts_usec              = 0;
     int64_t  audio_video_delta_samples          = 0;
     uint64_t tile_frames_presented              = 0;
-    uint64_t tile_content_epoch_presented        = 0;
-    uint64_t video_content_epoch_presented       = 0;
+    uint64_t tile_content_epoch_presented       = 0;
+    uint64_t video_content_epoch_presented      = 0;
     uint64_t audio_messages_rx                  = 0;
     uint64_t audio_packets_rx                   = 0;
     uint64_t audio_bytes_rx                     = 0;
@@ -472,7 +472,7 @@ struct ClientStatsSnapshot {
 
 struct ClientStatsLogState {
     ClientStatsSnapshot totals{};
-    uint64_t            previous_observation_ns = 0;
+    uint64_t            previous_observation_ns  = 0;
     uint64_t            prev_timeout_ms          = 0;
     uint64_t            prev_udp_gap_pressure_ms = 0;
 };
@@ -499,14 +499,14 @@ struct ClientState {
 
     ClientStreamConfig stream_config;
 
-    bool     video_stream_negotiated   = false;
-    bool     video_feedback_negotiated = false;
-    uint32_t video_codecs            = 0;
-    uint16_t video_transport         = 0;
+    bool                  video_stream_negotiated   = false;
+    bool                  video_feedback_negotiated = false;
+    uint32_t              video_codecs              = 0;
+    uint16_t              video_transport           = 0;
     std::atomic<uint64_t> video_feedback_sequence{0};
     /* Set by the active presentation backend. The decoder may only retain
      * hardware frames when the renderer can import DRM PRIME directly. */
-    std::atomic<bool>     video_gpu_present_supported{false};
+    std::atomic<bool> video_gpu_present_supported{false};
 
     bool     audio_stream_negotiated = false;
     uint32_t audio_codec             = 0;
@@ -527,13 +527,13 @@ struct ClientState {
     ClientVideoPresentQueue video_present_queue{};
     std::atomic<bool>       pending_video_frame_dirty{false};
 
-    std::mutex            udp_processing_mutex;
-    std::mutex            framebuffer_mutex;
-    ClientRenderWake      render_wake;
-    std::atomic<uint64_t> pending_dirty_rect_count{0};
-    std::atomic<uint64_t> framebuffer_lock_wait_ewma_ns{0};
-    std::mutex            dirty_rect_mutex;
-    ClientDirtyTileGrid   pending_dirty_tiles;
+    std::mutex             udp_processing_mutex;
+    std::mutex             framebuffer_mutex;
+    ClientRenderWake       render_wake;
+    std::atomic<uint64_t>  pending_dirty_rect_count{0};
+    std::atomic<uint64_t>  framebuffer_lock_wait_ewma_ns{0};
+    std::mutex             dirty_rect_mutex;
+    ClientDirtyTileGrid    pending_dirty_tiles;
     std::mutex             tile_present_mutex;
     ClientTilePresentQueue tile_present_queue{};
     std::atomic<uint64_t>  pending_tile_upload_count{0};
@@ -541,14 +541,14 @@ struct ClientState {
     /* Renderer-consumed immutable tile buffers return to the network-side
      * reassembler pool in batches so direct presentation does not trade a
      * framebuffer copy for allocator churn. */
-    std::mutex                         tile_present_recycle_mutex;
-    std::vector<std::vector<uint8_t>>  tile_present_recycled_buffers;
-    uint64_t              pending_dirty_epoch = 1;
-    struct wd_client_stream_ownership stream_ownership = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
-    std::mutex            remote_content_mutex;
-    uint64_t              remote_content_epoch = 0;
-    enum wd_client_content_owner    remote_content_owner = WD_CLIENT_CONTENT_OWNER_TILES;
-    std::atomic<uint64_t> client_config_generation{1};
+    std::mutex                        tile_present_recycle_mutex;
+    std::vector<std::vector<uint8_t>> tile_present_recycled_buffers;
+    uint64_t                          pending_dirty_epoch = 1;
+    struct wd_client_stream_ownership stream_ownership    = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
+    std::mutex                        remote_content_mutex;
+    uint64_t                          remote_content_epoch = 0;
+    enum wd_client_content_owner      remote_content_owner = WD_CLIENT_CONTENT_OWNER_TILES;
+    std::atomic<uint64_t>             client_config_generation{1};
 
     std::mutex                              present_mutex;
     std::vector<ClientPendingTileTelemetry> pending_tile_telemetry;

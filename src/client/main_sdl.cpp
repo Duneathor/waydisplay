@@ -1,18 +1,18 @@
 #include "client_cli.hpp"
 #include "client_net.hpp"
+#include "client_state.hpp"
 #include "sdl_viewer.hpp"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
-#include "client_state.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
-#include <unistd.h>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -76,21 +76,22 @@ int main(int argc, char** argv) {
     }
 
     wd_log_set_verbose(cli_options.verbose);
-    wd_log_status("client connecting: security=%s", cli_options.security_policy == WD_SECURITY_POLICY_REQUIRED ?
-        "required" : "unauthenticated,unencrypted (trusted network only)");
+    wd_log_status("client connecting: security=%s", cli_options.security_policy == WD_SECURITY_POLICY_REQUIRED
+                                                        ? "required"
+                                                        : "unauthenticated,unencrypted (trusted network only)");
 
     waydisplay::ClientStreamConfig stream_config;
-    const char* performance_trace = std::getenv("WAYDISPLAY_PERF_TRACE");
-    stream_config.performance_trace = performance_trace && std::string_view(performance_trace) == "1";
-    stream_config.security_policy = cli_options.security_policy;
-    stream_config.security_password_fd = cli_options.security_password_fd;
-    stream_config.requested_session_fps   = cli_options.requested_session_fps;
-    stream_config.link_cap_kib_per_second = cli_options.link_cap_kib_per_second;
-    stream_config.video_mode                 = cli_options.video_mode;
-    stream_config.video_codec_mask           = cli_options.video_codec_mask;
-    stream_config.video_decoder_mode          = cli_options.video_decoder_mode;
-    stream_config.disable_vsync              = cli_options.disable_vsync;
-    stream_config.disable_audio              = cli_options.disable_audio;
+    const char*                    performance_trace = std::getenv("WAYDISPLAY_PERF_TRACE");
+    stream_config.performance_trace                  = performance_trace && std::string_view(performance_trace) == "1";
+    stream_config.security_policy                    = cli_options.security_policy;
+    stream_config.security_password_fd               = cli_options.security_password_fd;
+    stream_config.requested_session_fps              = cli_options.requested_session_fps;
+    stream_config.link_cap_kib_per_second            = cli_options.link_cap_kib_per_second;
+    stream_config.video_mode                         = cli_options.video_mode;
+    stream_config.video_codec_mask                   = cli_options.video_codec_mask;
+    stream_config.video_decoder_mode                 = cli_options.video_decoder_mode;
+    stream_config.disable_vsync                      = cli_options.disable_vsync;
+    stream_config.disable_audio                      = cli_options.disable_audio;
 
     SDL_InitFlags sdl_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
     if (!stream_config.disable_audio)
@@ -105,9 +106,11 @@ int main(int argc, char** argv) {
 
     waydisplay::ClientState state;
 
-    const bool connected = waydisplay::client_connect(state, cli_options.server_host.c_str(), cli_options.tcp_port,
-        cli_options.client_udp_port, stream_config, cli_options.desired_width, cli_options.desired_height);
-    if (password_fd >= 0) close(password_fd);
+    const bool connected =
+        waydisplay::client_connect(state, cli_options.server_host.c_str(), cli_options.tcp_port, cli_options.client_udp_port, stream_config,
+                                   cli_options.desired_width, cli_options.desired_height);
+    if (password_fd >= 0)
+        close(password_fd);
     if (!connected)
     {
         waydisplay::client_disconnect(state);

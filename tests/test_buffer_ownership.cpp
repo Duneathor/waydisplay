@@ -87,8 +87,8 @@ void test_external_owner_released_once() {
     CHECK(wd_buffer_size(buffer) == 4096);
     CHECK(wd_buffer_data(buffer) == bytes);
 
-    constexpr unsigned ThreadCount = 8;
-    constexpr unsigned Iterations  = 25000;
+    constexpr unsigned       ThreadCount = 8;
+    constexpr unsigned       Iterations  = 25000;
     std::vector<std::thread> threads;
     threads.reserve(ThreadCount);
     for (unsigned thread = 0; thread < ThreadCount; ++thread)
@@ -117,7 +117,7 @@ void test_external_owner_released_once() {
 void test_padded_storage() {
     constexpr size_t Logical = 113;
     constexpr size_t Padding = 64;
-    wd_buffer* buffer = wd_buffer_alloc_padded(Logical, Padding);
+    wd_buffer*       buffer  = wd_buffer_alloc_padded(Logical, Padding);
     CHECK(buffer != nullptr);
     CHECK(wd_buffer_size(buffer) == Logical);
     CHECK(wd_buffer_capacity(buffer) == Logical + Padding);
@@ -144,7 +144,7 @@ void test_zero_length_and_invalid_wraps() {
     wd_buffer_release(empty);
 
     std::atomic<unsigned> calls{0};
-    wd_buffer* wrapped_empty = wd_buffer_wrap(nullptr, 0, release_zero, &calls);
+    wd_buffer*            wrapped_empty = wd_buffer_wrap(nullptr, 0, release_zero, &calls);
     CHECK(wrapped_empty != nullptr);
     wd_buffer_release(wrapped_empty);
     CHECK(calls.load(std::memory_order_relaxed) == 1);

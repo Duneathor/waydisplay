@@ -1,6 +1,4 @@
 #include "waydisplay/wd_eventfd.h"
-#include "wd_server_internal.h"
-
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
 #include "wd_async_tcp.h"
@@ -8,8 +6,9 @@
 #include "wd_audio_routing.h"
 #include "wd_audio_stream.h"
 #include "wd_dirty_region_scheduler.h"
-#include "wd_stream_pipeline_internal.h"
 #include "wd_renderer_policy.h"
+#include "wd_server_internal.h"
+#include "wd_stream_pipeline_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -148,9 +147,9 @@ static void server_reap_launched_processes(struct wd_server* server) {
         struct wd_spawned_process* process = &server->launched_processes[i];
         if (process->pid > 0)
         {
-            int status = 0;
-            int error_code = 0;
-            enum wd_process_reap_result result = wd_spawned_process_reap_nonblocking(process, &status, &error_code);
+            int                         status     = 0;
+            int                         error_code = 0;
+            enum wd_process_reap_result result     = wd_spawned_process_reap_nonblocking(process, &status, &error_code);
             if (result == WD_PROCESS_REAP_EXITED)
             {
                 server_log_startup_process_status("launched command exited", status);
@@ -247,8 +246,7 @@ static bool server_spawn_app_command(struct wd_server* server, const char* comma
 
     WD_LOG_INFO("launched app pid=%d process_group=%d command=%s audio_sink=%s "
                 "pipewire_target=%s audio_scope=%s fallback=%s",
-                process->pid, process->process_group, command,
-                audio_routing.enabled ? audio_routing.pulse_sink : "system-default",
+                process->pid, process->process_group, command, audio_routing.enabled ? audio_routing.pulse_sink : "system-default",
                 audio_routing.enabled ? audio_routing.pipewire_target : "system-default",
                 audio_routing.enabled ? audio_routing.scope : "none", audio_routing.enabled ? "disabled" : "system-policy");
 
@@ -263,8 +261,7 @@ static void server_process_pending_launch(struct wd_server* server) {
     char command[WD_LAUNCH_COMMAND_MAX_BYTES];
     bool pending = false;
     pthread_mutex_lock(&server->net.lock);
-    if (server->net.launch_command_pending && server->net.client_connected &&
-        server->net.launch_session_id == server->net.session_id &&
+    if (server->net.launch_command_pending && server->net.client_connected && server->net.launch_session_id == server->net.session_id &&
         server->net.launch_connection_token == server->net.connection_token)
     {
         memcpy(command, server->net.launch_command, sizeof(command));
@@ -439,8 +436,7 @@ static int server_input_wakeup(int fd, uint32_t mask, void* data) {
         wl_event_source_timer_update(server->frame_timer, (int)WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
     }
 
-    const uint64_t write_failures =
-        atomic_exchange_explicit(&server->input_wakeup_write_failures, 0, memory_order_relaxed);
+    const uint64_t write_failures = atomic_exchange_explicit(&server->input_wakeup_write_failures, 0, memory_order_relaxed);
 
     pthread_mutex_lock(&server->net.lock);
     server->net.stats.input_wakeup_callbacks++;
@@ -473,11 +469,11 @@ static void wd_server_reap_and_sample_async_locked(struct wd_server* server) {
 
     if (server->net.control_tx)
     {
-        uint64_t queued             = wd_async_tcp_sender_queued(server->net.control_tx);
-        uint64_t completed          = wd_async_tcp_sender_completed(server->net.control_tx);
-        uint64_t transport_failed   = wd_async_tcp_sender_transport_failures(server->net.control_tx);
-        uint64_t partial            = wd_async_tcp_sender_partial_resubmits(server->net.control_tx);
-        uint64_t overflows          = wd_async_tcp_sender_overflows(server->net.control_tx);
+        uint64_t queued           = wd_async_tcp_sender_queued(server->net.control_tx);
+        uint64_t completed        = wd_async_tcp_sender_completed(server->net.control_tx);
+        uint64_t transport_failed = wd_async_tcp_sender_transport_failures(server->net.control_tx);
+        uint64_t partial          = wd_async_tcp_sender_partial_resubmits(server->net.control_tx);
+        uint64_t overflows        = wd_async_tcp_sender_overflows(server->net.control_tx);
         if (queued > server->net.control_tx_queued_seen)
         {
             server->net.stats.tcp_async_queued += queued - server->net.control_tx_queued_seen;
@@ -570,7 +566,7 @@ static void wd_server_reap_and_sample_async_locked(struct wd_server* server) {
         const uint64_t transport_failed = wd_async_tcp_sender_transport_failures(server->net.video_tx);
         if (transport_failed > server->net.video_tx_transport_failed_seen)
         {
-            const uint64_t new_failures = transport_failed - server->net.video_tx_transport_failed_seen;
+            const uint64_t new_failures                = transport_failed - server->net.video_tx_transport_failed_seen;
             server->net.video_tx_transport_failed_seen = transport_failed;
             server->net.stats.video_tcp_send_failed += new_failures;
 
@@ -596,7 +592,7 @@ static void wd_server_reap_and_sample_async_locked(struct wd_server* server) {
         uint64_t queued          = wd_async_udp_sender_queued(server->net.udp_tx);
         uint64_t completed       = wd_async_udp_sender_completed(server->net.udp_tx);
         uint64_t failed          = wd_async_udp_sender_failed(server->net.udp_tx);
-        uint64_t sqe_exhaustions       = wd_async_udp_sender_sqe_exhaustions(server->net.udp_tx);
+        uint64_t sqe_exhaustions = wd_async_udp_sender_sqe_exhaustions(server->net.udp_tx);
         uint64_t submit_calls    = wd_async_udp_sender_submit_calls(server->net.udp_tx);
         uint64_t partial_submits = wd_async_udp_sender_partial_submits(server->net.udp_tx);
         if (queued > server->net.udp_tx_queued_seen)
@@ -1205,27 +1201,25 @@ bool wd_server_set_tile_size(struct wd_server* server, uint16_t tile_width, uint
 
 static bool wd_server_compute_geometry(const struct wd_server* server, uint32_t width, uint32_t height,
                                        struct wd_display_geometry_snapshot* geometry) {
-    if (!server || !geometry || width == 0 || height == 0 ||
-        width > WD_MAX_RENDER_WIDTH || height > WD_MAX_RENDER_HEIGHT ||
+    if (!server || !geometry || width == 0 || height == 0 || width > WD_MAX_RENDER_WIDTH || height > WD_MAX_RENDER_HEIGHT ||
         server->tile_width == 0 || server->tile_height == 0)
     {
         return false;
     }
 
-    const uint16_t tiles_x          = wd_tiles_for_width_with_tile(width, server->tile_width);
-    const uint16_t tiles_y          = wd_tiles_for_height_with_tile(height, server->tile_height);
-    const uint32_t total_tiles      = (uint32_t)tiles_x * (uint32_t)tiles_y;
-    const uint16_t base_tile_width  = WD_BASE_TILE_WIDTH;
-    const uint16_t base_tile_height = WD_BASE_TILE_HEIGHT;
-    const uint16_t base_tiles_x     = wd_tiles_for_width_with_tile(width, base_tile_width);
-    const uint16_t base_tiles_y     = wd_tiles_for_height_with_tile(height, base_tile_height);
-    const uint32_t total_base_tiles = (uint32_t)base_tiles_x * (uint32_t)base_tiles_y;
+    const uint16_t tiles_x            = wd_tiles_for_width_with_tile(width, server->tile_width);
+    const uint16_t tiles_y            = wd_tiles_for_height_with_tile(height, server->tile_height);
+    const uint32_t total_tiles        = (uint32_t)tiles_x * (uint32_t)tiles_y;
+    const uint16_t base_tile_width    = WD_BASE_TILE_WIDTH;
+    const uint16_t base_tile_height   = WD_BASE_TILE_HEIGHT;
+    const uint16_t base_tiles_x       = wd_tiles_for_width_with_tile(width, base_tile_width);
+    const uint16_t base_tiles_y       = wd_tiles_for_height_with_tile(height, base_tile_height);
+    const uint32_t total_base_tiles   = (uint32_t)base_tiles_x * (uint32_t)base_tiles_y;
     const uint64_t framebuffer_pixels = (uint64_t)width * (uint64_t)height;
     const uint64_t framebuffer_bytes  = framebuffer_pixels * WD_BYTES_PER_PIXEL;
 
-    if (tiles_x == 0 || tiles_y == 0 || total_tiles == 0 || total_tiles > UINT16_MAX ||
-        base_tiles_x == 0 || base_tiles_y == 0 || total_base_tiles == 0 || total_base_tiles > UINT16_MAX ||
-        framebuffer_pixels > UINT32_MAX || framebuffer_bytes > UINT32_MAX)
+    if (tiles_x == 0 || tiles_y == 0 || total_tiles == 0 || total_tiles > UINT16_MAX || base_tiles_x == 0 || base_tiles_y == 0 ||
+        total_base_tiles == 0 || total_base_tiles > UINT16_MAX || framebuffer_pixels > UINT32_MAX || framebuffer_bytes > UINT32_MAX)
     {
         return false;
     }
@@ -1246,8 +1240,7 @@ static bool wd_server_compute_geometry(const struct wd_server* server, uint32_t 
     return true;
 }
 
-static void wd_server_apply_geometry_snapshot(struct wd_server* server,
-                                              const struct wd_display_geometry_snapshot* geometry) {
+static void wd_server_apply_geometry_snapshot(struct wd_server* server, const struct wd_display_geometry_snapshot* geometry) {
     if (!server || !geometry)
     {
         return;
@@ -1306,11 +1299,11 @@ bool wd_server_request_display_mode(struct wd_server* server, uint32_t width, ui
 
     pthread_mutex_lock(&net->lock);
 
-    uint64_t serial                    = ++net->display_resize_request_serial;
-    net->display_resize_width          = width;
-    net->display_resize_height         = height;
-    net->display_resize_refresh_hz     = refresh_hz;
-    net->display_resize_pending        = true;
+    uint64_t serial                = ++net->display_resize_request_serial;
+    net->display_resize_width      = width;
+    net->display_resize_height     = height;
+    net->display_resize_refresh_hz = refresh_hz;
+    net->display_resize_pending    = true;
 
     while (wd_net_run_state_is_running(&net->run_state) && net->display_resize_completed_serial < serial)
     {
@@ -1385,10 +1378,8 @@ static void wd_resize_allocations_free(struct wd_resize_allocations* allocs) {
     memset(allocs, 0, sizeof(*allocs));
 }
 
-static bool wd_resize_allocations_prepare(struct wd_resize_allocations* allocs,
-                                          const struct wd_display_geometry_snapshot* geometry) {
-    if (!allocs || !geometry || geometry->total_tiles == 0 || geometry->total_base_tiles == 0 ||
-        geometry->framebuffer_pixels == 0)
+static bool wd_resize_allocations_prepare(struct wd_resize_allocations* allocs, const struct wd_display_geometry_snapshot* geometry) {
+    if (!allocs || !geometry || geometry->total_tiles == 0 || geometry->total_base_tiles == 0 || geometry->framebuffer_pixels == 0)
     {
         return false;
     }
@@ -1414,12 +1405,11 @@ static bool wd_resize_allocations_prepare(struct wd_resize_allocations* allocs,
     allocs->summary_dirty_tiles             = calloc(geometry->total_tiles, sizeof(*allocs->summary_dirty_tiles));
     allocs->summary_dirty_queue             = calloc(geometry->total_tiles, sizeof(*allocs->summary_dirty_queue));
 
-    if (!allocs->framebuffer_xrgb8888 || !allocs->framebuffer_readback_xrgb8888 || !allocs->framebuffer_shadow_xrgb8888 ||
-        !allocs->tiles || !allocs->damage_tiles ||
-        !allocs->dirty_regions || !allocs->dirty_region_queued || !allocs->dirty_region_enqueued_ns || !allocs->dirty_epochs ||
-        !allocs->dirty_queue || !allocs->dirty_queued || !allocs->dirty_queue_enqueued_ns || !allocs->retransmit_queue ||
-        !allocs->retransmit_queued || !allocs->retransmit_queue_enqueued_ns || !allocs->retransmit_requested_generation ||
-        !allocs->summary_dirty_tiles || !allocs->summary_dirty_queue)
+    if (!allocs->framebuffer_xrgb8888 || !allocs->framebuffer_readback_xrgb8888 || !allocs->framebuffer_shadow_xrgb8888 || !allocs->tiles ||
+        !allocs->damage_tiles || !allocs->dirty_regions || !allocs->dirty_region_queued || !allocs->dirty_region_enqueued_ns ||
+        !allocs->dirty_epochs || !allocs->dirty_queue || !allocs->dirty_queued || !allocs->dirty_queue_enqueued_ns ||
+        !allocs->retransmit_queue || !allocs->retransmit_queued || !allocs->retransmit_queue_enqueued_ns ||
+        !allocs->retransmit_requested_generation || !allocs->summary_dirty_tiles || !allocs->summary_dirty_queue)
     {
         wd_resize_allocations_free(allocs);
         return false;
@@ -1701,10 +1691,9 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
 
     server->scene_dirty = true;
 
-    server->startup_command       = config->app_command;
-    server->output_scale          = config->output_scale;
-    server->output_refresh_mhz =
-        (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
+    server->startup_command    = config->app_command;
+    server->output_scale       = config->output_scale;
+    server->output_refresh_mhz = (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
 #if WAYDISPLAY_ENABLE_XWAYLAND
     server->enable_xwayland = config->enable_xwayland;
 #else
@@ -1722,8 +1711,8 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
     server->framebuffer_shadow_xrgb8888   = calloc(server->framebuffer_pixels, sizeof(uint32_t));
     if (server->framebuffer_xrgb8888 && server->framebuffer_readback_xrgb8888 && server->framebuffer_shadow_xrgb8888)
     {
-        server->framebuffer_generation    = 1;
-        server->framebuffer_shadow_valid  = false;
+        server->framebuffer_generation   = 1;
+        server->framebuffer_shadow_valid = false;
     }
 
     if (!server->framebuffer_xrgb8888 || !server->framebuffer_readback_xrgb8888 || !server->framebuffer_shadow_xrgb8888)
@@ -1743,8 +1732,8 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
     {
         return false;
     }
-    server->video_encoder_backend = wd_renderer_video_encoder_backend(
-        config->video_encoder_backend, wlr_renderer_is_pixman(server->renderer));
+    server->video_encoder_backend =
+        wd_renderer_video_encoder_backend(config->video_encoder_backend, wlr_renderer_is_pixman(server->renderer));
     WD_LOG_INFO("video encoder: requested=%s selected=%s",
                 config->video_encoder_backend && config->video_encoder_backend[0] ? config->video_encoder_backend : "auto",
                 server->video_encoder_backend);
@@ -1755,8 +1744,7 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
     }
 
     server->tile_compression_benchmark_mode = config->tile_compression_benchmark_mode;
-    WD_LOG_DEBUG("tile compression policy: mode=%s",
-                 wd_tile_compression_benchmark_mode_name(server->tile_compression_benchmark_mode));
+    WD_LOG_DEBUG("tile compression policy: mode=%s", wd_tile_compression_benchmark_mode_name(server->tile_compression_benchmark_mode));
 
     if (!wd_stream_init(server))
     {
@@ -1834,10 +1822,10 @@ static void wd_server_destroy(struct wd_server* server) {
         struct wd_spawned_process* process = &server->launched_processes[i];
         if (process->process_group > 0)
         {
-            int status = 0;
+            int status     = 0;
             int error_code = 0;
-            if (!wd_spawned_process_terminate_group(process, WD_SERVER_PROCESS_TERM_GRACE_MS, WD_SERVER_PROCESS_KILL_GRACE_MS,
-                                                    &status, &error_code))
+            if (!wd_spawned_process_terminate_group(process, WD_SERVER_PROCESS_TERM_GRACE_MS, WD_SERVER_PROCESS_KILL_GRACE_MS, &status,
+                                                    &error_code))
             {
                 WD_LOG_WARN("could not stop launched process group: %s", strerror(error_code));
             }
@@ -1976,7 +1964,8 @@ static void server_request_network_stop(struct wd_server* server) {
     wd_net_run_state_set(&server->net.run_state, false);
     pthread_cond_broadcast(&server->net.display_resize_cond);
     pthread_cond_broadcast(&server->net.startup_cond);
-    if (server->net.security) (void)wd_eventfd_signal(server->net.secure_wake_fd);
+    if (server->net.security)
+        (void)wd_eventfd_signal(server->net.secure_wake_fd);
 
     /* The network thread publishes and retires these descriptors under the
      * same lock. shutdown() is non-blocking here and keeps the descriptor
@@ -2063,15 +2052,14 @@ int wd_server_run(struct wd_server* server) {
         char address[INET_ADDRSTRLEN];
         pthread_mutex_lock(&server->net.lock);
         const struct in_addr listen_address = server->net.listen_address;
-        const unsigned tcp_port = server->net.tcp_port;
-        const unsigned udp_port = server->net.udp_port;
+        const unsigned       tcp_port       = server->net.tcp_port;
+        const unsigned       udp_port       = server->net.udp_port;
         pthread_mutex_unlock(&server->net.lock);
         const char* ip = inet_ntop(AF_INET, &listen_address, address, sizeof(address));
         wd_log_status("server ready: tcp=%s:%u udp_sender=%s:%u WAYLAND_DISPLAY=%s output=%ux%u "
                       "renderer=%s video_encoder_policy=%s security=%s",
-                      ip ? ip : "unknown", tcp_port, ip ? ip : "unknown", udp_port, server->socket_name,
-                      server->display_width, server->display_height, wd_wlroots_renderer_name(server->renderer),
-                      server->video_encoder_backend,
+                      ip ? ip : "unknown", tcp_port, ip ? ip : "unknown", udp_port, server->socket_name, server->display_width,
+                      server->display_height, wd_wlroots_renderer_name(server->renderer), server->video_encoder_backend,
                       server->net.security ? "required" : "unauthenticated,unencrypted");
         wl_display_run(server->display);
     }

@@ -3,11 +3,18 @@
 #include <stdio.h>
 
 using namespace waydisplay;
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x);                                                                                \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
+    } while (0)
 
 int main() {
-    ClientRemoteTilePresentDecision decision =
-        client_remote_tile_present_decide(false, false, false, false, 0);
+    ClientRemoteTilePresentDecision decision = client_remote_tile_present_decide(false, false, false, false, 0);
     CHECK(!decision.remote_frame_dirty);
     CHECK(!decision.count_empty_remote_wakeup);
 

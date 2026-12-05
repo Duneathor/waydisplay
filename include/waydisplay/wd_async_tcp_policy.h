@@ -12,16 +12,14 @@ extern "C" {
 /* Shared wire-byte and completion policy for both TCP senders. A zero limit
  * means unlimited; subtraction avoids wrapping the pending-byte counter. */
 static inline bool wd_async_tcp_can_enqueue(uint64_t pending, uint64_t next, uint64_t limit) {
-    return next <= UINT64_MAX - pending &&
-           (limit == 0 || (next <= limit && pending <= limit - next));
+    return next <= UINT64_MAX - pending && (limit == 0 || (next <= limit && pending <= limit - next));
 }
 
 /* Coalescible traffic may replace bytes already queued for the same logical
  * update. Evaluate capacity against the post-replacement queue rather than
  * rejecting the newer state merely because the stale copy still occupies
  * the accounting snapshot. */
-static inline bool wd_async_tcp_can_enqueue_after_replacing(uint64_t pending, uint64_t replaced,
-                                                            uint64_t next, uint64_t limit) {
+static inline bool wd_async_tcp_can_enqueue_after_replacing(uint64_t pending, uint64_t replaced, uint64_t next, uint64_t limit) {
     return replaced <= pending && wd_async_tcp_can_enqueue(pending - replaced, next, limit);
 }
 
@@ -37,8 +35,7 @@ struct wd_async_tcp_owned_send_plan {
  * inline/payload boundary never depends on observing an intermediate CQE.
  * Genuine short sends are represented by bytes_sent and may require a later
  * resubmission. */
-static inline bool wd_async_tcp_plan_owned_send(size_t inline_size, size_t payload_size,
-                                                size_t bytes_sent,
+static inline bool wd_async_tcp_plan_owned_send(size_t inline_size, size_t payload_size, size_t bytes_sent,
                                                 struct wd_async_tcp_owned_send_plan* plan) {
     if (!plan || inline_size > SIZE_MAX - payload_size)
     {
@@ -83,10 +80,12 @@ enum wd_async_tcp_submit_progress {
  * A zero result or a transient enter error leaves the prepared SQE eligible
  * for a later submit attempt and must not poison the TCP connection. */
 static inline enum wd_async_tcp_submit_progress wd_async_tcp_submit_result(int result) {
-    if (result > 0) {
+    if (result > 0)
+    {
         return WD_ASYNC_TCP_SUBMIT_ACCEPTED;
     }
-    if (result == 0 || result == -EINTR || result == -EAGAIN || result == -EBUSY) {
+    if (result == 0 || result == -EINTR || result == -EAGAIN || result == -EBUSY)
+    {
         return WD_ASYNC_TCP_SUBMIT_RETRY;
     }
     return WD_ASYNC_TCP_SUBMIT_FAILED;
@@ -115,16 +114,20 @@ static inline bool wd_async_tcp_cqe_should_try_syscall(int result) {
 
 /* Never advance beyond the retained message buffer, even for a bad CQE. */
 static inline enum wd_async_tcp_send_progress wd_async_tcp_advance(size_t total, size_t* sent, int result) {
-    if (!sent || *sent > total) {
+    if (!sent || *sent > total)
+    {
         return WD_ASYNC_TCP_SEND_FAILED;
     }
-    if (*sent == total) {
+    if (*sent == total)
+    {
         return WD_ASYNC_TCP_SEND_COMPLETE;
     }
-    if (result == -EINTR || result == -EAGAIN) {
+    if (result == -EINTR || result == -EAGAIN)
+    {
         return WD_ASYNC_TCP_SEND_PARTIAL;
     }
-    if (result <= 0 || (size_t)result > total - *sent) {
+    if (result <= 0 || (size_t)result > total - *sent)
+    {
         return WD_ASYNC_TCP_SEND_FAILED;
     }
     *sent += (size_t)result;

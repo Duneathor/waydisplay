@@ -16,9 +16,9 @@ void require(bool condition, const char* message) {
     }
 }
 void test_concurrent_spsc_publication() {
-    constexpr uint32_t capacity = 64;
+    constexpr uint32_t capacity    = 64;
     constexpr uint64_t frame_count = 100000;
-    constexpr uint64_t pts_base = 1000000;
+    constexpr uint64_t pts_base    = 1000000;
 
     wd_audio_pcm_ring ring{};
     require(wd_audio_pcm_ring_init(&ring, capacity, 2), "initialize concurrent SPSC ring");
@@ -52,9 +52,9 @@ void test_concurrent_spsc_publication() {
         }
         for (uint64_t index = 0; index < frame_count; ++index)
         {
-            float output[2]{};
-            uint64_t pts = 0;
-            bool continuous = false;
+            float    output[2]{};
+            uint64_t pts        = 0;
+            bool     continuous = false;
             while (wd_audio_pcm_ring_read(&ring, output, 1, &pts, &continuous) == 0)
             {
                 if (failed.load(std::memory_order_relaxed))
@@ -63,8 +63,7 @@ void test_concurrent_spsc_publication() {
                 }
                 std::this_thread::yield();
             }
-            if (pts != pts_base + index || !continuous ||
-                output[0] != static_cast<float>(index) || output[1] != -static_cast<float>(index))
+            if (pts != pts_base + index || !continuous || output[0] != static_cast<float>(index) || output[1] != -static_cast<float>(index))
             {
                 failed.store(true, std::memory_order_release);
                 return;
@@ -123,8 +122,7 @@ int main() {
     wd_audio_pcm_ring mono{};
     require(wd_audio_pcm_ring_init(&mono, 8, 1), "initialize bounded mono ring");
     const float stereo_capture[] = {1.0f, -1.0f, 0.75f, 0.25f, -0.5f, -0.25f};
-    require(wd_audio_pcm_ring_write_capture(&mono, stereo_capture, 3, 2, false, 400),
-            "stereo capture should downmix into negotiated mono");
+    require(wd_audio_pcm_ring_write_capture(&mono, stereo_capture, 3, 2, false, 400), "stereo capture should downmix into negotiated mono");
     float mono_output[3]{};
     require(wd_audio_pcm_ring_read(&mono, mono_output, 3, &pts, &continuous) == 3, "read downmixed mono capture");
     require(mono_output[0] == 0.0f && mono_output[1] == 0.5f && mono_output[2] == -0.375f,

@@ -82,10 +82,8 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
 
     if (state->capture_fps != capture_fps)
     {
-        state->capture_fps = capture_fps;
-        state->next_deadline_ns = UINT64_MAX - state->last_admitted_ns < interval_ns
-                                      ? UINT64_MAX
-                                      : state->last_admitted_ns + interval_ns;
+        state->capture_fps      = capture_fps;
+        state->next_deadline_ns = UINT64_MAX - state->last_admitted_ns < interval_ns ? UINT64_MAX : state->last_admitted_ns + interval_ns;
     }
 
     if (now_ns < state->next_deadline_ns)
@@ -93,7 +91,7 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
         return false;
     }
 
-    state->last_admitted_ns = now_ns;
+    state->last_admitted_ns    = now_ns;
     const uint64_t lateness_ns = now_ns - state->next_deadline_ns;
     if (lateness_ns >= interval_ns)
     {
@@ -105,9 +103,7 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
     {
         /* Preserve the fractional cadence when ordinary polling wakes a little
          * after the deadline; this avoids accumulating poll jitter. */
-        state->next_deadline_ns = UINT64_MAX - state->next_deadline_ns < interval_ns
-                                      ? UINT64_MAX
-                                      : state->next_deadline_ns + interval_ns;
+        state->next_deadline_ns = UINT64_MAX - state->next_deadline_ns < interval_ns ? UINT64_MAX : state->next_deadline_ns + interval_ns;
     }
     return true;
 }

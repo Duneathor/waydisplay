@@ -1,7 +1,16 @@
 #include "wd_video_transition.h"
+
 #include <cstdio>
 #include <cstdlib>
-#define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,#x); std::exit(1);} } while(0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #x);                                                               \
+            std::exit(1);                                                                                                                  \
+        }                                                                                                                                  \
+    } while (0)
 int main() {
     // Auto mode cannot overtake keyframe recovery while video is available.
     CHECK(wd_video_auto_mode_wait_for_recovery(true, WD_VIDEO_MODE_AUTO, true, true, true));
@@ -20,9 +29,9 @@ int main() {
     CHECK(entering.frame_content_epoch == 11 && entering.commit_on_queue);
     // Periodic and retransmitted keyframes cannot move the acknowledgement
     // target or prevent the controller's retry/fallback timeout from expiring.
-    bool queued = false;
+    bool     queued   = false;
     uint64_t frame_id = 0;
-    uint32_t waited = 2;
+    uint32_t waited   = 2;
     CHECK(wd_video_recovery_track_keyframe(&queued, &frame_id, &waited, 1823));
     CHECK(queued && frame_id == 1823 && waited == 0);
     waited = 2;
@@ -30,7 +39,9 @@ int main() {
     CHECK(!wd_video_recovery_track_keyframe(&queued, &frame_id, &waited, 1884));
     CHECK(frame_id == 1823 && waited == 2);
     CHECK(wd_video_recovery_decide(queued, frame_id, 1822, 3, 3, 1, 2) == WD_VIDEO_RECOVERY_ACTION_RETRY_KEYFRAME);
-    queued = false; frame_id = 0; waited = 0;
+    queued   = false;
+    frame_id = 0;
+    waited   = 0;
     CHECK(wd_video_recovery_track_keyframe(&queued, &frame_id, &waited, 1944));
     CHECK(frame_id == 1944);
     CHECK(wd_video_recovery_decide(queued, frame_id, 1943, 3, 3, 2, 2) == WD_VIDEO_RECOVERY_ACTION_FALLBACK_TILES);

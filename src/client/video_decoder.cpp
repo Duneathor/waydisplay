@@ -1,6 +1,6 @@
 #include "video_decoder.hpp"
-#include "video_decoder_conversion.hpp"
 
+#include "video_decoder_conversion.hpp"
 #include "waydisplay/wd_log.h"
 
 #include <algorithm>
@@ -119,8 +119,7 @@ bool packet_owner_view(const ClientVideoPacket& packet, size_t& offset) {
 
 bool bind_decoder_packet(AVPacket* destination, const ClientVideoPacket& packet, bool& zero_copy) {
     zero_copy = false;
-    if (!destination || !packet.data || packet.header.data_size == 0 ||
-        packet.header.data_size > static_cast<uint32_t>(INT_MAX))
+    if (!destination || !packet.data || packet.header.data_size == 0 || packet.header.data_size > static_cast<uint32_t>(INT_MAX))
     {
         return false;
     }
@@ -136,8 +135,8 @@ bool bind_decoder_packet(AVPacket* destination, const ClientVideoPacket& packet,
             return false;
         }
 
-        AVBufferRef* ref = av_buffer_create(wd_buffer_data(retained), wd_buffer_capacity(retained),
-                                            release_owned_packet_buffer, retained, AV_BUFFER_FLAG_READONLY);
+        AVBufferRef* ref = av_buffer_create(wd_buffer_data(retained), wd_buffer_capacity(retained), release_owned_packet_buffer, retained,
+                                            AV_BUFFER_FLAG_READONLY);
         if (!ref)
         {
             wd_buffer_release(retained);
@@ -167,26 +166,26 @@ struct ClientVideoDecoder {
     bool                     configured = false;
     ClientVideoFrameBuffer   output{};
     ClientDecodedVideoFrame  output_metadata{};
-    bool                     output_ready = false;
-    uint64_t                 zero_copy_inputs  = 0;
-    uint64_t                 copied_inputs     = 0;
-    uint64_t                 gpu_output_frames = 0;
+    bool                     output_ready         = false;
+    uint64_t                 zero_copy_inputs     = 0;
+    uint64_t                 copied_inputs        = 0;
+    uint64_t                 gpu_output_frames    = 0;
     uint64_t                 gpu_output_fallbacks = 0;
 
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
-    const AVCodec*                      codec                = nullptr;
-    AVCodecContext*                     codec_ctx            = nullptr;
-    AVFrame*                            frame                = nullptr;
-    AVFrame*                            sw_frame             = nullptr;
-    AVPacket*                           packet               = nullptr;
-    SwsContext*                         sws_ctx              = nullptr;
-    AVBufferRef*                        hw_device_ctx        = nullptr;
-    bool                                vaapi_requested      = false;
-    bool                                vaapi_required       = false;
-    bool                                using_vaapi          = false;
-    bool                                vaapi_auto_disabled  = false;
-    bool                                vaapi_disable_logged = false;
-    bool                                vaapi_probe_complete = false;
+    const AVCodec*                      codec                  = nullptr;
+    AVCodecContext*                     codec_ctx              = nullptr;
+    AVFrame*                            frame                  = nullptr;
+    AVFrame*                            sw_frame               = nullptr;
+    AVPacket*                           packet                 = nullptr;
+    SwsContext*                         sws_ctx                = nullptr;
+    AVBufferRef*                        hw_device_ctx          = nullptr;
+    bool                                vaapi_requested        = false;
+    bool                                vaapi_required         = false;
+    bool                                using_vaapi            = false;
+    bool                                vaapi_auto_disabled    = false;
+    bool                                vaapi_disable_logged   = false;
+    bool                                vaapi_probe_complete   = false;
     uint32_t                            vaapi_supported_codecs = 0;
     std::vector<SubmittedFrameMetadata> submitted_frames{};
     std::deque<QueuedDecodedFrame>      decoded_frames{};
@@ -294,14 +293,12 @@ static bool vaapi_profile_has_vld(VADisplay display, VAProfile profile) {
         return false;
     }
     std::vector<VAEntrypoint> entrypoints(static_cast<size_t>(capacity));
-    int count = 0;
-    if (vaQueryConfigEntrypoints(display, profile, entrypoints.data(), &count) != VA_STATUS_SUCCESS ||
-        count < 0 || count > capacity)
+    int                       count = 0;
+    if (vaQueryConfigEntrypoints(display, profile, entrypoints.data(), &count) != VA_STATUS_SUCCESS || count < 0 || count > capacity)
     {
         return false;
     }
-    return std::find(entrypoints.begin(), entrypoints.begin() + count, VAEntrypointVLD) !=
-           entrypoints.begin() + count;
+    return std::find(entrypoints.begin(), entrypoints.begin() + count, VAEntrypointVLD) != entrypoints.begin() + count;
 }
 
 static uint32_t vaapi_device_decode_codecs(const AVBufferRef* device) {
@@ -309,9 +306,9 @@ static uint32_t vaapi_device_decode_codecs(const AVBufferRef* device) {
     {
         return 0;
     }
-    const auto* hw_device = reinterpret_cast<const AVHWDeviceContext*>(device->data);
-    const auto* va_device = hw_device ? static_cast<const AVVAAPIDeviceContext*>(hw_device->hwctx) : nullptr;
-    const VADisplay display = va_device ? va_device->display : nullptr;
+    const auto*     hw_device = reinterpret_cast<const AVHWDeviceContext*>(device->data);
+    const auto*     va_device = hw_device ? static_cast<const AVVAAPIDeviceContext*>(hw_device->hwctx) : nullptr;
+    const VADisplay display   = va_device ? va_device->display : nullptr;
     if (!display)
     {
         return 0;
@@ -323,9 +320,8 @@ static uint32_t vaapi_device_decode_codecs(const AVBufferRef* device) {
         return 0;
     }
     std::vector<VAProfile> profiles(static_cast<size_t>(profile_capacity));
-    int count = 0;
-    if (vaQueryConfigProfiles(display, profiles.data(), &count) != VA_STATUS_SUCCESS ||
-        count < 0 || count > profile_capacity)
+    int                    count = 0;
+    if (vaQueryConfigProfiles(display, profiles.data(), &count) != VA_STATUS_SUCCESS || count < 0 || count > profile_capacity)
     {
         return 0;
     }
@@ -371,8 +367,7 @@ static bool open_vaapi_decode_device(uint32_t codec, AVBufferRef** out_device, c
     {
         return false;
     }
-    return wd_vaapi_open_matching_device(out_device, selected_device, selected_size,
-                                         vaapi_device_matches_decode_codec, &codec) >= 0;
+    return wd_vaapi_open_matching_device(out_device, selected_device, selected_size, vaapi_device_matches_decode_codec, &codec) >= 0;
 }
 
 static uint32_t supported_vaapi_decoder_codecs(ClientVideoDecoder* decoder) {
@@ -428,8 +423,7 @@ bool decoder_config_matches(const ClientVideoDecoder* decoder, const ClientVideo
            decoder->config.width == config.width && decoder->config.height == config.height &&
            decoder->config.coded_width == config.coded_width && decoder->config.coded_height == config.coded_height &&
            decoder->config.target_fps == config.target_fps && decoder->config.codec == config.codec &&
-           decoder->config.decode_mode == config.decode_mode &&
-           decoder->config.prefer_gpu_output == config.prefer_gpu_output;
+           decoder->config.decode_mode == config.decode_mode && decoder->config.prefer_gpu_output == config.prefer_gpu_output;
 }
 
 #if WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
@@ -443,9 +437,9 @@ bool decoder_config_matches(const ClientVideoDecoder* decoder, const ClientVideo
  * default causes "Failed to get pixel format" instead of software fallback.
  * Always choose software explicitly unless an allowed VAAPI device exists. */
 AVPixelFormat select_decoder_hw_format(AVCodecContext* codec_ctx, const AVPixelFormat* formats) {
-    auto* decoder = codec_ctx ? static_cast<ClientVideoDecoder*>(codec_ctx->opaque) : nullptr;
-    const bool can_use_vaapi = decoder && decoder->vaapi_requested && !decoder->vaapi_auto_disabled &&
-                               codec_ctx && codec_ctx->hw_device_ctx;
+    auto*      decoder = codec_ctx ? static_cast<ClientVideoDecoder*>(codec_ctx->opaque) : nullptr;
+    const bool can_use_vaapi =
+        decoder && decoder->vaapi_requested && !decoder->vaapi_auto_disabled && codec_ctx && codec_ctx->hw_device_ctx;
     AVPixelFormat software_format = AV_PIX_FMT_NONE;
     for (const AVPixelFormat* fmt = formats; fmt && *fmt != AV_PIX_FMT_NONE; ++fmt)
     {
@@ -524,14 +518,10 @@ bool transfer_hw_frame_if_needed(ClientVideoDecoder* decoder, AVFrame** frame) {
     return true;
 }
 
-
 #if WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
-bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder,
-                               const wd_video_frame_payload_header& header,
-                               ClientVideoFrameBuffer* output,
+bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder, const wd_video_frame_payload_header& header, ClientVideoFrameBuffer* output,
                                ClientDecodedVideoFrame* out_frame) {
-    if (!decoder || !decoder->frame || !output || !out_frame ||
-        !decoder->config.prefer_gpu_output ||
+    if (!decoder || !decoder->frame || !output || !out_frame || !decoder->config.prefer_gpu_output ||
         decoder->frame->format != AV_PIX_FMT_VAAPI)
     {
         return false;
@@ -553,8 +543,7 @@ bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder,
         return false;
     }
 
-    const AVDRMFrameDescriptor* descriptor =
-        reinterpret_cast<const AVDRMFrameDescriptor*>(drm_frame->data[0]);
+    const AVDRMFrameDescriptor* descriptor = reinterpret_cast<const AVDRMFrameDescriptor*>(drm_frame->data[0]);
     if (descriptor->nb_layers != 1 || descriptor->layers[0].nb_planes <= 0 ||
         descriptor->layers[0].nb_planes > static_cast<int>(WD_FRAME_MAX_PLANES))
     {
@@ -564,7 +553,7 @@ bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder,
     }
 
     const AVDRMLayerDescriptor& layer = descriptor->layers[0];
-    wd_frame_drm_plane planes[WD_FRAME_MAX_PLANES]{};
+    wd_frame_drm_plane          planes[WD_FRAME_MAX_PLANES]{};
     for (int i = 0; i < layer.nb_planes; ++i)
     {
         const int object_index = layer.planes[i].object_index;
@@ -575,15 +564,14 @@ bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder,
             return false;
         }
         const AVDRMObjectDescriptor& object = descriptor->objects[object_index];
-        planes[i].fd       = object.fd;
-        planes[i].stride   = layer.planes[i].pitch;
-        planes[i].offset   = layer.planes[i].offset;
-        planes[i].modifier = object.format_modifier;
+        planes[i].fd                        = object.fd;
+        planes[i].stride                    = layer.planes[i].pitch;
+        planes[i].offset                    = layer.planes[i].offset;
+        planes[i].modifier                  = object.format_modifier;
     }
 
     output->clear();
-    if (!wd_frame_set_drm_prime_dup(&output->gpu_frame, header.width, header.height,
-                                    layer.format, header.pts_usec, planes,
+    if (!wd_frame_set_drm_prime_dup(&output->gpu_frame, header.width, header.height, layer.format, header.pts_usec, planes,
                                     static_cast<uint32_t>(layer.nb_planes)))
     {
         av_frame_free(&drm_frame);
@@ -629,7 +617,8 @@ bool convert_decoder_frame(ClientVideoDecoder* decoder, const wd_video_frame_pay
 
     const uint16_t coded_width  = header.coded_width != 0 ? header.coded_width : static_cast<uint16_t>(src_frame->width);
     const uint16_t coded_height = header.coded_height != 0 ? header.coded_height : static_cast<uint16_t>(src_frame->height);
-    if (coded_width < header.width || coded_height < header.height || src_frame->width < coded_width || src_frame->height < coded_height) [[unlikely]]
+    if (coded_width < header.width || coded_height < header.height || src_frame->width < coded_width || src_frame->height < coded_height)
+        [[unlikely]]
     {
         return false;
     }
@@ -648,9 +637,9 @@ bool convert_decoder_frame(ClientVideoDecoder* decoder, const wd_video_frame_pay
     if (src_format == AV_PIX_FMT_YUV420P || src_format == AV_PIX_FMT_NV12)
     {
         const uint8_t* const src_planes[3] = {src_frame->data[0], src_frame->data[1], src_frame->data[2]};
-        copied = client_video_decoder_copy_visible_planes(
-            src_format == AV_PIX_FMT_NV12 ? ClientVideoPlaneLayout::NV12 : ClientVideoPlaneLayout::YUV420P,
-            src_planes, src_frame->linesize, coded_width, coded_height, header.width, header.height, *output);
+        copied                             = client_video_decoder_copy_visible_planes(
+            src_format == AV_PIX_FMT_NV12 ? ClientVideoPlaneLayout::NV12 : ClientVideoPlaneLayout::YUV420P, src_planes, src_frame->linesize,
+            coded_width, coded_height, header.width, header.height, *output);
     }
     if (!copied)
     {
@@ -677,7 +666,8 @@ bool convert_decoder_frame(ClientVideoDecoder* decoder, const wd_video_frame_pay
         {
             return false;
         }
-        if (sws_scale(decoder->sws_ctx, src_frame->data, src_frame->linesize, 0, visible_height, dst_slices, dst_stride) != visible_height) [[unlikely]]
+        if (sws_scale(decoder->sws_ctx, src_frame->data, src_frame->linesize, 0, visible_height, dst_slices, dst_stride) != visible_height)
+            [[unlikely]]
         {
             return false;
         }
@@ -909,8 +899,9 @@ const char* client_video_decoder_backend_name(const ClientVideoDecoder* decoder)
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
     if (decoder && decoder->configured && decoder->using_vaapi)
     {
-        return decoder->config.codec == WD_VIDEO_CODEC_H264 ? "h264+vaapi"
-             : decoder->config.codec == WD_VIDEO_CODEC_AV1 ? "av1+vaapi" : "hevc+vaapi";
+        return decoder->config.codec == WD_VIDEO_CODEC_H264  ? "h264+vaapi"
+               : decoder->config.codec == WD_VIDEO_CODEC_AV1 ? "av1+vaapi"
+                                                             : "hevc+vaapi";
     }
     if (decoder && decoder->codec && decoder->codec->name)
     {
@@ -920,27 +911,33 @@ const char* client_video_decoder_backend_name(const ClientVideoDecoder* decoder)
     {
         return "h264/hevc/av1";
     }
-    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) == (WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_AV1))
+    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) ==
+        (WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_AV1))
     {
         return "h264/av1";
     }
-    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) == (WD_VIDEO_CODEC_H265 | WD_VIDEO_CODEC_AV1))
+    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) ==
+        (WD_VIDEO_CODEC_H265 | WD_VIDEO_CODEC_AV1))
     {
         return "hevc/av1";
     }
-    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) == (WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265))
+    if (supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) ==
+        (WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265))
     {
         return "h264/hevc";
     }
-    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_H264) != 0)
+    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_H264) !=
+        0)
     {
         return "h264";
     }
-    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_H265) != 0)
+    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_H265) !=
+        0)
     {
         return "hevc";
     }
-    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_AV1) != 0)
+    if ((supported_decoder_codecs_for_mode(const_cast<ClientVideoDecoder*>(decoder), WD_CLIENT_VIDEO_DECODER_AUTO) & WD_VIDEO_CODEC_AV1) !=
+        0)
     {
         return "av1";
     }
@@ -950,7 +947,8 @@ const char* client_video_decoder_backend_name(const ClientVideoDecoder* decoder)
 }
 
 bool client_video_decoder_hwdecode_failed_auto(const ClientVideoDecoder* decoder) {
-#if (WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER) && WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
+#if (WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER) &&                  \
+    WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
     return decoder && decoder->vaapi_auto_disabled;
 #else
     (void)decoder;
@@ -975,8 +973,8 @@ uint64_t client_video_decoder_gpu_output_fallbacks(const ClientVideoDecoder* dec
 }
 
 bool client_video_decoder_configure(ClientVideoDecoder* decoder, const ClientVideoDecoderConfig& config) {
-    if (!decoder || (config.codec != WD_VIDEO_CODEC_H265 && config.codec != WD_VIDEO_CODEC_H264 && config.codec != WD_VIDEO_CODEC_AV1) || config.width == 0 ||
-        config.height == 0 || config.coded_width < config.width || config.coded_height < config.height ||
+    if (!decoder || (config.codec != WD_VIDEO_CODEC_H265 && config.codec != WD_VIDEO_CODEC_H264 && config.codec != WD_VIDEO_CODEC_AV1) ||
+        config.width == 0 || config.height == 0 || config.coded_width < config.width || config.coded_height < config.height ||
         config.decode_mode == WD_CLIENT_VIDEO_DECODER_OFF || config.decode_mode > WD_CLIENT_VIDEO_DECODER_OFF) [[unlikely]]
     {
         return false;
@@ -988,14 +986,13 @@ bool client_video_decoder_configure(ClientVideoDecoder* decoder, const ClientVid
     if (config.codec == WD_VIDEO_CODEC_AV1)
     {
         const AVCodec* hardware_decoder = avcodec_find_decoder_by_name("av1");
-        const bool needs_software = config.decode_mode == WD_CLIENT_VIDEO_DECODER_SOFTWARE ||
-                                    (config.decode_mode == WD_CLIENT_VIDEO_DECODER_AUTO &&
-                                     (decoder->vaapi_auto_disabled || !hardware_decoder || !WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER));
-        decoder->codec = needs_software ? find_av1_software_decoder() : hardware_decoder;
+        const bool     needs_software   = config.decode_mode == WD_CLIENT_VIDEO_DECODER_SOFTWARE ||
+                                          (config.decode_mode == WD_CLIENT_VIDEO_DECODER_AUTO &&
+                                           (decoder->vaapi_auto_disabled || !hardware_decoder || !WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER));
+        decoder->codec                  = needs_software ? find_av1_software_decoder() : hardware_decoder;
         if (!decoder->codec)
         {
-            WD_LOG_WARN("AV1 %s decoder unavailable: FFmpeg needs %s",
-                        needs_software ? "software" : "VAAPI",
+            WD_LOG_WARN("AV1 %s decoder unavailable: FFmpeg needs %s", needs_software ? "software" : "VAAPI",
                         needs_software ? "libdav1d or libaom-av1" : "the native av1 hardware decoder");
         }
     }
@@ -1031,7 +1028,7 @@ bool client_video_decoder_configure(ClientVideoDecoder* decoder, const ClientVid
      * modes from choosing hardware formats and gates native AV1 VAAPI. */
     decoder->codec_ctx->opaque     = decoder;
     decoder->codec_ctx->get_format = select_decoder_hw_format;
-    decoder->vaapi_required = config.decode_mode == WD_CLIENT_VIDEO_DECODER_VAAPI;
+    decoder->vaapi_required        = config.decode_mode == WD_CLIENT_VIDEO_DECODER_VAAPI;
     decoder->vaapi_requested =
         config.decode_mode != WD_CLIENT_VIDEO_DECODER_SOFTWARE && (decoder->vaapi_required || !decoder->vaapi_auto_disabled);
     if (decoder->vaapi_requested)
@@ -1105,7 +1102,9 @@ bool client_video_decoder_decode(ClientVideoDecoder* decoder, const ClientVideoP
         *out_frame = ClientDecodedVideoFrame{};
     }
 
-    if (!decoder || !decoder->configured || (packet.header.codec != WD_VIDEO_CODEC_H265 && packet.header.codec != WD_VIDEO_CODEC_H264 && packet.header.codec != WD_VIDEO_CODEC_AV1) ||
+    if (!decoder || !decoder->configured ||
+        (packet.header.codec != WD_VIDEO_CODEC_H265 && packet.header.codec != WD_VIDEO_CODEC_H264 &&
+         packet.header.codec != WD_VIDEO_CODEC_AV1) ||
         !packet.data || packet.header.data_size == 0) [[unlikely]]
     {
         return false;

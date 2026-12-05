@@ -1,7 +1,8 @@
 #pragma once
 
-#include <cstdint>
 #include "waydisplay/wd_tcp_queue_sink.h"
+
+#include <cstdint>
 
 namespace waydisplay {
 
@@ -30,18 +31,17 @@ struct ClientAsyncTcpSenderStats {
 
 // Secure queue-only owner; producers pass fd=-1. Drain on network owner thread.
 ClientAsyncTcpSender* client_async_tcp_sender_create_secure(uint64_t generation, uint64_t max_pending_bytes);
-int client_async_tcp_sender_drain_secure(ClientAsyncTcpSender* sender, uint64_t generation,
-                                        wd_tcp_queue_sink_fn sink, void* context, uint64_t now);
+int client_async_tcp_sender_drain_secure(ClientAsyncTcpSender* sender, uint64_t generation, wd_tcp_queue_sink_fn sink, void* context,
+                                         uint64_t now);
 ClientAsyncTcpSender*     client_async_tcp_sender_create(uint32_t entries, uint64_t max_pending_bytes);
 ClientAsyncTcpSenderStats client_async_tcp_sender_destroy(ClientAsyncTcpSender* sender);
 
 bool client_async_tcp_sender_ring_active(ClientAsyncTcpSender* sender);
 void client_async_tcp_sender_reap(ClientAsyncTcpSender* sender);
 
-ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type,
-                                                            const void* payload, uint32_t payload_size);
-bool client_async_tcp_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
-                                   uint32_t payload_size);
+ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
+                                                           uint32_t payload_size);
+bool client_async_tcp_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload, uint32_t payload_size);
 
 ClientAsyncTcpSenderStats client_async_tcp_sender_stats(ClientAsyncTcpSender* sender);
 uint64_t                  client_async_tcp_sender_take_inflight_max(ClientAsyncTcpSender* sender);

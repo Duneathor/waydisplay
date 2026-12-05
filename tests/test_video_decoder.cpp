@@ -1,6 +1,6 @@
 #include "video_decoder.hpp"
-#include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_net.h"
+#include "waydisplay/wd_protocol.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -110,8 +110,8 @@ std::vector<uint8_t> read_fixture(const char* name) {
 struct OwnedInput {
     wd_buffer* buffer = nullptr;
 
-    OwnedInput() = default;
-    OwnedInput(const OwnedInput&) = delete;
+    OwnedInput()                             = default;
+    OwnedInput(const OwnedInput&)            = delete;
     OwnedInput& operator=(const OwnedInput&) = delete;
 
     ~OwnedInput() {
@@ -121,9 +121,9 @@ struct OwnedInput {
     bool assign(ClientVideoPacket& packet, const uint8_t* bytes, size_t size, size_t prefix, bool padded = true,
                 bool poison_padding = false) {
         wd_buffer_release(buffer);
-        buffer = nullptr;
+        buffer               = nullptr;
         const size_t logical = prefix + size;
-        buffer = padded ? wd_buffer_alloc_padded(logical, WD_TCP_PAYLOAD_PADDING_BYTES) : wd_buffer_alloc(logical);
+        buffer               = padded ? wd_buffer_alloc_padded(logical, WD_TCP_PAYLOAD_PADDING_BYTES) : wd_buffer_alloc(logical);
         if (!buffer)
         {
             return false;
@@ -336,8 +336,8 @@ bool test_codec(uint32_t codec, const char* fixture_name) {
     waydisplay::client_video_decoder_reset(decoder);
     CHECK(waydisplay::client_video_decoder_configure(decoder, config));
     ClientVideoPacket fallback = packet;
-    fallback.data               = nullptr;
-    fallback.owner              = nullptr;
+    fallback.data              = nullptr;
+    fallback.owner             = nullptr;
     OwnedInput unpadded{};
     CHECK(unpadded.assign(fallback, fixture.data(), fixture.size(), 3u, false));
     ClientDecodedVideoFrame fallback_frame{};
@@ -357,8 +357,8 @@ bool test_codec(uint32_t codec, const char* fixture_name) {
     waydisplay::client_video_decoder_reset(decoder);
     CHECK(waydisplay::client_video_decoder_configure(decoder, config));
     ClientVideoPacket poisoned = packet;
-    poisoned.data               = nullptr;
-    poisoned.owner              = nullptr;
+    poisoned.data              = nullptr;
+    poisoned.owner             = nullptr;
     OwnedInput poisoned_input{};
     CHECK(poisoned_input.assign(poisoned, fixture.data(), fixture.size(), 0u, true, true));
     ClientDecodedVideoFrame poisoned_frame{};
@@ -550,8 +550,7 @@ int main(int argc, char** argv) {
 #if WAYDISPLAY_TEST_HAVE_AV1_DECODER
     /* This decoder test is software-only; fail if a hardware-only FFmpeg av1
      * implementation is accidentally used for explicit software decoding. */
-    if ((supported & WD_VIDEO_CODEC_AV1) != 0 &&
-        !test_codec(WD_VIDEO_CODEC_AV1, "video_keyframe_64x48.obu"))
+    if ((supported & WD_VIDEO_CODEC_AV1) != 0 && !test_codec(WD_VIDEO_CODEC_AV1, "video_keyframe_64x48.obu"))
     {
         return 1;
     }

@@ -17,8 +17,7 @@ ClientTilePresentPushResult ClientTilePresentQueue::push(ClientTileUpload&& uplo
      * relative to differently-sized overlapping rectangles. */
     for (auto it = uploads_.rbegin(); it != uploads_.rend(); ++it)
     {
-        if (it->rect.x == upload.rect.x && it->rect.y == upload.rect.y &&
-            it->rect.w == upload.rect.w && it->rect.h == upload.rect.h &&
+        if (it->rect.x == upload.rect.x && it->rect.y == upload.rect.y && it->rect.w == upload.rect.w && it->rect.h == upload.rect.h &&
             it->ownership_epoch == upload.ownership_epoch)
         {
             if (upload.generation < it->generation)

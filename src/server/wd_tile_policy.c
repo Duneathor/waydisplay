@@ -85,10 +85,9 @@ static uint16_t wd_percent_clamped(uint64_t numerator, uint64_t denominator) {
     return percent > UINT16_MAX ? UINT16_MAX : (uint16_t)percent;
 }
 
-uint64_t wd_tile_estimate_demand_bytes_per_second(uint64_t frame_samples, uint64_t dirty_coverage_per_mille_sum,
-                                                   uint64_t chosen_wire_bytes, uint64_t covered_base_tiles,
-                                                   uint32_t total_base_tiles, uint16_t target_fps,
-                                                   uint32_t fallback_wire_bytes_per_base_tile) {
+uint64_t wd_tile_estimate_demand_bytes_per_second(uint64_t frame_samples, uint64_t dirty_coverage_per_mille_sum, uint64_t chosen_wire_bytes,
+                                                  uint64_t covered_base_tiles, uint32_t total_base_tiles, uint16_t target_fps,
+                                                  uint32_t fallback_wire_bytes_per_base_tile) {
     if (frame_samples == 0 || total_base_tiles == 0 || target_fps == 0)
     {
         return 0;
@@ -100,7 +99,7 @@ uint64_t wd_tile_estimate_demand_bytes_per_second(uint64_t frame_samples, uint64
         wire_per_base = (long double)chosen_wire_bytes / (long double)covered_base_tiles;
     }
     const long double dirty_per_mille = (long double)dirty_coverage_per_mille_sum / (long double)frame_samples;
-    const long double demand = wire_per_base * (long double)total_base_tiles * dirty_per_mille * (long double)target_fps / 1000.0L;
+    const long double demand          = wire_per_base * (long double)total_base_tiles * dirty_per_mille * (long double)target_fps / 1000.0L;
     if (demand <= 0.0L)
     {
         return 0;
@@ -118,22 +117,21 @@ struct wd_video_auto_entry_result wd_video_auto_entry_evaluate(const struct wd_v
 
     result.changed_frame_percent = wd_percent_clamped(metrics->changed_frame_samples, metrics->frame_samples);
     result.average_dirty_percent = wd_percent_clamped(metrics->dirty_coverage_per_mille_sum, metrics->frame_samples * 1000u);
-    result.tile_budget_percent = wd_percent_clamped(metrics->tile_wire_bytes, metrics->tile_budget_bytes_per_second);
+    result.tile_budget_percent   = wd_percent_clamped(metrics->tile_wire_bytes, metrics->tile_budget_bytes_per_second);
     result.predicted_demand_percent =
         wd_percent_clamped(metrics->estimated_tile_demand_bytes_per_second, metrics->tile_budget_bytes_per_second);
 
     const uint16_t min_dirty =
         metrics->minimum_dirty_percent != 0 ? metrics->minimum_dirty_percent : WD_TILE_AUTO_ENTRY_MIN_DIRTY_PERCENT_DEFAULT;
     const bool sustained_motion = result.changed_frame_percent >= WD_TILE_AUTO_ENTRY_CHANGED_FRAMES_PERCENT;
-    const bool high_turnover = result.average_dirty_percent >= min_dirty;
-    const bool predicted_pressure = metrics->tile_budget_bytes_per_second != 0 &&
-                                    result.predicted_demand_percent >= WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT;
-    const bool observed_pressure = metrics->tile_budget_bytes_per_second != 0 &&
-                                   result.tile_budget_percent >= WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT;
+    const bool high_turnover    = result.average_dirty_percent >= min_dirty;
+    const bool predicted_pressure =
+        metrics->tile_budget_bytes_per_second != 0 && result.predicted_demand_percent >= WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT;
+    const bool observed_pressure =
+        metrics->tile_budget_bytes_per_second != 0 && result.tile_budget_percent >= WD_TILE_AUTO_ENTRY_WIRE_PRESSURE_PERCENT;
     const bool fps_suppressed =
         metrics->requested_session_fps != 0 &&
-        (uint32_t)metrics->adaptive_capture_fps * 100u <
-            (uint32_t)metrics->requested_session_fps * WD_TILE_AUTO_ENTRY_FPS_PRESSURE_PERCENT;
+        (uint32_t)metrics->adaptive_capture_fps * 100u < (uint32_t)metrics->requested_session_fps * WD_TILE_AUTO_ENTRY_FPS_PRESSURE_PERCENT;
     const bool queue_pressure = metrics->send_pressure_events != 0;
 
     result.candidate = !metrics->selection_suppressed && sustained_motion &&
@@ -376,9 +374,8 @@ uint32_t wd_tile_payload_predictor_predict(const struct wd_tile_payload_predicto
 }
 
 bool wd_tile_payload_predictor_should_attempt(struct wd_tile_payload_predictor* predictor, uint32_t uncompressed_size,
-                                              uint32_t max_wire_bytes, uint16_t udp_payload_target,
-                                              uint16_t packet_header_size, uint16_t first_packet_header_size,
-                                              bool* out_probe) {
+                                              uint32_t max_wire_bytes, uint16_t udp_payload_target, uint16_t packet_header_size,
+                                              uint16_t first_packet_header_size, bool* out_probe) {
     if (out_probe)
     {
         *out_probe = false;
@@ -391,15 +388,13 @@ bool wd_tile_payload_predictor_should_attempt(struct wd_tile_payload_predictor* 
     const uint32_t predicted_payload = wd_tile_payload_predictor_predict(predictor, uncompressed_size);
     const uint32_t predicted_wire =
         wd_tile_wire_bytes_for_payload(predicted_payload, udp_payload_target, packet_header_size, first_packet_header_size);
-    if (predicted_wire == 0 ||
-        (uint64_t)predicted_wire * 100u <= (uint64_t)max_wire_bytes * WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT)
+    if (predicted_wire == 0 || (uint64_t)predicted_wire * 100u <= (uint64_t)max_wire_bytes * WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT)
     {
         return true;
     }
 
     predictor->skipped_candidates++;
-    if (WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL != 0 &&
-        predictor->skipped_candidates % WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL == 0)
+    if (WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL != 0 && predictor->skipped_candidates % WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL == 0)
     {
         if (out_probe)
         {

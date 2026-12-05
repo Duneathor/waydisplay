@@ -1,10 +1,10 @@
 #include "wd_video_encoder.h"
-#include "wd_hevc_annexb.h"
+
 #include "video_av1_tiles.h"
 #include "video_vaapi_quality_policy.h"
-
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
+#include "wd_hevc_annexb.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -100,12 +100,12 @@ struct wd_video_encoder {
     bool               vaapi_probe_complete;
     uint32_t           vaapi_supported_codecs;
 #if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP
-    VAConfigID         vaapi_vpp_config;
-    VAContextID        vaapi_vpp_context;
-    bool               vaapi_vpp_ready;
+    VAConfigID  vaapi_vpp_config;
+    VAContextID vaapi_vpp_context;
+    bool        vaapi_vpp_ready;
 #endif
-    uint32_t*          padded_pixels;
-    size_t             padded_pixel_capacity;
+    uint32_t* padded_pixels;
+    size_t    padded_pixel_capacity;
 #endif
 };
 
@@ -142,8 +142,8 @@ static void wd_video_encoder_release_backend(struct wd_video_encoder* encoder) {
 #if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP
     if (encoder->vaapi_vpp_ready && encoder->vaapi_device_ctx)
     {
-        AVHWDeviceContext* hwdev = (AVHWDeviceContext*)encoder->vaapi_device_ctx->data;
-        AVVAAPIDeviceContext* va = hwdev ? (AVVAAPIDeviceContext*)hwdev->hwctx : NULL;
+        AVHWDeviceContext*    hwdev = (AVHWDeviceContext*)encoder->vaapi_device_ctx->data;
+        AVVAAPIDeviceContext* va    = hwdev ? (AVVAAPIDeviceContext*)hwdev->hwctx : NULL;
         if (va && va->display)
         {
             if (encoder->vaapi_vpp_context != VA_INVALID_ID)
@@ -221,8 +221,7 @@ static const AVCodec* wd_video_encoder_find_vaapi_codec(uint32_t codec) {
 static bool wd_video_encoder_probe_vaapi_config_on_device(struct wd_video_encoder* encoder, AVBufferRef* device,
                                                           const struct wd_video_encoder_config* config);
 static bool wd_video_encoder_vaapi_codec_available(struct wd_video_encoder* encoder, uint32_t codec);
-static bool wd_video_encoder_select_vaapi_device_for_config(struct wd_video_encoder* encoder,
-                                                            const struct wd_video_encoder_config* config);
+static bool wd_video_encoder_select_vaapi_device_for_config(struct wd_video_encoder* encoder, const struct wd_video_encoder_config* config);
 
 static uint32_t wd_video_encoder_detect_software_codecs(void) {
     uint32_t codecs = 0;
@@ -260,22 +259,19 @@ static uint32_t wd_video_encoder_detect_vaapi_codecs(struct wd_video_encoder* en
     encoder->vaapi_probe_complete   = true;
     encoder->vaapi_supported_codecs = 0;
 #if WAYDISPLAY_HAVE_H264_SERVER_ENCODER
-    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_H264) &&
-        wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_H264))
+    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_H264) && wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_H264))
     {
         encoder->vaapi_supported_codecs |= WD_VIDEO_CODEC_H264;
     }
 #endif
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER
-    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_H265) &&
-        wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_H265))
+    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_H265) && wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_H265))
     {
         encoder->vaapi_supported_codecs |= WD_VIDEO_CODEC_H265;
     }
 #endif
 #if WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
-    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_AV1) &&
-        wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_AV1))
+    if (wd_video_encoder_find_vaapi_codec(WD_VIDEO_CODEC_AV1) && wd_video_encoder_vaapi_codec_available(encoder, WD_VIDEO_CODEC_AV1))
     {
         encoder->vaapi_supported_codecs |= WD_VIDEO_CODEC_AV1;
     }
@@ -302,8 +298,7 @@ static uint32_t wd_video_encoder_detect_supported_codecs(struct wd_video_encoder
         return wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs;
     case WD_VIDEO_ENCODER_PREFERENCE_AUTO:
     default:
-        return wd_video_encoder_detect_software_codecs() |
-               (wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs);
+        return wd_video_encoder_detect_software_codecs() | (wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs);
     }
 }
 
@@ -375,9 +370,9 @@ static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
         return false;
     }
 
-    const AVHWDeviceContext* hw_device = (const AVHWDeviceContext*)device->data;
+    const AVHWDeviceContext*    hw_device = (const AVHWDeviceContext*)device->data;
     const AVVAAPIDeviceContext* va_device = hw_device->hwctx;
-    const VADisplay display = va_device ? va_device->display : NULL;
+    const VADisplay             display   = va_device ? va_device->display : NULL;
     if (!display)
     {
         return false;
@@ -394,10 +389,10 @@ static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
         return false;
     }
 
-    int profile_count = 0;
-    const bool queried_profiles = vaQueryConfigProfiles(display, profiles, &profile_count) == VA_STATUS_SUCCESS &&
-                                  profile_count >= 0 && profile_count <= profile_capacity;
-    bool has_profile = false;
+    int        profile_count    = 0;
+    const bool queried_profiles = vaQueryConfigProfiles(display, profiles, &profile_count) == VA_STATUS_SUCCESS && profile_count >= 0 &&
+                                  profile_count <= profile_capacity;
+    bool       has_profile      = false;
     if (queried_profiles)
     {
         for (int i = 0; i < profile_count; ++i)
@@ -426,9 +421,10 @@ static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
         return false;
     }
 
-    int entrypoint_count = 0;
-    const bool queried_entrypoints = vaQueryConfigEntrypoints(display, VAProfileAV1Profile0, entrypoints, &entrypoint_count) == VA_STATUS_SUCCESS &&
-                                     entrypoint_count >= 0 && entrypoint_count <= entrypoint_capacity;
+    int        entrypoint_count = 0;
+    const bool queried_entrypoints =
+        vaQueryConfigEntrypoints(display, VAProfileAV1Profile0, entrypoints, &entrypoint_count) == VA_STATUS_SUCCESS &&
+        entrypoint_count >= 0 && entrypoint_count <= entrypoint_capacity;
     bool can_encode = false;
     if (queried_entrypoints)
     {
@@ -466,8 +462,7 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
     upload_frame->format = AV_PIX_FMT_NV12;
     upload_frame->width  = codec_ctx->width;
     upload_frame->height = codec_ctx->height;
-    if (av_frame_get_buffer(upload_frame, WD_FFMPEG_FRAME_ALIGNMENT) < 0 ||
-        av_frame_make_writable(upload_frame) < 0)
+    if (av_frame_get_buffer(upload_frame, WD_FFMPEG_FRAME_ALIGNMENT) < 0 || av_frame_make_writable(upload_frame) < 0)
     {
         goto done;
     }
@@ -486,17 +481,15 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
     {
         for (int x = 0; x < codec_ctx->width; ++x)
         {
-            const uint32_t red   = (uint32_t)(x * 3 + y) & 0xffu;
-            const uint32_t green = (uint32_t)(y * 5 + x) & 0xffu;
-            const uint32_t blue  = (uint32_t)(x ^ y) & 0xffu;
-            xrgb_pixels[(size_t)y * (size_t)codec_ctx->width + (size_t)x] =
-                UINT32_C(0xff000000) | (red << 16u) | (green << 8u) | blue;
+            const uint32_t red                                            = (uint32_t)(x * 3 + y) & 0xffu;
+            const uint32_t green                                          = (uint32_t)(y * 5 + x) & 0xffu;
+            const uint32_t blue                                           = (uint32_t)(x ^ y) & 0xffu;
+            xrgb_pixels[(size_t)y * (size_t)codec_ctx->width + (size_t)x] = UINT32_C(0xff000000) | (red << 16u) | (green << 8u) | blue;
         }
     }
 
     const int scaler_flags = WD_VIDEO_SCALER_USE_FAST_BILINEAR ? SWS_FAST_BILINEAR : SWS_BILINEAR;
-    sws_ctx = sws_getContext(codec_ctx->width, codec_ctx->height, AV_PIX_FMT_BGRA,
-                             codec_ctx->width, codec_ctx->height, AV_PIX_FMT_NV12,
+    sws_ctx = sws_getContext(codec_ctx->width, codec_ctx->height, AV_PIX_FMT_BGRA, codec_ctx->width, codec_ctx->height, AV_PIX_FMT_NV12,
                              scaler_flags, NULL, NULL, NULL);
     if (!sws_ctx)
     {
@@ -504,8 +497,8 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
     }
     const uint8_t* src_slices[4] = {(const uint8_t*)xrgb_pixels, NULL, NULL, NULL};
     const int      src_stride[4] = {codec_ctx->width * (int)WD_BYTES_PER_PIXEL, 0, 0, 0};
-    if (sws_scale(sws_ctx, src_slices, src_stride, 0, codec_ctx->height,
-                  upload_frame->data, upload_frame->linesize) != upload_frame->height)
+    if (sws_scale(sws_ctx, src_slices, src_stride, 0, codec_ctx->height, upload_frame->data, upload_frame->linesize) !=
+        upload_frame->height)
     {
         goto done;
     }
@@ -514,8 +507,7 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
      * runtime. Merely opening a VAAPI codec (or uploading a hand-filled NV12
      * frame) can miss driver/rate-control/packed-header failures that only
      * appear on the first real WayDisplay frame. */
-    if (av_hwframe_get_buffer(frames_ref, vaapi_frame, 0) < 0 ||
-        av_hwframe_transfer_data(vaapi_frame, upload_frame, 0) < 0)
+    if (av_hwframe_get_buffer(frames_ref, vaapi_frame, 0) < 0 || av_hwframe_transfer_data(vaapi_frame, upload_frame, 0) < 0)
     {
         goto done;
     }
@@ -571,8 +563,7 @@ done:
 }
 
 static bool wd_video_encoder_probe_vaapi_config_on_device_once(struct wd_video_encoder* encoder, AVBufferRef* device,
-                                                               const struct wd_video_encoder_config* config,
-                                                               bool quality_mode) {
+                                                               const struct wd_video_encoder_config* config, bool quality_mode) {
     if (!encoder || !device || !config)
     {
         return false;
@@ -664,7 +655,7 @@ static bool wd_video_encoder_probe_vaapi_config_on_device(struct wd_video_encode
 }
 
 struct wd_video_encoder_vaapi_match {
-    struct wd_video_encoder* encoder;
+    struct wd_video_encoder*              encoder;
     const struct wd_video_encoder_config* config;
 };
 
@@ -686,24 +677,24 @@ static bool wd_video_encoder_vaapi_codec_available(struct wd_video_encoder* enco
         .bitrate_kib_per_second = WD_VIDEO_ENCODER_VAAPI_PROBE_BITRATE_KIB,
         .codec                  = codec,
     };
-    struct wd_video_encoder_vaapi_match match = {.encoder = encoder, .config = &probe_config};
-    AVBufferRef* device = NULL;
-    const int rc = wd_vaapi_open_matching_device(&device, NULL, 0, wd_video_encoder_vaapi_device_matches, &match);
+    struct wd_video_encoder_vaapi_match match  = {.encoder = encoder, .config = &probe_config};
+    AVBufferRef*                        device = NULL;
+    const int                           rc = wd_vaapi_open_matching_device(&device, NULL, 0, wd_video_encoder_vaapi_device_matches, &match);
     av_buffer_unref(&device);
     return rc >= 0;
 }
 
-static bool wd_video_encoder_select_vaapi_device_for_config(struct wd_video_encoder* encoder,
+static bool wd_video_encoder_select_vaapi_device_for_config(struct wd_video_encoder*              encoder,
                                                             const struct wd_video_encoder_config* config) {
     if (!encoder || !config)
     {
         return false;
     }
-    struct wd_video_encoder_vaapi_match match = {.encoder = encoder, .config = config};
-    AVBufferRef* selected = NULL;
-    char selected_path[PATH_MAX] = {0};
-    const int rc = wd_vaapi_open_matching_device(&selected, selected_path, sizeof(selected_path),
-                                                  wd_video_encoder_vaapi_device_matches, &match);
+    struct wd_video_encoder_vaapi_match match                   = {.encoder = encoder, .config = config};
+    AVBufferRef*                        selected                = NULL;
+    char                                selected_path[PATH_MAX] = {0};
+    const int                           rc =
+        wd_vaapi_open_matching_device(&selected, selected_path, sizeof(selected_path), wd_video_encoder_vaapi_device_matches, &match);
     if (rc < 0)
     {
         wd_video_encoder_log_av_error("failed to discover a codec-capable VAAPI encode device", rc);
@@ -754,15 +745,16 @@ static bool wd_video_encoder_configure_software(struct wd_video_encoder* encoder
          * use multiple encoder threads; keep tiny fixtures single-tile.
          * Old libaom builds that reject the tiling option retain the
          * existing defaults rather than losing software AV1 entirely. */
-        const char* tiles = wd_video_av1_software_tiles(config->width, config->height);
-        const int tiles_rc = av_opt_set(encoder->codec_ctx->priv_data, "tiles", tiles, 0);
+        const char* tiles    = wd_video_av1_software_tiles(config->width, config->height);
+        const int   tiles_rc = av_opt_set(encoder->codec_ctx->priv_data, "tiles", tiles, 0);
         if (tiles_rc < 0)
         {
             WD_LOG_DEBUG("AV1 software tile layout %s unavailable; using libaom default", tiles);
         }
         else
         {
-            WD_LOG_DEBUG("AV1 software encoder: realtime cpu-used=8 threads=%u tiles=%s row-mt=1", WD_VIDEO_ENCODER_SOFTWARE_THREADS, tiles);
+            WD_LOG_DEBUG("AV1 software encoder: realtime cpu-used=8 threads=%u tiles=%s row-mt=1", WD_VIDEO_ENCODER_SOFTWARE_THREADS,
+                         tiles);
         }
     }
     else if (encoder->codec_ctx->priv_data)
@@ -813,15 +805,14 @@ static bool wd_video_encoder_configure_software(struct wd_video_encoder* encoder
     return true;
 }
 
-
 #if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP
 static VADisplay wd_video_encoder_va_display(struct wd_video_encoder* encoder) {
     if (!encoder || !encoder->vaapi_device_ctx)
     {
         return NULL;
     }
-    AVHWDeviceContext* hwdev = (AVHWDeviceContext*)encoder->vaapi_device_ctx->data;
-    AVVAAPIDeviceContext* va = hwdev ? (AVVAAPIDeviceContext*)hwdev->hwctx : NULL;
+    AVHWDeviceContext*    hwdev = (AVHWDeviceContext*)encoder->vaapi_device_ctx->data;
+    AVVAAPIDeviceContext* va    = hwdev ? (AVVAAPIDeviceContext*)hwdev->hwctx : NULL;
     return va ? va->display : NULL;
 }
 
@@ -836,16 +827,14 @@ static bool wd_video_encoder_init_vaapi_vpp(struct wd_video_encoder* encoder) {
     encoder->vaapi_vpp_context = VA_INVALID_ID;
     encoder->vaapi_vpp_ready   = false;
 
-    VAStatus status = vaCreateConfig(display, VAProfileNone, VAEntrypointVideoProc,
-                                     NULL, 0, &encoder->vaapi_vpp_config);
+    VAStatus status = vaCreateConfig(display, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &encoder->vaapi_vpp_config);
     if (status != VA_STATUS_SUCCESS)
     {
         return false;
     }
 
-    status = vaCreateContext(display, encoder->vaapi_vpp_config,
-                             encoder->codec_ctx->width, encoder->codec_ctx->height,
-                             VA_PROGRESSIVE, NULL, 0, &encoder->vaapi_vpp_context);
+    status = vaCreateContext(display, encoder->vaapi_vpp_config, encoder->codec_ctx->width, encoder->codec_ctx->height, VA_PROGRESSIVE,
+                             NULL, 0, &encoder->vaapi_vpp_context);
     if (status != VA_STATUS_SUCCESS)
     {
         (void)vaDestroyConfig(display, encoder->vaapi_vpp_config);
@@ -857,8 +846,7 @@ static bool wd_video_encoder_init_vaapi_vpp(struct wd_video_encoder* encoder) {
     return true;
 }
 
-static uint32_t wd_video_encoder_dmabuf_object_size(const struct wd_frame_drm_plane* plane,
-                                                     uint32_t height) {
+static uint32_t wd_video_encoder_dmabuf_object_size(const struct wd_frame_drm_plane* plane, uint32_t height) {
     if (!plane || plane->fd < 0)
     {
         return 0;
@@ -888,11 +876,8 @@ static uint32_t wd_video_encoder_va_fourcc_from_drm(uint32_t drm_fourcc) {
     }
 }
 
-static VAStatus wd_video_encoder_import_drm_surface(VADisplay display,
-                                                     const struct wd_frame* input,
-                                                     const struct wd_frame_drm_plane* plane,
-                                                     uint32_t object_size,
-                                                     VASurfaceID* surface) {
+static VAStatus wd_video_encoder_import_drm_surface(VADisplay display, const struct wd_frame* input, const struct wd_frame_drm_plane* plane,
+                                                    uint32_t object_size, VASurfaceID* surface) {
     if (!display || !input || !plane || !surface || object_size == 0)
     {
         return VA_STATUS_ERROR_INVALID_PARAMETER;
@@ -937,18 +922,17 @@ static VAStatus wd_video_encoder_import_drm_surface(VADisplay display,
         attributes[1].value.type    = VAGenericValueTypePointer;
         attributes[1].value.value.p = &descriptor;
 
-        status = vaCreateSurfaces(display, VA_RT_FORMAT_RGB32, input->width, input->height,
-                                  surface, 1, attributes, 2);
+        status = vaCreateSurfaces(display, VA_RT_FORMAT_RGB32, input->width, input->height, surface, 1, attributes, 2);
         if (status == VA_STATUS_SUCCESS)
         {
             return status;
         }
 
-        WD_LOG_DEBUG("VAAPI DRM PRIME_2 import rejected format=0x%08x modifier=0x%016llx: %s; retrying legacy PRIME",
-                     input->fourcc, (unsigned long long)plane->modifier, vaErrorStr(status));
+        WD_LOG_DEBUG("VAAPI DRM PRIME_2 import rejected format=0x%08x modifier=0x%016llx: %s; retrying legacy PRIME", input->fourcc,
+                     (unsigned long long)plane->modifier, vaErrorStr(status));
     }
 
-    uintptr_t buffer_handle = (uintptr_t)plane->fd;
+    uintptr_t                      buffer_handle = (uintptr_t)plane->fd;
     VASurfaceAttribExternalBuffers descriptor;
     memset(&descriptor, 0, sizeof(descriptor));
     descriptor.pixel_format = va_fourcc;
@@ -973,22 +957,18 @@ static VAStatus wd_video_encoder_import_drm_surface(VADisplay display,
     attributes[1].value.type    = VAGenericValueTypePointer;
     attributes[1].value.value.p = &descriptor;
 
-    status = vaCreateSurfaces(display, VA_RT_FORMAT_RGB32, input->width, input->height,
-                              surface, 1, attributes, 2);
+    status = vaCreateSurfaces(display, VA_RT_FORMAT_RGB32, input->width, input->height, surface, 1, attributes, 2);
     if (status != VA_STATUS_SUCCESS)
     {
-        WD_LOG_DEBUG("VAAPI legacy DRM PRIME import rejected format=0x%08x stride=%u: %s",
-                     input->fourcc, plane->stride, vaErrorStr(status));
+        WD_LOG_DEBUG("VAAPI legacy DRM PRIME import rejected format=0x%08x stride=%u: %s", input->fourcc, plane->stride,
+                     vaErrorStr(status));
     }
     return status;
 }
 
-static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder,
-                                               const struct wd_frame* input) {
-    if (!encoder || !input || !encoder->vaapi_vpp_ready ||
-        input->storage != WD_FRAME_STORAGE_DRM_PRIME ||
-        input->data.drm.plane_count != 1 || !encoder->vaapi_frames_ctx ||
-        !encoder->frame || input->width != encoder->config.width ||
+static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder, const struct wd_frame* input) {
+    if (!encoder || !input || !encoder->vaapi_vpp_ready || input->storage != WD_FRAME_STORAGE_DRM_PRIME ||
+        input->data.drm.plane_count != 1 || !encoder->vaapi_frames_ctx || !encoder->frame || input->width != encoder->config.width ||
         input->height != encoder->config.height)
     {
         return false;
@@ -1000,16 +980,15 @@ static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder,
         return false;
     }
 
-    const struct wd_frame_drm_plane* plane = &input->data.drm.planes[0];
-    const uint32_t object_size = wd_video_encoder_dmabuf_object_size(plane, input->height);
+    const struct wd_frame_drm_plane* plane       = &input->data.drm.planes[0];
+    const uint32_t                   object_size = wd_video_encoder_dmabuf_object_size(plane, input->height);
     if (object_size == 0)
     {
         return false;
     }
 
     VASurfaceID source_surface = VA_INVALID_SURFACE;
-    VAStatus status = wd_video_encoder_import_drm_surface(display, input, plane,
-                                                           object_size, &source_surface);
+    VAStatus    status         = wd_video_encoder_import_drm_surface(display, input, plane, object_size, &source_surface);
     if (status != VA_STATUS_SUCCESS)
     {
         WD_LOG_DEBUG("VAAPI DRM PRIME VPP failed stage=import status=%s", vaErrorStr(status));
@@ -1025,20 +1004,19 @@ static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder,
         return false;
     }
 
-    const VASurfaceID destination_surface = (VASurfaceID)(uintptr_t)encoder->frame->data[3];
-    VARectangle source_rect = {0, 0, (uint16_t)input->width, (uint16_t)input->height};
-    VARectangle destination_rect = source_rect;
+    const VASurfaceID             destination_surface = (VASurfaceID)(uintptr_t)encoder->frame->data[3];
+    VARectangle                   source_rect         = {0, 0, (uint16_t)input->width, (uint16_t)input->height};
+    VARectangle                   destination_rect    = source_rect;
     VAProcPipelineParameterBuffer params;
     memset(&params, 0, sizeof(params));
-    params.surface       = source_surface;
+    params.surface        = source_surface;
     params.surface_region = &source_rect;
     params.output_region  = &destination_rect;
 
     VABufferID params_buffer = VA_INVALID_ID;
-    bool ok = false;
-    status = vaCreateBuffer(display, encoder->vaapi_vpp_context,
-                            VAProcPipelineParameterBufferType, sizeof(params), 1,
-                            &params, &params_buffer);
+    bool       ok            = false;
+    status =
+        vaCreateBuffer(display, encoder->vaapi_vpp_context, VAProcPipelineParameterBufferType, sizeof(params), 1, &params, &params_buffer);
     if (status != VA_STATUS_SUCCESS)
     {
         WD_LOG_DEBUG("VAAPI DRM PRIME VPP failed stage=create-buffer status=%s", vaErrorStr(status));
@@ -1071,7 +1049,7 @@ static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder,
                      * Encoding remains GPU-resident; this only establishes source
                      * lifetime across the VPP operation. */
                     status = vaSyncSurface(display, destination_surface);
-                    ok = status == VA_STATUS_SUCCESS;
+                    ok     = status == VA_STATUS_SUCCESS;
                     if (!ok)
                     {
                         WD_LOG_DEBUG("VAAPI DRM PRIME VPP failed stage=sync status=%s", vaErrorStr(status));
@@ -1100,7 +1078,7 @@ static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder,
 #endif
 
 static bool wd_video_encoder_configure_vaapi(struct wd_video_encoder* encoder, const struct wd_video_encoder_config* config,
-                                              bool quality_mode) {
+                                             bool quality_mode) {
     if (!wd_video_encoder_select_vaapi_device_for_config(encoder, config))
     {
         return false;
@@ -1173,8 +1151,8 @@ static bool wd_video_encoder_configure_vaapi(struct wd_video_encoder* encoder, c
     }
     if (quality_mode)
     {
-        WD_LOG_INFO("HEVC VAAPI quality mode: rc=CQP qp=%d requested_budget_kib_per_sec=%u",
-                    WD_VIDEO_HEVC_VAAPI_HIGH_BANDWIDTH_QP, config->bitrate_kib_per_second);
+        WD_LOG_INFO("HEVC VAAPI quality mode: rc=CQP qp=%d requested_budget_kib_per_sec=%u", WD_VIDEO_HEVC_VAAPI_HIGH_BANDWIDTH_QP,
+                    config->bitrate_kib_per_second);
     }
 
     encoder->upload_frame->format = AV_PIX_FMT_NV12;
@@ -1242,8 +1220,7 @@ static bool wd_video_encoder_own_packet(struct wd_video_encoder* encoder, AVPack
     {
         return false;
     }
-    struct wd_buffer* buffer =
-        wd_buffer_wrap(owned_packet->data, packet_size, wd_video_encoder_release_avpacket, owned_packet);
+    struct wd_buffer* buffer = wd_buffer_wrap(owned_packet->data, packet_size, wd_video_encoder_release_avpacket, owned_packet);
     if (!buffer)
     {
         av_packet_free(&owned_packet);
@@ -1355,9 +1332,9 @@ void wd_video_encoder_reset(struct wd_video_encoder* encoder) {
 #endif
 
     memset(&encoder->config, 0, sizeof(encoder->config));
-    encoder->configured         = false;
-    encoder->keyframe_requested = false;
-    encoder->next_frame_id      = 0;
+    encoder->configured          = false;
+    encoder->keyframe_requested  = false;
+    encoder->next_frame_id       = 0;
     encoder->vaapi_failed_codecs = 0;
 }
 
@@ -1397,9 +1374,8 @@ uint32_t wd_video_encoder_choose_codec(struct wd_video_encoder* encoder, uint32_
 
     /* A software-only configuration must never initialize/probe a VA-API device.
      * Similarly, a forced VA-API configuration need not discover software codecs. */
-    const uint32_t software = encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_VAAPI
-                                  ? requested & wd_video_encoder_detect_software_codecs()
-                                  : 0;
+    const uint32_t software =
+        encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_VAAPI ? requested & wd_video_encoder_detect_software_codecs() : 0;
     const uint32_t vaapi = encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_SOFTWARE
                                ? requested & wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs
                                : 0;
@@ -1469,8 +1445,7 @@ const char* wd_video_encoder_backend_name(const struct wd_video_encoder* encoder
 
 const char* wd_video_encoder_vaapi_device_path(const struct wd_video_encoder* encoder) {
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
-    if (encoder && encoder->configured && encoder->active_backend == WD_VIDEO_ENCODER_BACKEND_VAAPI &&
-        encoder->vaapi_device[0] != '\0')
+    if (encoder && encoder->configured && encoder->active_backend == WD_VIDEO_ENCODER_BACKEND_VAAPI && encoder->vaapi_device[0] != '\0')
     {
         return encoder->vaapi_device;
     }
@@ -1482,8 +1457,8 @@ const char* wd_video_encoder_vaapi_device_path(const struct wd_video_encoder* en
 
 bool wd_video_encoder_configure(struct wd_video_encoder* encoder, const struct wd_video_encoder_config* config) {
     if (!encoder || encoder->preference == WD_VIDEO_ENCODER_PREFERENCE_OFF || !config ||
-        (config->codec != WD_VIDEO_CODEC_H265 && config->codec != WD_VIDEO_CODEC_H264 && config->codec != WD_VIDEO_CODEC_AV1) || config->width == 0 ||
-        config->height == 0)
+        (config->codec != WD_VIDEO_CODEC_H265 && config->codec != WD_VIDEO_CODEC_H264 && config->codec != WD_VIDEO_CODEC_AV1) ||
+        config->width == 0 || config->height == 0)
     {
         return false;
     }
@@ -1510,9 +1485,9 @@ bool wd_video_encoder_configure(struct wd_video_encoder* encoder, const struct w
     if (encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_SOFTWARE &&
         (encoder->preference == WD_VIDEO_ENCODER_PREFERENCE_VAAPI || (encoder->vaapi_failed_codecs & config->codec) == 0))
     {
-        vaapi_attempted = true;
+        vaapi_attempted           = true;
         const bool prefer_quality = wd_video_hevc_vaapi_prefer_quality(config->codec, config->bitrate_kib_per_second);
-        configured = wd_video_encoder_configure_vaapi(encoder, config, prefer_quality);
+        configured                = wd_video_encoder_configure_vaapi(encoder, config, prefer_quality);
         if (!configured && prefer_quality)
         {
             WD_LOG_WARN("HEVC VAAPI quality mode unavailable; retrying ordinary VAAPI rate control");
@@ -1571,8 +1546,8 @@ bool wd_video_encoder_configure(struct wd_video_encoder* encoder, const struct w
 #endif
 }
 
-bool wd_video_encoder_adopt_content_epoch(struct wd_video_encoder* encoder, uint8_t session_id,
-                                          uint64_t connection_token, uint64_t old_epoch, uint64_t new_epoch) {
+bool wd_video_encoder_adopt_content_epoch(struct wd_video_encoder* encoder, uint8_t session_id, uint64_t connection_token,
+                                          uint64_t old_epoch, uint64_t new_epoch) {
     if (!encoder || !encoder->configured || old_epoch == 0 || new_epoch == 0 || old_epoch == new_epoch ||
         encoder->config.session_id != session_id || encoder->config.connection_token != connection_token ||
         encoder->config.content_epoch != old_epoch)
@@ -1709,10 +1684,8 @@ void wd_video_encoder_packet_release(struct wd_video_encoder_packet* packet) {
     memset(packet, 0, sizeof(*packet));
 }
 
-
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
-static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, uint64_t pts_usec,
-                                             struct wd_video_encoder_packet* packet) {
+static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, uint64_t pts_usec, struct wd_video_encoder_packet* packet) {
     bool frame_sent  = false;
     bool have_output = false;
 
@@ -1826,20 +1799,17 @@ bool wd_video_encoder_encode_xrgb8888(struct wd_video_encoder* encoder, const st
 #endif
 }
 
-
 bool wd_video_encoder_supports_drm_prime(const struct wd_video_encoder* encoder) {
-#if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP && (WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
-    return encoder && encoder->configured &&
-           encoder->active_backend == WD_VIDEO_ENCODER_BACKEND_VAAPI &&
-           encoder->vaapi_vpp_ready;
+#if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP &&                                                                                                    \
+    (WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
+    return encoder && encoder->configured && encoder->active_backend == WD_VIDEO_ENCODER_BACKEND_VAAPI && encoder->vaapi_vpp_ready;
 #else
     (void)encoder;
     return false;
 #endif
 }
 
-bool wd_video_encoder_encode_frame(struct wd_video_encoder* encoder, const struct wd_frame* frame,
-                                   struct wd_video_encoder_packet* packet) {
+bool wd_video_encoder_encode_frame(struct wd_video_encoder* encoder, const struct wd_frame* frame, struct wd_video_encoder_packet* packet) {
     if (!encoder || !frame || !packet || !wd_frame_valid(frame))
     {
         return false;
@@ -1866,13 +1836,13 @@ bool wd_video_encoder_encode_frame(struct wd_video_encoder* encoder, const struc
         return wd_video_encoder_encode_xrgb8888(encoder, &input, packet);
     }
 
-#if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP && (WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
+#if WAYDISPLAY_HAVE_VAAPI_SERVER_VPP &&                                                                                                    \
+    (WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
     if (frame->storage == WD_FRAME_STORAGE_DRM_PRIME)
     {
         memset(packet, 0, sizeof(*packet));
-        if (!wd_video_encoder_supports_drm_prime(encoder) ||
-            frame->width != encoder->config.width || frame->height != encoder->config.height ||
-            !wd_video_encoder_vpp_drm_to_vaapi(encoder, frame))
+        if (!wd_video_encoder_supports_drm_prime(encoder) || frame->width != encoder->config.width ||
+            frame->height != encoder->config.height || !wd_video_encoder_vpp_drm_to_vaapi(encoder, frame))
         {
             return false;
         }

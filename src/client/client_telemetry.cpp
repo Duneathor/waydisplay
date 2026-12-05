@@ -1,12 +1,12 @@
 #include "client_telemetry.hpp"
-#include "window_render_policy.hpp"
-#include "video_output_policy.hpp"
 
 #include "audio_playback.hpp"
 #include "client_net.hpp"
+#include "video_output_policy.hpp"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_time.h"
 #include "waydisplay/wd_video_observation.h"
+#include "window_render_policy.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -96,20 +96,20 @@ void client_stats_accumulate(ClientStatsSnapshot& dst, const ClientStatsSnapshot
     dst.audio_video_sync_drops += src.audio_video_sync_drops;
     dst.audio_video_startup_timeouts += src.audio_video_startup_timeouts;
     dst.audio_video_startup_hold_ms = src.audio_video_startup_hold_ms;
-    dst.audio_playback_state = src.audio_playback_state;
+    dst.audio_playback_state        = src.audio_playback_state;
     dst.video_queue_overflow_drops += src.video_queue_overflow_drops;
     dst.video_decode_queue_drops += src.video_decode_queue_drops;
-    dst.video_decode_queue_depth   = src.video_decode_queue_depth;
-    dst.video_decode_queue_depth_max = std::max(dst.video_decode_queue_depth_max, src.video_decode_queue_depth_max);
-    dst.video_decode_queue_capacity = src.video_decode_queue_capacity;
-    dst.video_decoder_phase = src.video_decoder_phase;
-    dst.video_waiting_keyframe = src.video_waiting_keyframe;
+    dst.video_decode_queue_depth         = src.video_decode_queue_depth;
+    dst.video_decode_queue_depth_max     = std::max(dst.video_decode_queue_depth_max, src.video_decode_queue_depth_max);
+    dst.video_decode_queue_capacity      = src.video_decode_queue_capacity;
+    dst.video_decoder_phase              = src.video_decoder_phase;
+    dst.video_waiting_keyframe           = src.video_waiting_keyframe;
     dst.audio_video_sync_hold_current_ms = src.audio_video_sync_hold_current_ms;
-    dst.audio_video_sync_hold_max_ms = std::max(dst.audio_video_sync_hold_max_ms, src.audio_video_sync_hold_max_ms);
-    dst.video_queue_depth         = src.video_queue_depth;
-    dst.video_queue_depth_max     = std::max(dst.video_queue_depth_max, src.video_queue_depth_max);
-    dst.video_oldest_pts_usec     = src.video_oldest_pts_usec;
-    dst.audio_video_delta_samples = src.audio_video_delta_samples;
+    dst.audio_video_sync_hold_max_ms     = std::max(dst.audio_video_sync_hold_max_ms, src.audio_video_sync_hold_max_ms);
+    dst.video_queue_depth                = src.video_queue_depth;
+    dst.video_queue_depth_max            = std::max(dst.video_queue_depth_max, src.video_queue_depth_max);
+    dst.video_oldest_pts_usec            = src.video_oldest_pts_usec;
+    dst.audio_video_delta_samples        = src.audio_video_delta_samples;
     dst.tile_frames_presented += src.tile_frames_presented;
     dst.tile_content_epoch_presented  = std::max(dst.tile_content_epoch_presented, src.tile_content_epoch_presented);
     dst.video_content_epoch_presented = std::max(dst.video_content_epoch_presented, src.video_content_epoch_presented);
@@ -140,8 +140,7 @@ void client_stats_accumulate(ClientStatsSnapshot& dst, const ClientStatsSnapshot
     dst.tile_present_sum_ns += src.tile_present_sum_ns;
     dst.tile_present_direct += src.tile_present_direct;
     dst.tile_present_overflow_fallbacks += src.tile_present_overflow_fallbacks;
-    dst.tile_present_queue_depth_max =
-        std::max(dst.tile_present_queue_depth_max, src.tile_present_queue_depth_max);
+    dst.tile_present_queue_depth_max = std::max(dst.tile_present_queue_depth_max, src.tile_present_queue_depth_max);
     dst.input_to_present_samples += src.input_to_present_samples;
     dst.input_to_present_sum_ns += src.input_to_present_sum_ns;
     dst.input_seq_present_samples += src.input_seq_present_samples;
@@ -295,9 +294,9 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
     const uint64_t video_present_latency_sum_ns       = logged.video_present_latency_sum_ns;
     const uint64_t audio_video_sync_holds             = logged.audio_video_sync_holds;
     const uint64_t audio_video_sync_drops             = logged.audio_video_sync_drops;
-    const uint64_t audio_video_startup_timeouts        = logged.audio_video_startup_timeouts;
-    const uint32_t audio_video_startup_hold_ms         = logged.audio_video_startup_hold_ms;
-    const uint8_t  audio_playback_state                = logged.audio_playback_state;
+    const uint64_t audio_video_startup_timeouts       = logged.audio_video_startup_timeouts;
+    const uint32_t audio_video_startup_hold_ms        = logged.audio_video_startup_hold_ms;
+    const uint8_t  audio_playback_state               = logged.audio_playback_state;
     const uint64_t video_queue_overflow_drops         = logged.video_queue_overflow_drops;
     const uint64_t video_decode_queue_drops           = logged.video_decode_queue_drops;
     const uint32_t video_decode_queue_depth           = logged.video_decode_queue_depth;
@@ -382,34 +381,31 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
     if (audio_messages_rx != 0 || state.audio_stream_negotiated)
     {
         const ClientAudioClockStatus audio_clock = client_audio_playback_clock_status(state.session.audio_playback);
-        const uint64_t av_present_samples = state.stats.audio_video_present_delta_count.exchange(0, std::memory_order_relaxed);
-        const int64_t av_present_delta = state.stats.audio_video_present_delta_samples.load(std::memory_order_relaxed);
-        WD_LOG_STATS(
-            "client-audio/interval: messages=%llu packets=%llu kib=%.1f decode_failed=%llu discontinuities=%llu late_drops=%llu "
-            "underflows=%llu audio_decode_q_drops=%llu av_holds=%llu av_drops=%llu video_q=%u/%u q_overflow=%llu "
-            "video_decode_q=%u/%u/%u video_decode_q_drops=%llu phase=%u wait_keyframe=%u oldest_pts_us=%llu "
-            "av_delta_samples=%lld av_hold_ms=%u/%u startup_timeouts=%llu startup_hold_ms=%u audio_state=%u playing=%s "
-            "audio_queued_ms=%llu audio_playhead_lag_ms=%llu audio_output_rebases_total=%llu "
-            "av_present_delta_samples=%lld av_present_count=%llu",
-            static_cast<unsigned long long>(audio_messages_rx), static_cast<unsigned long long>(audio_packets_rx),
-            static_cast<double>(audio_bytes_rx) / 1024.0, static_cast<unsigned long long>(audio_decode_failed),
-            static_cast<unsigned long long>(audio_discontinuities), static_cast<unsigned long long>(audio_late_drops),
-            static_cast<unsigned long long>(audio_underflows), static_cast<unsigned long long>(audio_decode_queue_drops),
-            static_cast<unsigned long long>(audio_video_sync_holds), static_cast<unsigned long long>(audio_video_sync_drops),
-            static_cast<unsigned>(video_queue_depth), static_cast<unsigned>(video_queue_depth_max),
-            static_cast<unsigned long long>(video_queue_overflow_drops),
-            static_cast<unsigned>(video_decode_queue_depth), static_cast<unsigned>(video_decode_queue_depth_max),
-            static_cast<unsigned>(video_decode_queue_capacity), static_cast<unsigned long long>(video_decode_queue_drops),
-            static_cast<unsigned>(video_decoder_phase), static_cast<unsigned>(video_waiting_keyframe),
-            static_cast<unsigned long long>(video_oldest_pts_usec), static_cast<long long>(audio_video_delta_samples),
-            static_cast<unsigned>(audio_video_sync_hold_current_ms), static_cast<unsigned>(audio_video_sync_hold_max_ms),
-            static_cast<unsigned long long>(audio_video_startup_timeouts),
-            static_cast<unsigned>(audio_video_startup_hold_ms), static_cast<unsigned>(audio_playback_state),
-            client_audio_playback_is_playing(state.session.audio_playback) ? "yes" : "no",
-            static_cast<unsigned long long>(audio_clock.queued_ms),
-            static_cast<unsigned long long>(audio_clock.playhead_lag_ms),
-            static_cast<unsigned long long>(audio_clock.output_rebases),
-            static_cast<long long>(av_present_delta), static_cast<unsigned long long>(av_present_samples));
+        const uint64_t av_present_samples        = state.stats.audio_video_present_delta_count.exchange(0, std::memory_order_relaxed);
+        const int64_t  av_present_delta          = state.stats.audio_video_present_delta_samples.load(std::memory_order_relaxed);
+        WD_LOG_STATS("client-audio/interval: messages=%llu packets=%llu kib=%.1f decode_failed=%llu discontinuities=%llu late_drops=%llu "
+                     "underflows=%llu audio_decode_q_drops=%llu av_holds=%llu av_drops=%llu video_q=%u/%u q_overflow=%llu "
+                     "video_decode_q=%u/%u/%u video_decode_q_drops=%llu phase=%u wait_keyframe=%u oldest_pts_us=%llu "
+                     "av_delta_samples=%lld av_hold_ms=%u/%u startup_timeouts=%llu startup_hold_ms=%u audio_state=%u playing=%s "
+                     "audio_queued_ms=%llu audio_playhead_lag_ms=%llu audio_output_rebases_total=%llu "
+                     "av_present_delta_samples=%lld av_present_count=%llu",
+                     static_cast<unsigned long long>(audio_messages_rx), static_cast<unsigned long long>(audio_packets_rx),
+                     static_cast<double>(audio_bytes_rx) / 1024.0, static_cast<unsigned long long>(audio_decode_failed),
+                     static_cast<unsigned long long>(audio_discontinuities), static_cast<unsigned long long>(audio_late_drops),
+                     static_cast<unsigned long long>(audio_underflows), static_cast<unsigned long long>(audio_decode_queue_drops),
+                     static_cast<unsigned long long>(audio_video_sync_holds), static_cast<unsigned long long>(audio_video_sync_drops),
+                     static_cast<unsigned>(video_queue_depth), static_cast<unsigned>(video_queue_depth_max),
+                     static_cast<unsigned long long>(video_queue_overflow_drops), static_cast<unsigned>(video_decode_queue_depth),
+                     static_cast<unsigned>(video_decode_queue_depth_max), static_cast<unsigned>(video_decode_queue_capacity),
+                     static_cast<unsigned long long>(video_decode_queue_drops), static_cast<unsigned>(video_decoder_phase),
+                     static_cast<unsigned>(video_waiting_keyframe), static_cast<unsigned long long>(video_oldest_pts_usec),
+                     static_cast<long long>(audio_video_delta_samples), static_cast<unsigned>(audio_video_sync_hold_current_ms),
+                     static_cast<unsigned>(audio_video_sync_hold_max_ms), static_cast<unsigned long long>(audio_video_startup_timeouts),
+                     static_cast<unsigned>(audio_video_startup_hold_ms), static_cast<unsigned>(audio_playback_state),
+                     client_audio_playback_is_playing(state.session.audio_playback) ? "yes" : "no",
+                     static_cast<unsigned long long>(audio_clock.queued_ms), static_cast<unsigned long long>(audio_clock.playhead_lag_ms),
+                     static_cast<unsigned long long>(audio_clock.output_rebases), static_cast<long long>(av_present_delta),
+                     static_cast<unsigned long long>(av_present_samples));
     }
 
     const bool udp_activity = udp_packets != 0 || udp_bytes != 0 || completed != 0 || invalid != 0 || old_gen != 0 || ignored_probe != 0 ||
@@ -482,11 +478,12 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
                                 selection_channel_events != 0 || tcp_async_coalesced != 0;
     if (input_activity)
     {
-        WD_LOG_STATS("client-input/interval: keys=%llu pointer_queued=%llu pointer_coalesced=%llu input_events_queued=%llu input_channel=%llu "
-                     "selection_channel=%llu",
-                     static_cast<unsigned long long>(keys), static_cast<unsigned long long>(pointer),
-                     static_cast<unsigned long long>(tcp_async_coalesced), static_cast<unsigned long long>(input_events),
-                     static_cast<unsigned long long>(input_channel_events), static_cast<unsigned long long>(selection_channel_events));
+        WD_LOG_STATS(
+            "client-input/interval: keys=%llu pointer_queued=%llu pointer_coalesced=%llu input_events_queued=%llu input_channel=%llu "
+            "selection_channel=%llu",
+            static_cast<unsigned long long>(keys), static_cast<unsigned long long>(pointer),
+            static_cast<unsigned long long>(tcp_async_coalesced), static_cast<unsigned long long>(input_events),
+            static_cast<unsigned long long>(input_channel_events), static_cast<unsigned long long>(selection_channel_events));
     }
 
     const bool client_video_activity = video_messages_rx != 0 || video_data_frames_rx != 0 || video_frames_decoded != 0 ||
@@ -495,30 +492,27 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
                                        video_need_keyframe_drops != 0 || video_decoder_resets != 0 || tile_frames_presented != 0;
     if (client_video_activity)
     {
-        const uint64_t now_ns = wd_now_ns();
+        const uint64_t now_ns     = wd_now_ns();
         const uint64_t elapsed_ns = state.stats_log.previous_observation_ns && now_ns > state.stats_log.previous_observation_ns
-                                        ? now_ns - state.stats_log.previous_observation_ns : 0;
+                                        ? now_ns - state.stats_log.previous_observation_ns
+                                        : 0;
         WD_LOG_STATS("client-video-cadence/interval: elapsed_s=%.3f rx_fps=%.2f decode_fps=%.2f "
                      "present_fps=%.2f payload_mbit_per_sec=%.3f tile_presented=%llu",
-                     static_cast<double>(elapsed_ns) / 1000000000.0,
-                     wd_video_rate_per_sec(video_data_frames_rx, elapsed_ns),
-                     wd_video_rate_per_sec(video_frames_decoded, elapsed_ns),
-                     wd_video_rate_per_sec(video_frames_presented, elapsed_ns),
-                     wd_video_payload_mbit_per_sec(video_bytes_rx, elapsed_ns),
-                     static_cast<unsigned long long>(tile_frames_presented));
+                     static_cast<double>(elapsed_ns) / 1000000000.0, wd_video_rate_per_sec(video_data_frames_rx, elapsed_ns),
+                     wd_video_rate_per_sec(video_frames_decoded, elapsed_ns), wd_video_rate_per_sec(video_frames_presented, elapsed_ns),
+                     wd_video_payload_mbit_per_sec(video_bytes_rx, elapsed_ns), static_cast<unsigned long long>(tile_frames_presented));
         WD_LOG_STATS("client-video/interval: messages=%llu data=%llu decoded=%llu presented=%llu tile_presented=%llu "
                      "control=%llu invalid=%llu stale_drop=%llu kib=%.1f decode_avg_ms=%.2f present_age_avg_ms=%.2f decode_failed=%llu "
                      "publish_failed=%llu need_keyframe_drops=%llu resets=%llu last_rx=%llu last_decoded=%llu last_presented=%llu",
                      static_cast<unsigned long long>(video_messages_rx), static_cast<unsigned long long>(video_data_frames_rx),
-                     static_cast<unsigned long long>(video_frames_decoded),
-                     static_cast<unsigned long long>(video_frames_presented), static_cast<unsigned long long>(tile_frames_presented),
-                     static_cast<unsigned long long>(video_control_frames_rx), static_cast<unsigned long long>(video_invalid_frames_rx),
-                     static_cast<unsigned long long>(video_stale_frames_dropped), static_cast<double>(video_bytes_rx) / 1024.0,
-                     avg_ms(video_decode_sum_ns, video_decode_samples), avg_ms(video_present_latency_sum_ns, video_present_latency_samples),
+                     static_cast<unsigned long long>(video_frames_decoded), static_cast<unsigned long long>(video_frames_presented),
+                     static_cast<unsigned long long>(tile_frames_presented), static_cast<unsigned long long>(video_control_frames_rx),
+                     static_cast<unsigned long long>(video_invalid_frames_rx), static_cast<unsigned long long>(video_stale_frames_dropped),
+                     static_cast<double>(video_bytes_rx) / 1024.0, avg_ms(video_decode_sum_ns, video_decode_samples),
+                     avg_ms(video_present_latency_sum_ns, video_present_latency_samples),
                      static_cast<unsigned long long>(video_decode_failed), static_cast<unsigned long long>(video_publish_failed),
                      static_cast<unsigned long long>(video_need_keyframe_drops), static_cast<unsigned long long>(video_decoder_resets),
-                     static_cast<unsigned long long>(video_last_frame_id_rx),
-                     static_cast<unsigned long long>(video_last_frame_id_decoded),
+                     static_cast<unsigned long long>(video_last_frame_id_rx), static_cast<unsigned long long>(video_last_frame_id_decoded),
                      static_cast<unsigned long long>(video_last_frame_id_presented));
     }
 
@@ -553,7 +547,8 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
     if (sdl_render_frames != 0 || sdl_texture_upload_samples != 0 || sdl_present_samples != 0)
     {
         WD_LOG_STATS(
-            "client-render/interval: frames=%llu remote_frames=%llu empty_remote=%llu texture_full=%llu texture_partial=%llu video_full=%llu "
+            "client-render/interval: frames=%llu remote_frames=%llu empty_remote=%llu texture_full=%llu texture_partial=%llu "
+            "video_full=%llu "
             "texture_locks=%llu texture_updates=%llu dirty_rects=%llu grid_rects=%llu bounds_uploads=%llu "
             "cost_full=%llu model_update_us=%.2f model_lock_us=%.2f model_pixel_ns=%.3f source_mpix=%.2f upload_mpix=%.2f "
             "video_upload_mpix=%.2f snapshot_mpix=%.2f snapshot_avg_ms=%.2f snapshot_max_ms=%.2f fb_direct=%llu fb_staged=%llu "
@@ -564,13 +559,13 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
             static_cast<unsigned long long>(sdl_texture_partial_uploads), static_cast<unsigned long long>(sdl_video_texture_uploads),
             static_cast<unsigned long long>(sdl_texture_lock_calls), static_cast<unsigned long long>(sdl_texture_update_calls),
             static_cast<unsigned long long>(sdl_texture_dirty_rects), static_cast<unsigned long long>(sdl_texture_grid_rects),
-            static_cast<unsigned long long>(sdl_texture_bounds_uploads),
-            static_cast<unsigned long long>(sdl_texture_cost_full_uploads), static_cast<double>(sdl_texture_model_update_call_ns) / 1000.0,
-            static_cast<double>(sdl_texture_model_lock_call_ns) / 1000.0, static_cast<double>(sdl_texture_model_pixel_cost_q16) / 65536.0,
-            static_cast<double>(sdl_texture_source_pixels) / 1000000.0, static_cast<double>(sdl_texture_upload_pixels) / 1000000.0,
-            static_cast<double>(sdl_video_texture_upload_pixels) / 1000000.0, static_cast<double>(framebuffer_snapshot_pixels) / 1000000.0,
-            avg_ms(framebuffer_snapshot_sum_ns, framebuffer_snapshot_samples), static_cast<double>(framebuffer_snapshot_max_ns) / 1000000.0,
-            static_cast<unsigned long long>(framebuffer_direct_uploads), static_cast<unsigned long long>(framebuffer_staged_uploads),
+            static_cast<unsigned long long>(sdl_texture_bounds_uploads), static_cast<unsigned long long>(sdl_texture_cost_full_uploads),
+            static_cast<double>(sdl_texture_model_update_call_ns) / 1000.0, static_cast<double>(sdl_texture_model_lock_call_ns) / 1000.0,
+            static_cast<double>(sdl_texture_model_pixel_cost_q16) / 65536.0, static_cast<double>(sdl_texture_source_pixels) / 1000000.0,
+            static_cast<double>(sdl_texture_upload_pixels) / 1000000.0, static_cast<double>(sdl_video_texture_upload_pixels) / 1000000.0,
+            static_cast<double>(framebuffer_snapshot_pixels) / 1000000.0, avg_ms(framebuffer_snapshot_sum_ns, framebuffer_snapshot_samples),
+            static_cast<double>(framebuffer_snapshot_max_ns) / 1000000.0, static_cast<unsigned long long>(framebuffer_direct_uploads),
+            static_cast<unsigned long long>(framebuffer_staged_uploads),
             avg_ms(framebuffer_lock_wait_sum_ns, framebuffer_lock_wait_samples),
             static_cast<double>(framebuffer_lock_wait_max_ns) / 1000000.0,
             avg_ms(framebuffer_lock_hold_sum_ns, framebuffer_lock_hold_samples),
@@ -695,16 +690,16 @@ void sample_client_stats(ClientState& state, bool log_stats) {
     const uint64_t video_gpu_present_fallbacks   = take_stat(state.stats.video_gpu_present_fallbacks);
     const uint64_t audio_video_sync_holds        = take_stat(state.stats.audio_video_sync_holds);
     const uint64_t audio_video_sync_drops        = take_stat(state.stats.audio_video_sync_drops);
-    const uint64_t audio_video_startup_timeouts   = take_stat(state.stats.audio_video_startup_timeouts);
-    const uint32_t audio_video_startup_hold_ms    = state.stats.audio_video_startup_hold_ms.load(std::memory_order_relaxed);
-    const uint8_t  audio_playback_state           = state.stats.audio_playback_state.load(std::memory_order_relaxed);
+    const uint64_t audio_video_startup_timeouts  = take_stat(state.stats.audio_video_startup_timeouts);
+    const uint32_t audio_video_startup_hold_ms   = state.stats.audio_video_startup_hold_ms.load(std::memory_order_relaxed);
+    const uint8_t  audio_playback_state          = state.stats.audio_playback_state.load(std::memory_order_relaxed);
     const uint64_t video_queue_overflow_drops    = take_stat(state.stats.video_queue_overflow_drops);
     const uint64_t video_decode_queue_drops      = take_stat(state.stats.video_decode_queue_drops);
-    const uint32_t video_decode_queue_depth = state.stats.video_decode_queue_depth.load(std::memory_order_relaxed);
-    const uint32_t video_decode_queue_depth_max = state.stats.video_decode_queue_depth_max.exchange(0, std::memory_order_relaxed);
-    const uint16_t video_decode_queue_capacity = static_cast<uint16_t>(WD_CLIENT_VIDEO_DECODE_INPUT_QUEUE_CAPACITY);
-    uint8_t video_decoder_phase = 0;
-    uint8_t video_waiting_keyframe = 0;
+    const uint32_t video_decode_queue_depth      = state.stats.video_decode_queue_depth.load(std::memory_order_relaxed);
+    const uint32_t video_decode_queue_depth_max  = state.stats.video_decode_queue_depth_max.exchange(0, std::memory_order_relaxed);
+    const uint16_t video_decode_queue_capacity   = static_cast<uint16_t>(WD_CLIENT_VIDEO_DECODE_INPUT_QUEUE_CAPACITY);
+    uint8_t        video_decoder_phase           = 0;
+    uint8_t        video_waiting_keyframe        = 0;
     {
         std::lock_guard<std::mutex> lock(state.session.video_decoder_mutex);
         video_decoder_phase = static_cast<uint8_t>(state.session.video_phase);
@@ -714,7 +709,7 @@ void sample_client_stats(ClientState& state, bool log_stats) {
         video_waiting_keyframe = state.session.video_decode_wait_keyframe ? 1u : 0u;
     }
     const uint32_t audio_video_sync_hold_current_ms = state.stats.audio_video_sync_hold_current_ms.load(std::memory_order_relaxed);
-    const uint32_t audio_video_sync_hold_max_ms = state.stats.audio_video_sync_hold_max_ms.exchange(0, std::memory_order_relaxed);
+    const uint32_t audio_video_sync_hold_max_ms     = state.stats.audio_video_sync_hold_max_ms.exchange(0, std::memory_order_relaxed);
     const uint32_t video_queue_depth_max =
         static_cast<uint32_t>(std::min<uint64_t>(take_stat(state.stats.video_queue_depth_max), UINT32_MAX));
     uint32_t video_queue_depth     = 0;
@@ -725,18 +720,18 @@ void sample_client_stats(ClientState& state, bool log_stats) {
         const ClientQueuedVideoFrame* oldest = state.video_present_queue.front();
         video_oldest_pts_usec                = oldest ? oldest->pts_usec : 0;
     }
-    const int64_t  audio_video_delta_samples = state.stats.audio_video_delta_samples.load(std::memory_order_relaxed);
-    const uint64_t tile_frames_presented           = take_stat(state.stats.tile_frames_presented);
-    const uint64_t tile_content_epoch_presented     = state.stats.tile_content_epoch_presented.load(std::memory_order_relaxed);
-    const uint64_t video_content_epoch_presented    = state.stats.video_content_epoch_presented.load(std::memory_order_relaxed);
-    const uint64_t audio_messages_rx         = take_stat(state.stats.audio_messages_rx);
-    const uint64_t audio_packets_rx          = take_stat(state.stats.audio_packets_rx);
-    const uint64_t audio_bytes_rx            = take_stat(state.stats.audio_bytes_rx);
-    const uint64_t audio_decode_failed       = take_stat(state.stats.audio_decode_failed);
-    const uint64_t audio_decode_queue_drops   = take_stat(state.stats.audio_decode_queue_drops);
-    const uint64_t audio_discontinuities     = take_stat(state.stats.audio_discontinuities);
-    const uint64_t audio_late_drops          = take_stat(state.stats.audio_late_drops);
-    const uint64_t audio_underflows          = take_stat(state.stats.audio_underflows);
+    const int64_t  audio_video_delta_samples     = state.stats.audio_video_delta_samples.load(std::memory_order_relaxed);
+    const uint64_t tile_frames_presented         = take_stat(state.stats.tile_frames_presented);
+    const uint64_t tile_content_epoch_presented  = state.stats.tile_content_epoch_presented.load(std::memory_order_relaxed);
+    const uint64_t video_content_epoch_presented = state.stats.video_content_epoch_presented.load(std::memory_order_relaxed);
+    const uint64_t audio_messages_rx             = take_stat(state.stats.audio_messages_rx);
+    const uint64_t audio_packets_rx              = take_stat(state.stats.audio_packets_rx);
+    const uint64_t audio_bytes_rx                = take_stat(state.stats.audio_bytes_rx);
+    const uint64_t audio_decode_failed           = take_stat(state.stats.audio_decode_failed);
+    const uint64_t audio_decode_queue_drops      = take_stat(state.stats.audio_decode_queue_drops);
+    const uint64_t audio_discontinuities         = take_stat(state.stats.audio_discontinuities);
+    const uint64_t audio_late_drops              = take_stat(state.stats.audio_late_drops);
+    const uint64_t audio_underflows              = take_stat(state.stats.audio_underflows);
     client_reap_async_udp_receives(state);
     const uint64_t udp_async_posted                   = take_stat(state.stats.udp_async_posted);
     const uint64_t udp_async_retired                  = take_stat(state.stats.udp_async_retired);
@@ -879,9 +874,9 @@ void sample_client_stats(ClientState& state, bool log_stats) {
     sample.video_gpu_present_fallbacks        = video_gpu_present_fallbacks;
     sample.audio_video_sync_holds             = audio_video_sync_holds;
     sample.audio_video_sync_drops             = audio_video_sync_drops;
-    sample.audio_video_startup_timeouts        = audio_video_startup_timeouts;
-    sample.audio_video_startup_hold_ms         = audio_video_startup_hold_ms;
-    sample.audio_playback_state                = audio_playback_state;
+    sample.audio_video_startup_timeouts       = audio_video_startup_timeouts;
+    sample.audio_video_startup_hold_ms        = audio_video_startup_hold_ms;
+    sample.audio_playback_state               = audio_playback_state;
     sample.video_queue_overflow_drops         = video_queue_overflow_drops;
     sample.video_decode_queue_drops           = video_decode_queue_drops;
     sample.video_decode_queue_depth           = video_decode_queue_depth;
@@ -896,8 +891,8 @@ void sample_client_stats(ClientState& state, bool log_stats) {
     sample.video_oldest_pts_usec              = video_oldest_pts_usec;
     sample.audio_video_delta_samples          = audio_video_delta_samples;
     sample.tile_frames_presented              = tile_frames_presented;
-    sample.tile_content_epoch_presented        = tile_content_epoch_presented;
-    sample.video_content_epoch_presented       = video_content_epoch_presented;
+    sample.tile_content_epoch_presented       = tile_content_epoch_presented;
+    sample.video_content_epoch_presented      = video_content_epoch_presented;
     sample.audio_messages_rx                  = audio_messages_rx;
     sample.audio_packets_rx                   = audio_packets_rx;
     sample.audio_bytes_rx                     = audio_bytes_rx;
@@ -971,16 +966,17 @@ void sample_client_stats(ClientState& state, bool log_stats) {
     sample.sdl_present_max_ns                 = sdl_present_max_ns;
     client_stats_accumulate(state.stats_log.totals, sample);
 
-    const bool video_feedback_heartbeat = state.video_stream_negotiated || state.session.video_tcp_connected.load(std::memory_order_acquire);
+    const bool video_feedback_heartbeat =
+        state.video_stream_negotiated || state.session.video_tcp_connected.load(std::memory_order_acquire);
     const bool feedback_activity =
         video_feedback_heartbeat || udp_packets != 0 || udp_bytes != 0 || completed != 0 || partial_timeouts != 0 || invalid != 0 ||
         old_gen != 0 || retx != 0 || udp_interarrival_samples != 0 || video_messages_rx != 0 || video_data_frames_rx != 0 ||
         video_frames_rx != 0 || video_frames_decoded != 0 || video_frames_presented != 0 || video_decode_failed != 0 ||
         video_publish_failed != 0 || video_control_frames_rx != 0 || video_invalid_frames_rx != 0 || video_stale_frames_dropped != 0 ||
         video_need_keyframe_drops != 0 || video_decoder_resets != 0 || audio_messages_rx != 0 || audio_packets_rx != 0 ||
-        audio_decode_failed != 0 || audio_decode_queue_drops != 0 || audio_discontinuities != 0 || audio_late_drops != 0 || audio_video_sync_holds != 0 ||
-        audio_video_sync_drops != 0 || audio_video_startup_timeouts != 0 || video_queue_depth != 0 || video_queue_overflow_drops != 0 ||
-        video_decode_queue_drops != 0 || tile_frames_presented != 0 || video_gpu_frames_presented != 0 ||
+        audio_decode_failed != 0 || audio_decode_queue_drops != 0 || audio_discontinuities != 0 || audio_late_drops != 0 ||
+        audio_video_sync_holds != 0 || audio_video_sync_drops != 0 || audio_video_startup_timeouts != 0 || video_queue_depth != 0 ||
+        video_queue_overflow_drops != 0 || video_decode_queue_drops != 0 || tile_frames_presented != 0 || video_gpu_frames_presented != 0 ||
         video_gpu_present_failures != 0 || video_gpu_present_fallbacks != 0 || tile_present_direct != 0 ||
         tile_present_overflow_fallbacks != 0 || lock_wait_samples != 0;
 
@@ -992,12 +988,10 @@ void sample_client_stats(ClientState& state, bool log_stats) {
             feedback.session_id       = state.config.session_id;
             feedback.connection_token = state.config.connection_token;
         }
-        feedback.flags = client_window_feedback_flags(
-            state.render_feedback_visible.load(std::memory_order_relaxed),
-            state.render_feedback_focused.load(std::memory_order_relaxed));
+        feedback.flags = client_window_feedback_flags(state.render_feedback_visible.load(std::memory_order_relaxed),
+                                                      state.render_feedback_focused.load(std::memory_order_relaxed));
         ClientVideoOutputCapabilities output_capabilities{};
-        output_capabilities.drm_prime_import =
-            state.video_gpu_present_supported.load(std::memory_order_relaxed);
+        output_capabilities.drm_prime_import = state.video_gpu_present_supported.load(std::memory_order_relaxed);
         if (client_video_output_storage(true, output_capabilities) == ClientVideoOutputStorage::DrmPrime)
         {
             feedback.flags |= WD_CLIENT_STATS_GPU_PRESENT_CAPABLE;
@@ -1017,70 +1011,69 @@ void sample_client_stats(ClientState& state, bool log_stats) {
         /* Render-pressure feedback must count presentations caused by remote
          * texture updates only. Local exposes, menus, and window-system redraws
          * do not represent capacity consumed by the tile stream. */
-        feedback.render_frames                 = sdl_remote_frames;
-        feedback.present_samples               = sdl_present_samples;
-        feedback.present_sum_ns                = sdl_present_sum_ns;
-        feedback.present_max_ns                = sdl_present_max_ns;
-        feedback.input_present_samples         = input_seq_present_samples;
-        feedback.input_present_sum_ns          = input_seq_present_sum_ns;
-        feedback.video_frames_rx               = video_frames_rx;
-        feedback.video_bytes_rx                = video_bytes_rx;
-        feedback.video_frames_decoded          = video_frames_decoded;
-        feedback.video_frames_presented        = video_frames_presented;
-        feedback.video_decode_failed           = video_decode_failed;
-        feedback.video_publish_failed          = video_publish_failed;
-        feedback.video_control_frames_rx       = video_control_frames_rx;
-        feedback.video_need_keyframe_drops     = video_need_keyframe_drops;
-        feedback.video_decoder_resets          = video_decoder_resets;
-        feedback.video_decode_samples          = video_decode_samples;
-        feedback.video_decode_sum_ns           = video_decode_sum_ns;
-        feedback.video_messages_rx             = video_messages_rx;
-        feedback.video_data_frames_rx          = video_data_frames_rx;
-        feedback.video_invalid_frames_rx       = video_invalid_frames_rx;
-        feedback.video_stale_frames_dropped    = video_stale_frames_dropped;
-        feedback.video_last_frame_id_rx        = video_last_frame_id_rx;
-        feedback.video_last_frame_id_decoded   = video_last_frame_id_decoded;
-        feedback.video_last_frame_id_presented = video_last_frame_id_presented;
-        feedback.video_present_latency_samples = video_present_latency_samples;
-        feedback.video_present_latency_sum_ns  = video_present_latency_sum_ns;
-        feedback.audio_messages_rx             = audio_messages_rx;
-        feedback.audio_packets_rx              = audio_packets_rx;
-        feedback.audio_bytes_rx                = audio_bytes_rx;
-        feedback.audio_decode_failed           = audio_decode_failed;
-        feedback.audio_discontinuities         = audio_discontinuities;
-        feedback.audio_late_drops              = audio_late_drops;
-        feedback.audio_underflows              = audio_underflows;
-        feedback.audio_video_sync_holds        = audio_video_sync_holds;
-        feedback.audio_video_sync_drops        = audio_video_sync_drops;
-        feedback.video_decode_queue_drops       = video_decode_queue_drops;
-        feedback.video_decode_queue_depth       = video_decode_queue_depth;
-        feedback.video_decode_queue_depth_max   = video_decode_queue_depth_max;
-        feedback.video_decode_queue_capacity    = video_decode_queue_capacity;
-        feedback.video_decoder_phase            = video_decoder_phase;
-        feedback.video_waiting_keyframe          = video_waiting_keyframe;
+        feedback.render_frames                    = sdl_remote_frames;
+        feedback.present_samples                  = sdl_present_samples;
+        feedback.present_sum_ns                   = sdl_present_sum_ns;
+        feedback.present_max_ns                   = sdl_present_max_ns;
+        feedback.input_present_samples            = input_seq_present_samples;
+        feedback.input_present_sum_ns             = input_seq_present_sum_ns;
+        feedback.video_frames_rx                  = video_frames_rx;
+        feedback.video_bytes_rx                   = video_bytes_rx;
+        feedback.video_frames_decoded             = video_frames_decoded;
+        feedback.video_frames_presented           = video_frames_presented;
+        feedback.video_decode_failed              = video_decode_failed;
+        feedback.video_publish_failed             = video_publish_failed;
+        feedback.video_control_frames_rx          = video_control_frames_rx;
+        feedback.video_need_keyframe_drops        = video_need_keyframe_drops;
+        feedback.video_decoder_resets             = video_decoder_resets;
+        feedback.video_decode_samples             = video_decode_samples;
+        feedback.video_decode_sum_ns              = video_decode_sum_ns;
+        feedback.video_messages_rx                = video_messages_rx;
+        feedback.video_data_frames_rx             = video_data_frames_rx;
+        feedback.video_invalid_frames_rx          = video_invalid_frames_rx;
+        feedback.video_stale_frames_dropped       = video_stale_frames_dropped;
+        feedback.video_last_frame_id_rx           = video_last_frame_id_rx;
+        feedback.video_last_frame_id_decoded      = video_last_frame_id_decoded;
+        feedback.video_last_frame_id_presented    = video_last_frame_id_presented;
+        feedback.video_present_latency_samples    = video_present_latency_samples;
+        feedback.video_present_latency_sum_ns     = video_present_latency_sum_ns;
+        feedback.audio_messages_rx                = audio_messages_rx;
+        feedback.audio_packets_rx                 = audio_packets_rx;
+        feedback.audio_bytes_rx                   = audio_bytes_rx;
+        feedback.audio_decode_failed              = audio_decode_failed;
+        feedback.audio_discontinuities            = audio_discontinuities;
+        feedback.audio_late_drops                 = audio_late_drops;
+        feedback.audio_underflows                 = audio_underflows;
+        feedback.audio_video_sync_holds           = audio_video_sync_holds;
+        feedback.audio_video_sync_drops           = audio_video_sync_drops;
+        feedback.video_decode_queue_drops         = video_decode_queue_drops;
+        feedback.video_decode_queue_depth         = video_decode_queue_depth;
+        feedback.video_decode_queue_depth_max     = video_decode_queue_depth_max;
+        feedback.video_decode_queue_capacity      = video_decode_queue_capacity;
+        feedback.video_decoder_phase              = video_decoder_phase;
+        feedback.video_waiting_keyframe           = video_waiting_keyframe;
         feedback.audio_video_sync_hold_current_ms = audio_video_sync_hold_current_ms;
         feedback.audio_video_sync_hold_max_ms     = audio_video_sync_hold_max_ms;
-        feedback.audio_video_startup_timeouts   = audio_video_startup_timeouts;
-        feedback.audio_video_startup_hold_ms    = audio_video_startup_hold_ms;
-        feedback.audio_playback_state           = audio_playback_state;
-        feedback.video_queue_overflow_drops    = video_queue_overflow_drops;
-        feedback.video_queue_depth             = video_queue_depth;
-        feedback.video_queue_depth_max         = video_queue_depth_max;
-        feedback.video_oldest_pts_usec         = video_oldest_pts_usec;
-        feedback.audio_video_delta_samples     = audio_video_delta_samples;
-        feedback.tile_frames_presented         = tile_frames_presented;
-        feedback.tile_content_epoch_presented   = tile_content_epoch_presented;
-        feedback.video_content_epoch_presented  = video_content_epoch_presented;
-        feedback.video_gpu_frames_presented     = video_gpu_frames_presented;
-        feedback.video_gpu_present_failures     = video_gpu_present_failures;
-        feedback.video_gpu_present_fallbacks    = video_gpu_present_fallbacks;
-        feedback.tile_present_direct            = tile_present_direct;
-        feedback.tile_present_overflow_fallbacks = tile_present_overflow_fallbacks;
-        feedback.tile_present_queue_depth_max   =
-            static_cast<uint32_t>(std::min<uint64_t>(tile_present_queue_depth_max, UINT32_MAX));
-        feedback.lock_wait_samples              = lock_wait_samples;
-        feedback.lock_wait_sum_ns               = lock_wait_sum_ns;
-        feedback.lock_wait_max_ns               = lock_wait_max_ns;
+        feedback.audio_video_startup_timeouts     = audio_video_startup_timeouts;
+        feedback.audio_video_startup_hold_ms      = audio_video_startup_hold_ms;
+        feedback.audio_playback_state             = audio_playback_state;
+        feedback.video_queue_overflow_drops       = video_queue_overflow_drops;
+        feedback.video_queue_depth                = video_queue_depth;
+        feedback.video_queue_depth_max            = video_queue_depth_max;
+        feedback.video_oldest_pts_usec            = video_oldest_pts_usec;
+        feedback.audio_video_delta_samples        = audio_video_delta_samples;
+        feedback.tile_frames_presented            = tile_frames_presented;
+        feedback.tile_content_epoch_presented     = tile_content_epoch_presented;
+        feedback.video_content_epoch_presented    = video_content_epoch_presented;
+        feedback.video_gpu_frames_presented       = video_gpu_frames_presented;
+        feedback.video_gpu_present_failures       = video_gpu_present_failures;
+        feedback.video_gpu_present_fallbacks      = video_gpu_present_fallbacks;
+        feedback.tile_present_direct              = tile_present_direct;
+        feedback.tile_present_overflow_fallbacks  = tile_present_overflow_fallbacks;
+        feedback.tile_present_queue_depth_max     = static_cast<uint32_t>(std::min<uint64_t>(tile_present_queue_depth_max, UINT32_MAX));
+        feedback.lock_wait_samples                = lock_wait_samples;
+        feedback.lock_wait_sum_ns                 = lock_wait_sum_ns;
+        feedback.lock_wait_max_ns                 = lock_wait_max_ns;
         if (feedback.session_id != 0)
         {
             client_send_stats(state, feedback);

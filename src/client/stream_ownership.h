@@ -24,13 +24,12 @@ struct wd_client_stream_ownership {
 #define WD_CLIENT_STREAM_OWNERSHIP_INITIAL_STATE UINT64_C(2)
 #define WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER   {WD_CLIENT_STREAM_OWNERSHIP_INITIAL_STATE}
 
-void wd_client_stream_ownership_init(struct wd_client_stream_ownership* ownership);
-struct wd_client_content_ownership_snapshot
-wd_client_stream_ownership_snapshot(const struct wd_client_stream_ownership* ownership);
-uint64_t wd_client_stream_ownership_begin_video_stream(struct wd_client_stream_ownership* ownership);
-uint64_t wd_client_stream_ownership_end_video_stream(struct wd_client_stream_ownership* ownership);
-uint64_t wd_client_stream_ownership_reset_to_video(struct wd_client_stream_ownership* ownership);
-uint64_t wd_client_stream_ownership_reset_to_tiles(struct wd_client_stream_ownership* ownership);
+void                                        wd_client_stream_ownership_init(struct wd_client_stream_ownership* ownership);
+struct wd_client_content_ownership_snapshot wd_client_stream_ownership_snapshot(const struct wd_client_stream_ownership* ownership);
+uint64_t                                    wd_client_stream_ownership_begin_video_stream(struct wd_client_stream_ownership* ownership);
+uint64_t                                    wd_client_stream_ownership_end_video_stream(struct wd_client_stream_ownership* ownership);
+uint64_t                                    wd_client_stream_ownership_reset_to_video(struct wd_client_stream_ownership* ownership);
+uint64_t                                    wd_client_stream_ownership_reset_to_tiles(struct wd_client_stream_ownership* ownership);
 bool wd_client_stream_ownership_is_current(const struct wd_client_stream_ownership* ownership, uint64_t epoch,
                                            enum wd_client_content_owner owner);
 

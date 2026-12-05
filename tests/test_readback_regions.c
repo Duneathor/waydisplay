@@ -4,14 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#define CHECK(expr)                                                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(expr))                                                                                                   \
-        {                                                                                                              \
-            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                         \
-            return 1;                                                                                                  \
-        }                                                                                                              \
+#define CHECK(expr)                                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(expr))                                                                                                                       \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                               \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
     } while (0)
 
 int main(void) {
@@ -20,8 +20,8 @@ int main(void) {
     bool                      damage[16];
 
     memset(damage, 0, sizeof(damage));
-    damage[0]  = true;
-    damage[15] = true;
+    damage[0]    = true;
+    damage[15]   = true;
     size_t count = wd_readback_plan_regions(false, damage, 2, 16, 4, 64, 64, 256, 256, regions, 8, &full);
     CHECK(count == 2);
     CHECK(!full);
@@ -50,24 +50,24 @@ int main(void) {
 
     /* Partial edge tiles must be clipped to the actual framebuffer. */
     bool edge_damage[9] = {false};
-    edge_damage[8] = true;
-    full = true;
-    count = wd_readback_plan_regions(false, edge_damage, 1, 9, 3, 64, 64, 150, 130, regions, 8, &full);
+    edge_damage[8]      = true;
+    full                = true;
+    count               = wd_readback_plan_regions(false, edge_damage, 1, 9, 3, 64, 64, 150, 130, regions, 8, &full);
     CHECK(count == 1 && !full);
     CHECK(regions[0].x == 128 && regions[0].y == 128 && regions[0].width == 22 && regions[0].height == 2);
 
     /* Capacity one degrades to the exact dirty bounding rectangle. */
     memset(damage, 0, sizeof(damage));
-    damage[0] = true;
+    damage[0]  = true;
     damage[10] = true;
-    full = true;
-    count = wd_readback_plan_regions(false, damage, 2, 16, 4, 64, 64, 256, 256, regions, 1, &full);
+    full       = true;
+    count      = wd_readback_plan_regions(false, damage, 2, 16, 4, 64, 64, 256, 256, regions, 1, &full);
     CHECK(count == 1 && !full);
     CHECK(regions[0].x == 0 && regions[0].y == 0 && regions[0].width == 192 && regions[0].height == 192);
 
     /* Inconsistent count/bitmap input is conservative rather than silently empty. */
     memset(damage, 0, sizeof(damage));
-    full = false;
+    full  = false;
     count = wd_readback_plan_regions(false, damage, 1, 16, 4, 64, 64, 256, 256, regions, 8, &full);
     CHECK(count == 1 && full);
     CHECK(regions[0].x == 0 && regions[0].y == 0 && regions[0].width == 256 && regions[0].height == 256);

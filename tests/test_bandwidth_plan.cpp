@@ -1,6 +1,5 @@
-#include "wd_bandwidth_plan.h"
-
 #include "waydisplay/wd_config.h"
+#include "wd_bandwidth_plan.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -12,7 +11,7 @@ int failures = 0;
     {                                                                                                                                      \
         if (!(expr))                                                                                                                       \
         {                                                                                                                                  \
-            std::fprintf(stderr, "CHECK failed: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                \
+            std::fprintf(stderr, "CHECK failed: %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                  \
             ++failures;                                                                                                                    \
         }                                                                                                                                  \
     } while (0)
@@ -20,7 +19,7 @@ int failures = 0;
 uint64_t pct(uint64_t value, uint32_t percent) {
     return (value / 100u) * percent + ((value % 100u) * percent) / 100u;
 }
-}
+} // namespace
 
 int main() {
     constexpr uint64_t link = 12399ull * 1024ull;
@@ -40,7 +39,7 @@ int main() {
     CHECK(wd_bandwidth_plan_is_valid(&tiles, WD_BANDWIDTH_MODE_TILES));
     CHECK(tiles.fresh_tile_bytes_per_second == pct(link, 70u));
     CHECK(tiles.repair_bytes_per_second == pct(link, 5u));
-    const uint64_t tile_media = wd_bandwidth_plan_media_bytes(&tiles, WD_BANDWIDTH_MODE_TILES);
+    const uint64_t tile_media         = wd_bandwidth_plan_media_bytes(&tiles, WD_BANDWIDTH_MODE_TILES);
     const uint64_t nominal_tile_media = pct(link, 75u);
     CHECK(tile_media <= nominal_tile_media);
     CHECK(nominal_tile_media - tile_media <= 1u);
@@ -64,28 +63,27 @@ int main() {
     for (uint64_t odd_link : odd_links)
     {
         const uint32_t odd_bitrate = wd_bandwidth_audio_select_bitrate(odd_link, WD_AUDIO_BITRATE_DEFAULT, WD_AUDIO_BITRATE_MIN);
-        const bool odd_audio = odd_bitrate != 0;
-        const auto odd_video = wd_bandwidth_plan_build(odd_link, WD_BANDWIDTH_MODE_VIDEO, odd_audio, odd_bitrate);
-        const auto odd_tiles = wd_bandwidth_plan_build(odd_link, WD_BANDWIDTH_MODE_TILES, odd_audio, odd_bitrate);
+        const bool     odd_audio   = odd_bitrate != 0;
+        const auto     odd_video   = wd_bandwidth_plan_build(odd_link, WD_BANDWIDTH_MODE_VIDEO, odd_audio, odd_bitrate);
+        const auto     odd_tiles   = wd_bandwidth_plan_build(odd_link, WD_BANDWIDTH_MODE_TILES, odd_audio, odd_bitrate);
         CHECK(wd_bandwidth_plan_is_valid(&odd_video, WD_BANDWIDTH_MODE_VIDEO));
         CHECK(wd_bandwidth_plan_is_valid(&odd_tiles, WD_BANDWIDTH_MODE_TILES));
-        CHECK(odd_video.video_bytes_per_second + odd_video.audio_cap_bytes_per_second +
-                  odd_video.control_bytes_per_second + odd_video.overhead_bytes_per_second <=
+        CHECK(odd_video.video_bytes_per_second + odd_video.audio_cap_bytes_per_second + odd_video.control_bytes_per_second +
+                  odd_video.overhead_bytes_per_second <=
               odd_link);
-        CHECK(odd_tiles.fresh_tile_bytes_per_second + odd_tiles.repair_bytes_per_second +
-                  odd_tiles.audio_cap_bytes_per_second + odd_tiles.control_bytes_per_second +
-                  odd_tiles.overhead_bytes_per_second <=
+        CHECK(odd_tiles.fresh_tile_bytes_per_second + odd_tiles.repair_bytes_per_second + odd_tiles.audio_cap_bytes_per_second +
+                  odd_tiles.control_bytes_per_second + odd_tiles.overhead_bytes_per_second <=
               odd_link);
     }
 
     wd_bandwidth_plan impossible{};
-    impossible.link_bytes_per_second = UINT64_MAX;
-    impossible.overhead_bytes_per_second = UINT64_MAX;
-    impossible.control_bytes_per_second = UINT64_MAX;
-    impossible.audio_cap_bytes_per_second = UINT64_MAX;
+    impossible.link_bytes_per_second           = UINT64_MAX;
+    impossible.overhead_bytes_per_second       = UINT64_MAX;
+    impossible.control_bytes_per_second        = UINT64_MAX;
+    impossible.audio_cap_bytes_per_second      = UINT64_MAX;
     impossible.audio_required_bytes_per_second = UINT64_MAX;
     impossible.audio_reserved_bytes_per_second = UINT64_MAX;
-    impossible.video_bytes_per_second = UINT64_MAX;
+    impossible.video_bytes_per_second          = UINT64_MAX;
     CHECK(!wd_bandwidth_plan_is_valid(&impossible, WD_BANDWIDTH_MODE_VIDEO));
     CHECK(!wd_bandwidth_plan_is_valid(&video, static_cast<wd_bandwidth_mode>(255)));
     CHECK(wd_bandwidth_plan_media_bytes(&video, static_cast<wd_bandwidth_mode>(255)) == 0);

@@ -1,12 +1,12 @@
-#include "waydisplay/wd_tile.h"
-#include "waydisplay/wd_time.h"
-#include "wd_server_internal.h"
-#include "wd_stream_pipeline_internal.h"
-#include "wd_readback_regions.h"
-#include "wd_readback_pixels.h"
-#include "wd_gpu_capture.h"
 #include "video_gpu_capture_policy.h"
 #include "video_gpu_capture_runtime_policy.h"
+#include "waydisplay/wd_tile.h"
+#include "waydisplay/wd_time.h"
+#include "wd_gpu_capture.h"
+#include "wd_readback_pixels.h"
+#include "wd_readback_regions.h"
+#include "wd_server_internal.h"
+#include "wd_stream_pipeline_internal.h"
 
 #include <drm_fourcc.h>
 #include <string.h>
@@ -14,8 +14,7 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 
-static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct wlr_buffer* buffer,
-                                             uint32_t* destination) {
+static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct wlr_buffer* buffer, uint32_t* destination) {
     if (!server || !buffer || !destination)
     {
         return false;
@@ -56,9 +55,8 @@ static bool readback_buffer_data_ptr_xrgb8888(struct wd_server* server, struct w
     }
     }
 
-    const bool ok = wd_readback_copy_pixels(destination, server->framebuffer_bytes,
-                                            server->display_width, server->display_height,
-                                            data, stride, buffer->width, buffer->height, layout);
+    const bool ok = wd_readback_copy_pixels(destination, server->framebuffer_bytes, server->display_width, server->display_height, data,
+                                            stride, buffer->width, buffer->height, layout);
     wlr_buffer_end_data_ptr_access(buffer);
     return ok;
 }
@@ -77,8 +75,8 @@ static void merge_wlroots_output_damage(struct wd_server* server, struct wlr_out
         return;
     }
 
-    int                       rect_count = 0;
-    const pixman_box32_t*     rects      = pixman_region32_rectangles(&state->damage, &rect_count);
+    int                   rect_count = 0;
+    const pixman_box32_t* rects      = pixman_region32_rectangles(&state->damage, &rect_count);
     for (int i = 0; i < rect_count; ++i)
     {
         const int width  = rects[i].x2 - rects[i].x1;
@@ -104,13 +102,13 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     struct wlr_output_state state;
     wlr_output_state_init(&state);
 
-    enum wd_render_result result                  = WD_RENDER_RESULT_ERROR;
-    bool                  built_state             = false;
-    bool                  cpu_capture_ready       = false;
+    enum wd_render_result result            = WD_RENDER_RESULT_ERROR;
+    bool                  built_state       = false;
+    bool                  cpu_capture_ready = false;
 
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
     const bool capture_profile = wd_log_would_log(WD_LOG_LEVEL_STATS);
-    uint64_t build_start_ns = capture_profile ? wd_now_ns() : 0;
+    uint64_t   build_start_ns  = capture_profile ? wd_now_ns() : 0;
 #endif
     bool built = wlr_scene_output_build_state(server->scene_output, &state, NULL);
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
@@ -163,9 +161,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
             server->net.stats.video_gpu_export_success++;
             pthread_mutex_unlock(&server->net.lock);
 
-            if (wd_video_gpu_capture_frame_eligible(&server->captured_video_frame,
-                                                    server->display_width,
-                                                    server->display_height))
+            if (wd_video_gpu_capture_frame_eligible(&server->captured_video_frame, server->display_width, server->display_height))
             {
                 result = WD_RENDER_RESULT_FRAME;
                 goto commit_only;
@@ -209,10 +205,10 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
 
     struct wd_readback_region read_regions[WD_SERVER_READBACK_REGION_CAPACITY];
     bool                      full_readback = true;
-    const size_t read_region_count = wd_readback_plan_regions(
-        server->damage_all_tiles, server->damage_tiles, server->damage_tile_count, server->total_base_tiles,
-        server->base_tiles_x, server->base_tile_width, server->base_tile_height, read_width, read_height,
-        read_regions, WD_SERVER_READBACK_REGION_CAPACITY, &full_readback);
+    const size_t              read_region_count =
+        wd_readback_plan_regions(server->damage_all_tiles, server->damage_tiles, server->damage_tile_count, server->total_base_tiles,
+                                 server->base_tiles_x, server->base_tile_width, server->base_tile_height, read_width, read_height,
+                                 read_regions, WD_SERVER_READBACK_REGION_CAPACITY, &full_readback);
     if (read_region_count == 0)
     {
         goto commit_only;
@@ -228,11 +224,10 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     /* Pixman has already composited into CPU-accessible storage. Read that
      * buffer directly instead of importing it as another texture. The copy
      * also makes the X byte opaque for older clients using ARGB textures. */
-    if (wlr_renderer_is_pixman(server->renderer) &&
-        readback_buffer_data_ptr_xrgb8888(server, state.buffer, readback))
+    if (wlr_renderer_is_pixman(server->renderer) && readback_buffer_data_ptr_xrgb8888(server, state.buffer, readback))
     {
         cpu_capture_ready = true;
-        result = WD_RENDER_RESULT_FRAME;
+        result            = WD_RENDER_RESULT_FRAME;
         goto commit_only;
     }
 
@@ -265,7 +260,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     bool readback_ok = true;
     for (size_t i = 0; i < read_region_count; ++i)
     {
-        const struct wd_readback_region* region = &read_regions[i];
+        const struct wd_readback_region*       region       = &read_regions[i];
         struct wlr_texture_read_pixels_options read_options = {
             .data   = readback,
             .format = DRM_FORMAT_XRGB8888,
@@ -288,7 +283,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
         if (capture_profile)
             wd_compositor_capture_texture_read(&server->compositor_capture, (uint32_t)region->width, (uint32_t)region->height,
-                                 wd_now_ns() - read_start_ns, region_ok);
+                                               wd_now_ns() - read_start_ns, region_ok);
 #endif
         if (!region_ok)
         {

@@ -3,11 +3,11 @@
 #include "wd_audio_stream.h"
 
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_media_clock.h"
 #include "waydisplay/wd_protocol.h"
 #include "wd_async_tcp.h"
-#include "waydisplay/wd_eventfd.h"
 #include "wd_audio_capture.h"
 #include "wd_audio_encoder.h"
 #include "wd_audio_packetizer.h"
@@ -15,7 +15,6 @@
 
 #include <errno.h>
 #include <pthread.h>
-#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -24,9 +23,8 @@
 
 static uint64_t wd_audio_tx_max_pending_bytes(uint32_t bitrate) {
     const uint64_t bits_per_millisecond = 8ull * WD_MSEC_PER_SEC;
-    const uint64_t payload = ((uint64_t)bitrate * WD_AUDIO_TX_QUEUE_MS + bits_per_millisecond - 1u) / bits_per_millisecond;
-    const uint64_t packets =
-        (WD_AUDIO_TX_QUEUE_MS + WD_AUDIO_FRAME_DURATION_MS_DEFAULT - 1u) / WD_AUDIO_FRAME_DURATION_MS_DEFAULT;
+    const uint64_t payload              = ((uint64_t)bitrate * WD_AUDIO_TX_QUEUE_MS + bits_per_millisecond - 1u) / bits_per_millisecond;
+    const uint64_t packets  = (WD_AUDIO_TX_QUEUE_MS + WD_AUDIO_FRAME_DURATION_MS_DEFAULT - 1u) / WD_AUDIO_FRAME_DURATION_MS_DEFAULT;
     const uint64_t overhead = packets * (WD_TCP_HEADER_WIRE_SIZE + sizeof(struct wd_audio_packet_payload_header));
     const uint64_t total    = payload + overhead;
     return total < WD_AUDIO_TX_MIN_PENDING_BYTES ? WD_AUDIO_TX_MIN_PENDING_BYTES : total;
@@ -68,21 +66,21 @@ struct wd_audio_stream {
     bool            capture_idle_logged;
     uint64_t        capture_started_ns;
 
-    int      tcp_fd, secure_wake_fd;
+    int             tcp_fd, secure_wake_fd;
     pthread_mutex_t tx_lock;
-    uint8_t  channels;
-    uint32_t bitrate;
-    uint16_t target_latency_ms;
-    uint64_t tx_max_pending_bytes;
-    uint64_t media_clock_start_ns;
-    uint64_t capture_next_pts;
-    uint64_t capture_clock_origin_position;
-    uint64_t capture_clock_origin_pts;
-    uint32_t capture_clock_id;
-    uint32_t capture_clock_rate_num;
-    uint32_t capture_clock_rate_denom;
-    bool     capture_pts_valid;
-    bool     capture_clock_valid;
+    uint8_t         channels;
+    uint32_t        bitrate;
+    uint16_t        target_latency_ms;
+    uint64_t        tx_max_pending_bytes;
+    uint64_t        media_clock_start_ns;
+    uint64_t        capture_next_pts;
+    uint64_t        capture_clock_origin_position;
+    uint64_t        capture_clock_origin_pts;
+    uint32_t        capture_clock_id;
+    uint32_t        capture_clock_rate_num;
+    uint32_t        capture_clock_rate_denom;
+    bool            capture_pts_valid;
+    bool            capture_clock_valid;
 
     struct wd_audio_capture*     capture;
     struct wd_audio_encoder*     encoder;
@@ -256,7 +254,9 @@ static void* wd_audio_stream_worker(void* userdata) {
             if (stream->tcp_fd >= 0)
             {
                 (void)shutdown(stream->tcp_fd, SHUT_RDWR);
-            } else if (stream->secure_wake_fd >= 0) {
+            }
+            else if (stream->secure_wake_fd >= 0)
+            {
                 (void)wd_eventfd_signal(stream->secure_wake_fd);
             }
             break;
@@ -330,8 +330,8 @@ static void* wd_audio_stream_worker(void* userdata) {
         memcpy(payload + sizeof(header), packet, packet_size);
 
         pthread_mutex_lock(&stream->tx_lock);
-        const bool queued = wd_async_tcp_send_message(stream->tx, stream->tcp_fd, WD_MSG_AUDIO_PACKET, payload,
-            (uint32_t)sizeof(header) + packet_size);
+        const bool queued =
+            wd_async_tcp_send_message(stream->tx, stream->tcp_fd, WD_MSG_AUDIO_PACKET, payload, (uint32_t)sizeof(header) + packet_size);
         pthread_mutex_unlock(&stream->tx_lock);
         if (!queued)
         {
@@ -367,10 +367,10 @@ static void wd_audio_stream_reset_stats(struct wd_audio_stream* stream) {
 }
 
 static bool wd_audio_stream_capture_identity_locked(struct wd_audio_stream* stream) {
-    const char* sink_name = wd_audio_capture_sink_name(stream->capture);
+    const char* sink_name   = wd_audio_capture_sink_name(stream->capture);
     const char* sink_target = wd_audio_capture_sink_target(stream->capture);
-    if (!sink_name || !sink_target || sink_name[0] == '\0' || sink_target[0] == '\0' ||
-        strlen(sink_name) >= sizeof(stream->sink_name) || strlen(sink_target) >= sizeof(stream->sink_target))
+    if (!sink_name || !sink_target || sink_name[0] == '\0' || sink_target[0] == '\0' || strlen(sink_name) >= sizeof(stream->sink_name) ||
+        strlen(sink_target) >= sizeof(stream->sink_target))
     {
         return false;
     }
@@ -434,7 +434,8 @@ bool wd_audio_stream_create(struct wd_audio_stream** out_stream) {
         free(stream);
         return false;
     }
-    if (pthread_mutex_init(&stream->tx_lock, NULL) != 0) {
+    if (pthread_mutex_init(&stream->tx_lock, NULL) != 0)
+    {
         pthread_mutex_destroy(&stream->lock);
         free(stream);
         return false;
@@ -506,12 +507,12 @@ const char* wd_audio_stream_encoder_backend_name(void) {
     return wd_audio_encoder_backend_name();
 }
 
-static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int tcp_fd, uint64_t generation,
-    int wake_fd, uint8_t session_id, uint64_t connection_token, uint64_t audio_epoch,
-                           uint64_t media_clock_id, uint64_t media_clock_start_ns, uint8_t channels, uint32_t bitrate,
-                           uint16_t target_latency_ms) {
-    if (!stream || (generation ? tcp_fd != -1 : tcp_fd < 0) || session_id == 0 || connection_token == 0 || audio_epoch == 0 || media_clock_id == 0 ||
-        media_clock_start_ns == 0 || channels == 0 || channels > WD_AUDIO_CHANNELS_MAX || !wd_audio_stream_available())
+static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int tcp_fd, uint64_t generation, int wake_fd,
+                                            uint8_t session_id, uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id,
+                                            uint64_t media_clock_start_ns, uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms) {
+    if (!stream || (generation ? tcp_fd != -1 : tcp_fd < 0) || session_id == 0 || connection_token == 0 || audio_epoch == 0 ||
+        media_clock_id == 0 || media_clock_start_ns == 0 || channels == 0 || channels > WD_AUDIO_CHANNELS_MAX ||
+        !wd_audio_stream_available())
     {
         return false;
     }
@@ -526,7 +527,7 @@ static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int 
 
     wd_audio_stream_reset_stats(stream);
     stream->tcp_fd                        = tcp_fd;
-    stream->secure_wake_fd                 = generation ? wake_fd : -1;
+    stream->secure_wake_fd                = generation ? wake_fd : -1;
     stream->channels                      = channels;
     stream->bitrate                       = bitrate ? bitrate : WD_AUDIO_BITRATE_DEFAULT;
     stream->target_latency_ms             = target_latency_ms;
@@ -543,7 +544,8 @@ static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int 
     stream->capture_active_logged         = false;
     stream->capture_idle_logged           = false;
     stream->capture_started_ns            = wd_now_ns();
-    if (!generation) wd_audio_limit_socket_send_buffer(tcp_fd, stream->tx_max_pending_bytes);
+    if (!generation)
+        wd_audio_limit_socket_send_buffer(tcp_fd, stream->tx_max_pending_bytes);
     stream->stop_requested      = false;
     stream->force_discontinuity = true;
 
@@ -551,9 +553,10 @@ static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int 
     const uint32_t sample_count    = WD_AUDIO_FRAME_SAMPLES_DEFAULT * channels;
     bool           ok              = wd_audio_pcm_ring_init(&stream->ring, capacity_frames, channels) &&
                                      wd_audio_encoder_create(&stream->encoder, channels, stream->bitrate) &&
-                                     (generation ? wd_async_tcp_sender_create_secure(&stream->tx, generation) :
-                                                   wd_async_tcp_sender_create(&stream->tx, WD_AUDIO_TX_RING_ENTRIES));
-    if (generation) wd_async_tcp_sender_set_secure_wake(stream->tx, wake_fd);
+                                     (generation ? wd_async_tcp_sender_create_secure(&stream->tx, generation)
+                                                 : wd_async_tcp_sender_create(&stream->tx, WD_AUDIO_TX_RING_ENTRIES));
+    if (generation)
+        wd_async_tcp_sender_set_secure_wake(stream->tx, wake_fd);
     if (ok)
     {
         stream->pcm_buffer     = calloc(sample_count, sizeof(*stream->pcm_buffer));
@@ -630,23 +633,25 @@ static bool wd_audio_stream_start_transport(struct wd_audio_stream* stream, int 
     return false;
 }
 
-bool wd_audio_stream_start(struct wd_audio_stream* stream, int tcp_fd, uint8_t session_id,
-    uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id, uint64_t media_clock_start_ns,
-    uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms) {
-    return wd_audio_stream_start_transport(stream, tcp_fd, 0, -1, session_id, connection_token, audio_epoch,
-        media_clock_id, media_clock_start_ns, channels, bitrate, target_latency_ms);
+bool wd_audio_stream_start(struct wd_audio_stream* stream, int tcp_fd, uint8_t session_id, uint64_t connection_token, uint64_t audio_epoch,
+                           uint64_t media_clock_id, uint64_t media_clock_start_ns, uint8_t channels, uint32_t bitrate,
+                           uint16_t target_latency_ms) {
+    return wd_audio_stream_start_transport(stream, tcp_fd, 0, -1, session_id, connection_token, audio_epoch, media_clock_id,
+                                           media_clock_start_ns, channels, bitrate, target_latency_ms);
 }
 bool wd_audio_stream_start_secure(struct wd_audio_stream* stream, uint64_t generation, int wake_fd, uint8_t session_id,
-    uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id, uint64_t media_clock_start_ns,
-    uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms) {
-    return wd_audio_stream_start_transport(stream, -1, generation, wake_fd, session_id, connection_token, audio_epoch,
-        media_clock_id, media_clock_start_ns, channels, bitrate, target_latency_ms);
+                                  uint64_t connection_token, uint64_t audio_epoch, uint64_t media_clock_id, uint64_t media_clock_start_ns,
+                                  uint8_t channels, uint32_t bitrate, uint16_t target_latency_ms) {
+    return wd_audio_stream_start_transport(stream, -1, generation, wake_fd, session_id, connection_token, audio_epoch, media_clock_id,
+                                           media_clock_start_ns, channels, bitrate, target_latency_ms);
 }
-int wd_audio_stream_drain_secure(struct wd_audio_stream* stream, uint64_t generation, bool drained,
-    wd_tcp_queue_sink_fn sink, void* context, uint64_t now) {
-    if (!wd_audio_stream_running(stream)) return -EPIPE;
+int wd_audio_stream_drain_secure(struct wd_audio_stream* stream, uint64_t generation, bool drained, wd_tcp_queue_sink_fn sink,
+                                 void* context, uint64_t now) {
+    if (!wd_audio_stream_running(stream))
+        return -EPIPE;
     pthread_mutex_lock(&stream->tx_lock);
-    if (drained) wd_async_tcp_sender_secure_finish(stream->tx, generation);
+    if (drained)
+        wd_async_tcp_sender_secure_finish(stream->tx, generation);
     int rc = wd_async_tcp_sender_drain_secure(stream->tx, generation, sink, context, now);
     pthread_mutex_unlock(&stream->tx_lock);
     return rc;

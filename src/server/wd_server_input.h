@@ -35,10 +35,8 @@ void wd_keyboard_note_key_state(struct wd_server* server, uint32_t evdev_key_cod
 void wd_keyboard_notify_enter(struct wd_server* server, struct wlr_surface* surface);
 void wd_keyboard_release_all_pressed_keys(struct wd_server* server);
 
-void wd_pointer_queue_event_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* event,
-                                   uint64_t server_rx_timestamp_ns);
-void wd_pointer_queue_click_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* press,
-                                   uint64_t server_rx_timestamp_ns);
+void wd_pointer_queue_event_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* event, uint64_t server_rx_timestamp_ns);
+void wd_pointer_queue_click_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* press, uint64_t server_rx_timestamp_ns);
 void wd_pointer_drain_and_inject(struct wd_server* server);
 void wd_pointer_clear_focus(struct wd_server* server);
 void wd_pointer_clear_button_grab(struct wd_server* server);

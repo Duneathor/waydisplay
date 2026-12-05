@@ -1,6 +1,5 @@
-#include "video_shadow_policy.h"
-
 #include "test_check.h"
+#include "video_shadow_policy.h"
 
 int main(void) {
     WD_TEST_CHECK(wd_video_shadow_skip_diff(true, false, false, false));

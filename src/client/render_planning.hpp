@@ -99,9 +99,8 @@ enum class ClientRenderSurfaceHandoff : uint8_t {
     CommitNew,
 };
 
-ClientRenderSurfaceHandoff client_render_surface_handoff_decide(bool new_surface_uploaded,
-                                                                bool ownership_current,
+ClientRenderSurfaceHandoff client_render_surface_handoff_decide(bool new_surface_uploaded, bool ownership_current,
                                                                 bool presentation_succeeded);
-bool client_tile_frame_complete(const std::vector<uint64_t>& received_generations);
+bool                       client_tile_frame_complete(const std::vector<uint64_t>& received_generations);
 
 } // namespace waydisplay

@@ -18,9 +18,8 @@ static inline uint16_t wd_xwayland_content_height(uint16_t logical_height, bool 
 
 /* Scene-node mutation is needed only when a decoration was first created,
  * its visibility toggles, or the content width changes. */
-static inline bool wd_xwayland_decoration_layout_changed(bool valid, uint16_t previous_width,
-                                                          bool previous_decorated, uint16_t width,
-                                                          bool decorated) {
+static inline bool wd_xwayland_decoration_layout_changed(bool valid, uint16_t previous_width, bool previous_decorated, uint16_t width,
+                                                         bool decorated) {
     return !valid || previous_width != width || previous_decorated != decorated;
 }
 

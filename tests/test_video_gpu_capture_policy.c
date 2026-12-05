@@ -3,7 +3,15 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                                                                                           \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(x))                                                                                                                          \
+        {                                                                                                                                  \
+            fprintf(stderr, "FAIL:%d: %s\n", __LINE__, #x);                                                                                \
+            return 1;                                                                                                                      \
+        }                                                                                                                                  \
+    } while (0)
 
 int main(void) {
     int fd[2];
@@ -11,11 +19,8 @@ int main(void) {
 
     struct wd_frame frame;
     wd_frame_init(&frame);
-    struct wd_frame_drm_plane plane = {
-        .fd = fd[0], .stride = 256, .offset = 0, .modifier = 0
-    };
-    CHECK(wd_frame_set_drm_prime_dup(&frame, 64, 32, WD_DRM_FOURCC_XRGB8888, 0,
-                                     &plane, 1));
+    struct wd_frame_drm_plane plane = {.fd = fd[0], .stride = 256, .offset = 0, .modifier = 0};
+    CHECK(wd_frame_set_drm_prime_dup(&frame, 64, 32, WD_DRM_FOURCC_XRGB8888, 0, &plane, 1));
     close(fd[0]);
     close(fd[1]);
 

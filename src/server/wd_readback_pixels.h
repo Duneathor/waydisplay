@@ -17,10 +17,8 @@ enum wd_readback_pixel_layout {
  * rows; source and destination must not overlap. The source can have padded
  * or unaligned rows. On invalid layout, geometry, stride or destination
  * capacity, return false without writing anything. */
-bool wd_readback_copy_pixels(uint32_t* destination, size_t destination_bytes,
-                             uint32_t destination_width, uint32_t destination_height,
-                             const void* source, size_t source_stride,
-                             int source_width, int source_height,
+bool wd_readback_copy_pixels(uint32_t* destination, size_t destination_bytes, uint32_t destination_width, uint32_t destination_height,
+                             const void* source, size_t source_stride, int source_width, int source_height,
                              enum wd_readback_pixel_layout layout);
 
 /* Canonical wire representation, including the unused high byte. */

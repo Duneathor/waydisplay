@@ -48,7 +48,7 @@ static inline void wd_compositor_capture_scene_build(struct wd_compositor_captur
 }
 
 static inline void wd_compositor_capture_texture_read(struct wd_compositor_capture_stats* s, uint32_t width, uint32_t height,
-                                                       uint64_t duration_ns, bool ok) {
+                                                      uint64_t duration_ns, bool ok) {
     if (!s)
     {
         return;

@@ -1,5 +1,5 @@
-#include "video_snapshot_admission.h"
 #include "test_check.h"
+#include "video_snapshot_admission.h"
 
 int main(void) {
     WD_TEST_CHECK(wd_video_snapshot_preflight_decide(false, false) == WD_VIDEO_SNAPSHOT_UNAVAILABLE);

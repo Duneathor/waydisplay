@@ -19,8 +19,7 @@ uint64_t dirty_rect_pixel_count(const std::vector<ClientDirtyRect>& rects) {
 }
 
 bool clamp_dirty_rect(const ClientDirtyRect& in, uint32_t frame_width, uint32_t frame_height, ClientDirtyRect& out) {
-    if (in.w == 0 || in.h == 0 || frame_width > UINT16_MAX || frame_height > UINT16_MAX ||
-        in.x >= frame_width || in.y >= frame_height)
+    if (in.w == 0 || in.h == 0 || frame_width > UINT16_MAX || frame_height > UINT16_MAX || in.x >= frame_width || in.y >= frame_height)
     {
         return false;
     }
@@ -40,8 +39,8 @@ bool clamp_dirty_rect(const ClientDirtyRect& in, uint32_t frame_width, uint32_t 
 }
 
 bool ClientDirtyTileGrid::reset(uint32_t frame_width, uint32_t frame_height, uint16_t tile_width, uint16_t tile_height) {
-    if (frame_width == 0 || frame_height == 0 || frame_width > UINT16_MAX || frame_height > UINT16_MAX ||
-        tile_width == 0 || tile_height == 0)
+    if (frame_width == 0 || frame_height == 0 || frame_width > UINT16_MAX || frame_height > UINT16_MAX || tile_width == 0 ||
+        tile_height == 0)
     {
         clear();
         frame_width_  = 0;
@@ -311,13 +310,14 @@ uint64_t scaled_pixel_cost_ns(uint64_t cost_q16, uint64_t pixels) {
 }
 
 uint64_t texture_pixel_cost_ns(const ClientTextureUploadCostModel& costs, uint64_t pixels) {
-    const uint64_t cost_q16 = costs.pixel_samples >= WD_CLIENT_RENDER_COST_MIN_SAMPLES ? costs.pixel_cost_q16 : WD_CLIENT_RENDER_DEFAULT_PIXEL_COST_Q16;
+    const uint64_t cost_q16 =
+        costs.pixel_samples >= WD_CLIENT_RENDER_COST_MIN_SAMPLES ? costs.pixel_cost_q16 : WD_CLIENT_RENDER_DEFAULT_PIXEL_COST_Q16;
     return scaled_pixel_cost_ns(cost_q16, pixels);
 }
 
 uint64_t snapshot_pixel_cost_ns(const ClientTextureUploadCostModel& costs, uint64_t pixels) {
-    const uint64_t cost_q16 =
-        costs.snapshot_samples >= WD_CLIENT_RENDER_COST_MIN_SAMPLES ? costs.snapshot_pixel_cost_q16 : WD_CLIENT_RENDER_DEFAULT_SNAPSHOT_COST_Q16;
+    const uint64_t cost_q16 = costs.snapshot_samples >= WD_CLIENT_RENDER_COST_MIN_SAMPLES ? costs.snapshot_pixel_cost_q16
+                                                                                          : WD_CLIENT_RENDER_DEFAULT_SNAPSHOT_COST_Q16;
     return scaled_pixel_cost_ns(cost_q16, pixels);
 }
 
@@ -581,12 +581,10 @@ bool should_clear_pending_tile_dirty(bool full_framebuffer_uploaded, bool video_
     return full_framebuffer_uploaded && !video_frame_uploaded;
 }
 
-ClientRenderSurfaceHandoff client_render_surface_handoff_decide(bool new_surface_uploaded,
-                                                                bool ownership_current,
+ClientRenderSurfaceHandoff client_render_surface_handoff_decide(bool new_surface_uploaded, bool ownership_current,
                                                                 bool presentation_succeeded) {
-    return new_surface_uploaded && ownership_current && presentation_succeeded
-               ? ClientRenderSurfaceHandoff::CommitNew
-               : ClientRenderSurfaceHandoff::KeepCurrent;
+    return new_surface_uploaded && ownership_current && presentation_succeeded ? ClientRenderSurfaceHandoff::CommitNew
+                                                                               : ClientRenderSurfaceHandoff::KeepCurrent;
 }
 
 bool client_tile_frame_complete(const std::vector<uint64_t>& received_generations) {

@@ -1,6 +1,6 @@
+#include "test_check.h"
 #include "wd_compositor_capture.h"
 
-#include "test_check.h"
 #include <string.h>
 
 int main(void) {
@@ -11,7 +11,7 @@ int main(void) {
     ++s.x11_unmaps;
     ++s.x11_configures;
     s.x11_decoration_layout_updates = 2;
-    s.x11_decoration_layout_reused = 127;
+    s.x11_decoration_layout_reused  = 127;
     wd_compositor_capture_scene_build(&s, 5000000);
     wd_compositor_capture_texture_read(&s, 1422, 773, 3000000, true);
     wd_compositor_capture_texture_read(&s, 16, 16, 1000000, false);

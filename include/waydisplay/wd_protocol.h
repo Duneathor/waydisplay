@@ -24,8 +24,8 @@ extern "C" {
  * of the protocol-v2 contract.
  */
 #define WD_TCP_MAGIC                    0x54434457u
-#define WD_TCP_HEADER_WIRE_SIZE          12u
-#define WD_LAUNCH_COMMAND_MAX_BYTES       256u
+#define WD_TCP_HEADER_WIRE_SIZE         12u
+#define WD_LAUNCH_COMMAND_MAX_BYTES     256u
 #define WD_UDP_TILE_ID_MTU_PROBE        0xffffu
 #define WD_UDP_TILE_ID_THROUGHPUT_PROBE 0xfffeu
 
@@ -34,25 +34,25 @@ extern "C" {
  * multi-byte security fields are encoded explicitly in little-endian order.
  * The byte-array layouts document offsets without alignment assumptions or
  * native integer serialization. No unverified plaintext may be dispatched. */
-#define WD_SECURITY_PROTOCOL_VERSION       1u
-#define WD_SECURITY_TCP_MAGIC              0x43534457u /* WDSC */
-#define WD_SECURITY_TCP_HEADER_WIRE_SIZE   12u
-#define WD_SECURITY_AUTH_PASSWORD_WIRE_MAX 1024u
-#define WD_SECURITY_TCP_PAYLOAD_WIRE_MAX   1026u
-#define WD_SECURITY_SID_BYTES              16u
-#define WD_SECURITY_SHA384_BYTES           48u
-#define WD_SECURITY_PATH_TOKEN_BYTES       16u
+#define WD_SECURITY_PROTOCOL_VERSION        1u
+#define WD_SECURITY_TCP_MAGIC               0x43534457u /* WDSC */
+#define WD_SECURITY_TCP_HEADER_WIRE_SIZE    12u
+#define WD_SECURITY_AUTH_PASSWORD_WIRE_MAX  1024u
+#define WD_SECURITY_TCP_PAYLOAD_WIRE_MAX    1026u
+#define WD_SECURITY_SID_BYTES               16u
+#define WD_SECURITY_SHA384_BYTES            48u
+#define WD_SECURITY_PATH_TOKEN_BYTES        16u
 #define WD_SECURITY_ARGON2_SALT_BYTES       16u
 #define WD_SECURITY_ARGON2_HASH_BYTES       32u
-#define WD_SECURITY_UDP_MAGIC              0x4457u /* WD */
-#define WD_SECURITY_UDP_HEADER_WIRE_SIZE   16u
+#define WD_SECURITY_UDP_MAGIC               0x4457u /* WD */
+#define WD_SECURITY_UDP_HEADER_WIRE_SIZE    16u
 #define WD_SECURITY_UDP_KEY_BYTES           32u
 #define WD_SECURITY_UDP_NONCE_BYTES         12u
 #define WD_SECURITY_UDP_TAG_BYTES           16u
-#define WD_SECURITY_UDP_OVERHEAD_BYTES     (WD_SECURITY_UDP_HEADER_WIRE_SIZE + WD_SECURITY_UDP_TAG_BYTES)
-#define WD_SECURITY_UDP_DATAGRAM_WIRE_MAX  65507u
-#define WD_SECURITY_UDP_PLAINTEXT_WIRE_MAX (WD_SECURITY_UDP_DATAGRAM_WIRE_MAX - WD_SECURITY_UDP_OVERHEAD_BYTES)
-#define WD_SECURITY_UDP_DATAGRAM_WIRE_MIN  (WD_SECURITY_UDP_OVERHEAD_BYTES + 1u)
+#define WD_SECURITY_UDP_OVERHEAD_BYTES      (WD_SECURITY_UDP_HEADER_WIRE_SIZE + WD_SECURITY_UDP_TAG_BYTES)
+#define WD_SECURITY_UDP_DATAGRAM_WIRE_MAX   65507u
+#define WD_SECURITY_UDP_PLAINTEXT_WIRE_MAX  (WD_SECURITY_UDP_DATAGRAM_WIRE_MAX - WD_SECURITY_UDP_OVERHEAD_BYTES)
+#define WD_SECURITY_UDP_DATAGRAM_WIRE_MIN   (WD_SECURITY_UDP_OVERHEAD_BYTES + 1u)
 #define WD_SECURITY_UDP_PACKET_NUMBER_LIMIT (1ull << 22)
 
 #define WD_SECURITY_ALPN_CONTROL   "waydisplay-sec/1/control"
@@ -133,7 +133,7 @@ struct wd_security_bind_ok_wire {
 
 struct wd_security_bind_request_wire {
     struct wd_security_bind_ok_wire binding;
-    uint8_t proof[WD_SECURITY_SHA384_BYTES];
+    uint8_t                         proof[WD_SECURITY_SHA384_BYTES];
 };
 
 struct wd_security_path_offer_wire {
@@ -238,8 +238,8 @@ enum wd_compression_mode {
 };
 
 enum wd_client_capability {
-    WD_CLIENT_CAP_VIDEO_STREAM = 1u << 0,
-    WD_CLIENT_CAP_AUDIO_STREAM  = 1u << 1,
+    WD_CLIENT_CAP_VIDEO_STREAM   = 1u << 0,
+    WD_CLIENT_CAP_AUDIO_STREAM   = 1u << 1,
     WD_CLIENT_CAP_VIDEO_FEEDBACK = 1u << 2,
 };
 #define WD_CLIENT_CAP_MASK (WD_CLIENT_CAP_VIDEO_STREAM | WD_CLIENT_CAP_AUDIO_STREAM | WD_CLIENT_CAP_VIDEO_FEEDBACK)
@@ -279,24 +279,23 @@ enum wd_video_mode {
     WD_VIDEO_MODE_FORCE = 2,
 };
 
-
 enum wd_video_feedback_flags {
-    WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME    = 1u << 0,
-    WD_VIDEO_FEEDBACK_DECODE_OVERLOAD   = 1u << 1,
-    WD_VIDEO_FEEDBACK_DECODE_FAILURE    = 1u << 2,
-    WD_VIDEO_FEEDBACK_PUBLISH_FAILURE   = 1u << 3,
+    WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME     = 1u << 0,
+    WD_VIDEO_FEEDBACK_DECODE_OVERLOAD    = 1u << 1,
+    WD_VIDEO_FEEDBACK_DECODE_FAILURE     = 1u << 2,
+    WD_VIDEO_FEEDBACK_PUBLISH_FAILURE    = 1u << 3,
     WD_VIDEO_FEEDBACK_PRESENTATION_STALL = 1u << 4,
-    WD_VIDEO_FEEDBACK_AUDIO_SYNC_HOLD   = 1u << 5,
+    WD_VIDEO_FEEDBACK_AUDIO_SYNC_HOLD    = 1u << 5,
 };
-#define WD_VIDEO_FEEDBACK_FLAG_MASK (WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME | WD_VIDEO_FEEDBACK_DECODE_OVERLOAD | \
-                                     WD_VIDEO_FEEDBACK_DECODE_FAILURE | WD_VIDEO_FEEDBACK_PUBLISH_FAILURE | \
-                                     WD_VIDEO_FEEDBACK_PRESENTATION_STALL | WD_VIDEO_FEEDBACK_AUDIO_SYNC_HOLD)
+#define WD_VIDEO_FEEDBACK_FLAG_MASK                                                                                                        \
+    (WD_VIDEO_FEEDBACK_NEEDS_KEYFRAME | WD_VIDEO_FEEDBACK_DECODE_OVERLOAD | WD_VIDEO_FEEDBACK_DECODE_FAILURE |                             \
+     WD_VIDEO_FEEDBACK_PUBLISH_FAILURE | WD_VIDEO_FEEDBACK_PRESENTATION_STALL | WD_VIDEO_FEEDBACK_AUDIO_SYNC_HOLD)
 
 enum wd_video_decoder_phase {
-    WD_VIDEO_DECODER_PHASE_TILES = 0,
+    WD_VIDEO_DECODER_PHASE_TILES             = 0,
     WD_VIDEO_DECODER_PHASE_AWAITING_KEYFRAME = 1,
-    WD_VIDEO_DECODER_PHASE_VIDEO = 2,
-    WD_VIDEO_DECODER_PHASE_RECOVERING = 3,
+    WD_VIDEO_DECODER_PHASE_VIDEO             = 2,
+    WD_VIDEO_DECODER_PHASE_RECOVERING        = 3,
 };
 
 enum wd_video_frame_flags {
@@ -398,8 +397,8 @@ struct wd_client_hello_payload {
 };
 
 enum wd_server_capability {
-    WD_SERVER_CAP_VIDEO_STREAM = 1u << 0,
-    WD_SERVER_CAP_AUDIO_STREAM  = 1u << 1,
+    WD_SERVER_CAP_VIDEO_STREAM   = 1u << 0,
+    WD_SERVER_CAP_AUDIO_STREAM   = 1u << 1,
     WD_SERVER_CAP_VIDEO_FEEDBACK = 1u << 2,
 };
 #define WD_SERVER_CAP_MASK (WD_SERVER_CAP_VIDEO_STREAM | WD_SERVER_CAP_AUDIO_STREAM | WD_SERVER_CAP_VIDEO_FEEDBACK)
@@ -506,8 +505,7 @@ enum wd_client_stats_flags {
     /* The active presenter can import decoded DRM PRIME frames without a CPU copy. */
     WD_CLIENT_STATS_GPU_PRESENT_CAPABLE = 1u << 2,
 };
-#define WD_CLIENT_STATS_FLAG_MASK \
-    (WD_CLIENT_STATS_RENDER_VISIBLE | WD_CLIENT_STATS_WINDOW_FOCUSED | WD_CLIENT_STATS_GPU_PRESENT_CAPABLE)
+#define WD_CLIENT_STATS_FLAG_MASK (WD_CLIENT_STATS_RENDER_VISIBLE | WD_CLIENT_STATS_WINDOW_FOCUSED | WD_CLIENT_STATS_GPU_PRESENT_CAPABLE)
 
 enum wd_client_audio_playback_state {
     WD_CLIENT_AUDIO_PLAYBACK_DISABLED  = 0,
@@ -1070,7 +1068,6 @@ struct wd_display_resize_payload {
     uint16_t height;
 };
 
-
 /* An empty command requests the server's configured --app default. */
 struct wd_launch_command_payload {
     uint8_t  session_id;
@@ -1102,8 +1099,6 @@ struct wd_config_applied_payload {
     uint64_t connection_token;
     uint64_t config_epoch;
 };
-
-
 
 WD_PACKED_END
 
@@ -1228,8 +1223,7 @@ static inline bool wd_launch_command_payload_valid(const struct wd_launch_comman
 
 static inline bool wd_launch_command_payload_matches(const struct wd_launch_command_payload* launch, uint8_t session_id,
                                                      uint64_t connection_token) {
-    return wd_launch_command_payload_valid(launch) && launch->session_id == session_id &&
-           launch->connection_token == connection_token;
+    return wd_launch_command_payload_valid(launch) && launch->session_id == session_id && launch->connection_token == connection_token;
 }
 
 static inline bool wd_config_applied_matches(const struct wd_config_applied_payload* applied, uint8_t session_id, uint64_t connection_token,

@@ -1,7 +1,7 @@
+#include "test_check.h"
 #include "video_encode_pacing.h"
 #include "video_encoder_clock.h"
 
-#include "test_check.h"
 #include <cstdint>
 
 int main() {

@@ -250,8 +250,8 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
                 !wd_server_cli_tile_grid_fits(width, height, WD_TILE_WIDTH, WD_TILE_HEIGHT, UINT16_MAX))
             {
                 wd_server_cli_set_error(error_message, error_message_size,
-                                        "invalid --display-size value; maximum is %ux%u and the configured tile grid must fit", WD_MAX_RENDER_WIDTH,
-                                        WD_MAX_RENDER_HEIGHT);
+                                        "invalid --display-size value; maximum is %ux%u and the configured tile grid must fit",
+                                        WD_MAX_RENDER_WIDTH, WD_MAX_RENDER_HEIGHT);
                 return WD_SERVER_CLI_ERROR;
             }
             options->display_width  = width;

@@ -10,7 +10,7 @@
     {                                                                                                                                      \
         if (!(expr))                                                                                                                       \
         {                                                                                                                                  \
-            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                        \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr);                                                           \
             std::exit(1);                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
@@ -21,8 +21,7 @@ int main() {
     /* A planned resize keeps the currently rendered surface while the server
      * restarts its recovery barrier against the newest framebuffer generation. */
     CHECK(client_render_surface_handoff_decide(false, true, true) == ClientRenderSurfaceHandoff::KeepCurrent);
-    CHECK(wd_planned_video_resume_decide(true, true, false, WD_VIDEO_MODE_FORCE, true, true, true) ==
-          WD_PLANNED_VIDEO_RESUME_WAIT);
+    CHECK(wd_planned_video_resume_decide(true, true, false, WD_VIDEO_MODE_FORCE, true, true, true) == WD_PLANNED_VIDEO_RESUME_WAIT);
     CHECK(wd_tile_recovery_generation_decide(true, false, 7, 8, true) == WD_TILE_RECOVERY_GENERATION_STALE);
 
     /* The replacement tile surface remains pending until every base tile for
@@ -37,10 +36,8 @@ int main() {
 
     /* Exact recovery presentation resumes both forced and previously selected
      * automatic video without re-running content qualification. */
-    CHECK(wd_planned_video_resume_decide(true, false, false, WD_VIDEO_MODE_FORCE, true, true, true) ==
-          WD_PLANNED_VIDEO_RESUME_ENTER);
-    CHECK(wd_planned_video_resume_decide(true, false, false, WD_VIDEO_MODE_AUTO, true, true, true) ==
-          WD_PLANNED_VIDEO_RESUME_ENTER);
+    CHECK(wd_planned_video_resume_decide(true, false, false, WD_VIDEO_MODE_FORCE, true, true, true) == WD_PLANNED_VIDEO_RESUME_ENTER);
+    CHECK(wd_planned_video_resume_decide(true, false, false, WD_VIDEO_MODE_AUTO, true, true, true) == WD_PLANNED_VIDEO_RESUME_ENTER);
 
     /* A 34 ms decoder settles at the measured safe rate instead of repeatedly
      * jumping from the ceiling to a deep multiplicative reduction. */

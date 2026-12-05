@@ -1,5 +1,4 @@
 #include "wd_stream_pipeline_internal.h"
-
 #include "wd_video_encoder.h"
 
 void wd_stream_controller_tick(struct wd_server* server) {

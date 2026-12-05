@@ -41,9 +41,8 @@ void wd_admission_clear(struct wd_connection_admission* pool) {
     pool->accept_retry_ns = 0;
 }
 
-nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int listen_fd,
-                            uint64_t now_ns, struct pollfd* pfds) {
-    pfds[0] = (struct pollfd){.fd = now_ns >= pool->accept_retry_ns ? listen_fd : -1, .events = POLLIN};
+nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int listen_fd, uint64_t now_ns, struct pollfd* pfds) {
+    pfds[0]      = (struct pollfd){.fd = now_ns >= pool->accept_retry_ns ? listen_fd : -1, .events = POLLIN};
     nfds_t count = 1;
     for (size_t i = 0; i < WD_NET_PENDING_CONNECTIONS && count <= pool->count; ++i)
     {
@@ -57,8 +56,8 @@ nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int list
 
 static int limit_timeout(int timeout_ms, uint64_t deadline_ns, uint64_t now_ns) {
     const uint64_t remaining = deadline_ns > now_ns ? deadline_ns - now_ns : 0;
-    const uint64_t ms = remaining / WD_NSEC_PER_MSEC + (remaining % WD_NSEC_PER_MSEC != 0);
-    const int bounded = ms > INT_MAX ? INT_MAX : (int)ms;
+    const uint64_t ms        = remaining / WD_NSEC_PER_MSEC + (remaining % WD_NSEC_PER_MSEC != 0);
+    const int      bounded   = ms > INT_MAX ? INT_MAX : (int)ms;
     return timeout_ms < 0 || bounded < timeout_ms ? bounded : timeout_ms;
 }
 
@@ -89,9 +88,9 @@ static bool restore_blocking(int fd) {
 static void accept_batch(struct wd_connection_admission* pool, int listen_fd, uint64_t now_ns, uint32_t max_payload) {
     for (size_t attempt = 0; attempt < WD_NET_ADMISSION_ACCEPT_BUDGET; ++attempt)
     {
-        struct sockaddr_in peer = {0};
-        socklen_t peer_len = sizeof(peer);
-        const int fd = accept4(listen_fd, (struct sockaddr*)&peer, &peer_len, SOCK_CLOEXEC | SOCK_NONBLOCK);
+        struct sockaddr_in peer     = {0};
+        socklen_t          peer_len = sizeof(peer);
+        const int          fd       = accept4(listen_fd, (struct sockaddr*)&peer, &peer_len, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (fd < 0)
         {
             if (errno == EINTR || errno == ECONNABORTED)
@@ -105,8 +104,8 @@ static void accept_batch(struct wd_connection_admission* pool, int listen_fd, ui
             }
             break;
         }
-        size_t source_count = 0;
-        struct wd_pending_connection* free_entry = NULL;
+        size_t                        source_count = 0;
+        struct wd_pending_connection* free_entry   = NULL;
         for (size_t i = 0; i < WD_NET_PENDING_CONNECTIONS; ++i)
         {
             struct wd_pending_connection* entry = &pool->entries[i];
@@ -122,26 +121,25 @@ static void accept_batch(struct wd_connection_admission* pool, int listen_fd, ui
                 ++source_count;
             }
         }
-        if (peer_len != sizeof(peer) || peer.sin_family != AF_INET || !free_entry ||
-            source_count >= WD_NET_PENDING_PER_SOURCE)
+        if (peer_len != sizeof(peer) || peer.sin_family != AF_INET || !free_entry || source_count >= WD_NET_PENDING_PER_SOURCE)
         {
             close(fd);
             continue;
         }
-        free_entry->fd = fd;
-        free_entry->peer = peer;
+        free_entry->fd          = fd;
+        free_entry->peer        = peer;
         free_entry->deadline_ns = deadline_after(now_ns, pool->frame_lifetime_ns);
         wd_tcp_reader_init(&free_entry->reader, max_payload);
         ++pool->count;
     }
 }
 
-bool wd_admission_service(struct wd_connection_admission* pool, const struct pollfd* pfds,
-                          uint64_t now_ns, uint32_t max_payload, wd_admission_ready_fn ready, void* context) {
+bool wd_admission_service(struct wd_connection_admission* pool, const struct pollfd* pfds, uint64_t now_ns, uint32_t max_payload,
+                          wd_admission_ready_fn ready, void* context) {
     /* Retire the poll snapshot before accepting anything that might reuse a
      * descriptor or slot. Newly accepted sockets are read on the next turn. */
     size_t remaining = pool->count;
-    nfds_t index = 1;
+    nfds_t index     = 1;
     for (size_t i = 0; i < WD_NET_PENDING_CONNECTIONS && remaining; ++i)
     {
         struct wd_pending_connection* entry = &pool->entries[i];
@@ -160,9 +158,9 @@ bool wd_admission_service(struct wd_connection_admission* pool, const struct pol
         {
             continue;
         }
-        struct wd_tcp_message message;
-        const enum wd_tcp_reader_status status = wd_tcp_reader_receive(&entry->reader, entry->fd, now_ns,
-            pool->frame_lifetime_ns, pool->frame_lifetime_ns, &message);
+        struct wd_tcp_message           message;
+        const enum wd_tcp_reader_status status =
+            wd_tcp_reader_receive(&entry->reader, entry->fd, now_ns, pool->frame_lifetime_ns, pool->frame_lifetime_ns, &message);
         if (status == WD_TCP_READER_NEED_MORE && !(events & POLLHUP))
         {
             continue;

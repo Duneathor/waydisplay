@@ -53,9 +53,7 @@ void wd_frame_reset(struct wd_frame* frame) {
     }
     else if (frame->storage == WD_FRAME_STORAGE_DRM_PRIME)
     {
-        const uint32_t count = frame->data.drm.plane_count < WD_FRAME_MAX_PLANES
-                                   ? frame->data.drm.plane_count
-                                   : WD_FRAME_MAX_PLANES;
+        const uint32_t count = frame->data.drm.plane_count < WD_FRAME_MAX_PLANES ? frame->data.drm.plane_count : WD_FRAME_MAX_PLANES;
         for (uint32_t i = 0; i < count; ++i)
         {
             if (frame->data.drm.planes[i].fd >= 0)
@@ -68,8 +66,8 @@ void wd_frame_reset(struct wd_frame* frame) {
     wd_frame_init(frame);
 }
 
-static bool wd_frame_cpu_range_valid(const struct wd_buffer* buffer, size_t offset,
-                                     uint32_t width, uint32_t height, uint32_t stride_bytes) {
+static bool wd_frame_cpu_range_valid(const struct wd_buffer* buffer, size_t offset, uint32_t width, uint32_t height,
+                                     uint32_t stride_bytes) {
     const uint64_t row_bytes = (uint64_t)width * 4u;
     if (!buffer || width == 0 || height == 0 || row_bytes > stride_bytes)
     {
@@ -83,9 +81,8 @@ static bool wd_frame_cpu_range_valid(const struct wd_buffer* buffer, size_t offs
     return offset <= wd_buffer_size(buffer) && bytes <= wd_buffer_size(buffer) - offset;
 }
 
-bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer, size_t offset,
-                               uint32_t width, uint32_t height, uint32_t stride_bytes,
-                               uint32_t fourcc, uint64_t pts_usec) {
+bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer, size_t offset, uint32_t width, uint32_t height,
+                               uint32_t stride_bytes, uint32_t fourcc, uint64_t pts_usec) {
     if (!frame || !wd_frame_cpu_range_valid(buffer, offset, width, height, stride_bytes))
     {
         return false;
@@ -109,11 +106,9 @@ bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer,
     return true;
 }
 
-bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t height,
-                                uint32_t fourcc, uint64_t pts_usec,
+bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t height, uint32_t fourcc, uint64_t pts_usec,
                                 const struct wd_frame_drm_plane* planes, uint32_t plane_count) {
-    if (!frame || !planes || width == 0 || height == 0 || plane_count == 0 ||
-        plane_count > WD_FRAME_MAX_PLANES)
+    if (!frame || !planes || width == 0 || height == 0 || plane_count == 0 || plane_count > WD_FRAME_MAX_PLANES)
     {
         return false;
     }
@@ -134,7 +129,7 @@ bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t
             wd_frame_reset(&temporary);
             return false;
         }
-        temporary.data.drm.planes[i] = planes[i];
+        temporary.data.drm.planes[i]    = planes[i];
         temporary.data.drm.planes[i].fd = wd_frame_dup_cloexec(planes[i].fd);
         if (temporary.data.drm.planes[i].fd < 0)
         {
@@ -156,14 +151,11 @@ bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source)
 
     if (source->storage == WD_FRAME_STORAGE_CPU_XRGB8888)
     {
-        return wd_frame_set_cpu_xrgb8888(destination, source->data.cpu.buffer,
-                                         source->data.cpu.offset, source->width, source->height,
-                                         source->data.cpu.stride_bytes, source->fourcc,
-                                         source->pts_usec);
+        return wd_frame_set_cpu_xrgb8888(destination, source->data.cpu.buffer, source->data.cpu.offset, source->width, source->height,
+                                         source->data.cpu.stride_bytes, source->fourcc, source->pts_usec);
     }
 
-    return wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc,
-                                      source->pts_usec, source->data.drm.planes,
+    return wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc, source->pts_usec, source->data.drm.planes,
                                       source->data.drm.plane_count);
 }
 
@@ -175,8 +167,7 @@ bool wd_frame_valid(const struct wd_frame* frame) {
 
     if (frame->storage == WD_FRAME_STORAGE_CPU_XRGB8888)
     {
-        return wd_frame_cpu_range_valid(frame->data.cpu.buffer, frame->data.cpu.offset,
-                                        frame->width, frame->height,
+        return wd_frame_cpu_range_valid(frame->data.cpu.buffer, frame->data.cpu.offset, frame->width, frame->height,
                                         frame->data.cpu.stride_bytes);
     }
 

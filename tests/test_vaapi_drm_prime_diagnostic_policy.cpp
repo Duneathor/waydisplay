@@ -1,6 +1,5 @@
-#include "vaapi_drm_prime_diagnostic_policy.hpp"
-
 #include "test_check.h"
+#include "vaapi_drm_prime_diagnostic_policy.hpp"
 
 using namespace waydisplay::test::vaapi_drm;
 

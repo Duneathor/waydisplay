@@ -49,11 +49,11 @@ struct wd_protocol_message_descriptor {
 };
 
 const struct wd_protocol_message_descriptor* wd_protocol_message_descriptor_find(uint16_t message_type);
-bool wd_protocol_payload_size_is_valid(uint16_t message_type, uint32_t payload_size);
-bool wd_protocol_message_allowed(uint16_t message_type, enum wd_protocol_channel channel, enum wd_protocol_phase phase,
-                                 enum wd_protocol_direction direction, uint32_t payload_size);
-uint32_t wd_protocol_channel_max_payload(enum wd_protocol_channel channel, enum wd_protocol_phase phase,
-                                         enum wd_protocol_direction direction);
+bool                                         wd_protocol_payload_size_is_valid(uint16_t message_type, uint32_t payload_size);
+bool        wd_protocol_message_allowed(uint16_t message_type, enum wd_protocol_channel channel, enum wd_protocol_phase phase,
+                                        enum wd_protocol_direction direction, uint32_t payload_size);
+uint32_t    wd_protocol_channel_max_payload(enum wd_protocol_channel channel, enum wd_protocol_phase phase,
+                                            enum wd_protocol_direction direction);
 const char* wd_protocol_message_name(uint16_t message_type);
 
 #ifdef __cplusplus

@@ -1,5 +1,5 @@
-#include "vaapi_drm_prime_test_common.hpp"
 #include "vaapi_drm_prime_diagnostic_policy.hpp"
+#include "vaapi_drm_prime_test_common.hpp"
 
 #include <cstdio>
 #include <string>
@@ -11,14 +11,14 @@ int main() {
     return 77;
 #else
     DiagnosticProgress progress{};
-    const uint32_t usages[] = {
+    const uint32_t     usages[] = {
         GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR,
         GBM_BO_USE_RENDERING,
     };
 
     for (unsigned index = 128; index < 192; ++index)
     {
-        Node node;
+        Node              node;
         const std::string path = "/dev/dri/renderD" + std::to_string(index);
         if (!open_node(path, node))
             continue;
@@ -36,8 +36,7 @@ int main() {
             if (imported.surface != VA_INVALID_SURFACE)
             {
                 progress.imported = true;
-                std::fprintf(stderr, "PASS: dma-buf import method=%s node=%s\n",
-                             imported.method, node.path.c_str());
+                std::fprintf(stderr, "PASS: dma-buf import method=%s node=%s\n", imported.method, node.path.c_str());
                 (void)vaDestroySurfaces(node.display, &imported.surface, 1);
                 return 0;
             }

@@ -425,8 +425,7 @@ static int selection_transfer_writable(int fd, uint32_t mask, void* data) {
 
     while (transfer->offset < transfer->text_size)
     {
-        ssize_t written = write(transfer->fd, transfer->text + transfer->offset,
-                                (size_t)(transfer->text_size - transfer->offset));
+        ssize_t written = write(transfer->fd, transfer->text + transfer->offset, (size_t)(transfer->text_size - transfer->offset));
         if (written > 0)
         {
             transfer->offset += (uint32_t)written;
@@ -443,13 +442,10 @@ static int selection_transfer_writable(int fd, uint32_t mask, void* data) {
 #endif
              ) &&
             (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) == 0)
-        {
-            return 0;
-        }
+        { return 0; }
 
-        WD_LOG_DEBUG("ending remote %s selection delivery after %u/%u bytes: %s",
-                     transfer->primary ? "primary" : "clipboard", transfer->offset, transfer->text_size,
-                     written < 0 ? strerror(errno) : "peer closed");
+        WD_LOG_DEBUG("ending remote %s selection delivery after %u/%u bytes: %s", transfer->primary ? "primary" : "clipboard",
+                     transfer->offset, transfer->text_size, written < 0 ? strerror(errno) : "peer closed");
         selection_transfer_finish(transfer);
         return 0;
     }
@@ -460,8 +456,8 @@ static int selection_transfer_writable(int fd, uint32_t mask, void* data) {
 
 static int selection_transfer_timeout(void* data) {
     struct wd_selection_transfer* transfer = data;
-    WD_LOG_WARN("timed out delivering remote %s selection after %u/%u bytes",
-                transfer->primary ? "primary" : "clipboard", transfer->offset, transfer->text_size);
+    WD_LOG_WARN("timed out delivering remote %s selection after %u/%u bytes", transfer->primary ? "primary" : "clipboard", transfer->offset,
+                transfer->text_size);
     selection_transfer_finish(transfer);
     return 0;
 }
@@ -482,10 +478,9 @@ static bool begin_selection_transfer(struct wd_server* server, bool primary, int
         return true;
     }
 
-    int flags = fcntl(fd, F_GETFL);
+    int flags    = fcntl(fd, F_GETFL);
     int fd_flags = fcntl(fd, F_GETFD);
-    if (flags < 0 || fd_flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
-        fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0)
+    if (flags < 0 || fd_flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 || fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0)
     {
         close(fd);
         return false;
@@ -511,8 +506,8 @@ static bool begin_selection_transfer(struct wd_server* server, bool primary, int
     transfer->text_size = text_size;
     transfer->primary   = primary;
 
-    transfer->write_source = wl_event_loop_add_fd(server->event_loop, fd, WL_EVENT_WRITABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR,
-                                                   selection_transfer_writable, transfer);
+    transfer->write_source   = wl_event_loop_add_fd(server->event_loop, fd, WL_EVENT_WRITABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR,
+                                                    selection_transfer_writable, transfer);
     transfer->timeout_source = wl_event_loop_add_timer(server->event_loop, selection_transfer_timeout, transfer);
     if (!transfer->write_source || !transfer->timeout_source ||
         wl_event_source_timer_update(transfer->timeout_source, WD_SELECTION_DELIVERY_TIMEOUT_MS) != 0)
@@ -533,7 +528,7 @@ static bool begin_selection_transfer(struct wd_server* server, bool primary, int
         return false;
     }
 
-    transfer->next             = server->selection_transfers;
+    transfer->next              = server->selection_transfers;
     server->selection_transfers = transfer;
     (void)selection_transfer_writable(fd, WL_EVENT_WRITABLE, transfer);
     return true;
@@ -808,8 +803,8 @@ static bool send_local_selection_locked(struct wd_server* server, bool primary) 
     uint32_t                      text_size    = 0;
     const uint16_t                message_type = primary ? WD_MSG_PRIMARY_SET : WD_MSG_CLIPBOARD_SET;
 
-    if (!wd_selection_delivery_pending(delivery, &text, &text_size) || !net->client_connected ||
-        !wd_net_selection_ready(net) || !net->selection_tx || net->session_id == 0 || net->connection_token == 0)
+    if (!wd_selection_delivery_pending(delivery, &text, &text_size) || !net->client_connected || !wd_net_selection_ready(net) ||
+        !net->selection_tx || net->session_id == 0 || net->connection_token == 0)
     {
         return false;
     }
@@ -834,8 +829,7 @@ static bool send_local_selection_locked(struct wd_server* server, bool primary) 
     uint32_t   payload_size = 0;
     const bool encoded = wd_selection_payload_encode(net->session_id, net->connection_token, WD_SELECTION_MIME_TEXT_UTF8, text, text_size,
                                                      payload, capacity, &payload_size);
-    const bool queued = encoded &&
-                        wd_async_tcp_send_message(net->selection_tx, net->selection_tcp_fd, message_type, payload, payload_size);
+    const bool queued = encoded && wd_async_tcp_send_message(net->selection_tx, net->selection_tcp_fd, message_type, payload, payload_size);
     free(payload);
 
     if (queued)
@@ -1018,10 +1012,10 @@ static void synthesize_clipboard_paste_shortcut(struct wd_server* server) {
     }
 
     /* Linux evdev key codes: KEY_LEFTCTRL and KEY_V. */
-    const uint32_t key_leftctrl         = 29;
-    const uint32_t key_v                = 47;
-    const uint32_t time_msec            = (uint32_t)(wd_now_ns() / WD_NSEC_PER_MSEC);
-    const bool     ctrl_already_active  = keyboard_modifier_active(server, XKB_MOD_NAME_CTRL);
+    const uint32_t key_leftctrl        = 29;
+    const uint32_t key_v               = 47;
+    const uint32_t time_msec           = (uint32_t)(wd_now_ns() / WD_NSEC_PER_MSEC);
+    const bool     ctrl_already_active = keyboard_modifier_active(server, XKB_MOD_NAME_CTRL);
 
     wd_keyboard_notify_enter(server, server->focused_surface);
 
@@ -1142,12 +1136,12 @@ void wd_clipboard_drain_and_apply(struct wd_server* server) {
 
     if (server->net.clipboard_text_pending)
     {
-        clipboard_text                      = server->net.clipboard_text;
-        clipboard_text_size                 = server->net.clipboard_text_size;
-        server->net.clipboard_text          = NULL;
-        server->net.clipboard_text_size     = 0;
-        server->net.clipboard_text_pending  = false;
-        have_clipboard                      = true;
+        clipboard_text                     = server->net.clipboard_text;
+        clipboard_text_size                = server->net.clipboard_text_size;
+        server->net.clipboard_text         = NULL;
+        server->net.clipboard_text_size    = 0;
+        server->net.clipboard_text_pending = false;
+        have_clipboard                     = true;
     }
 
     paste_requested                     = server->net.clipboard_paste_pending;

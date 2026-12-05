@@ -2,13 +2,13 @@
 
 #include "waydisplay/wd_async_tcp_policy.h"
 #include "waydisplay/wd_config.h"
-#include "waydisplay/wd_log.h"
 #include "waydisplay/wd_io_uring.h"
-#include "waydisplay/wd_uring_perf.h"
+#include "waydisplay/wd_log.h"
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_protocol_codec.h"
 #include "waydisplay/wd_socket_pin.h"
 #include "waydisplay/wd_tcp_transport.h"
+#include "waydisplay/wd_uring_perf.h"
 
 #include <cerrno>
 #include <cstddef>
@@ -54,27 +54,27 @@ struct ClientAsyncTcpSender {
     std::mutex mutex;
     io_uring   ring{};
     WD_UP_OWNER
-    bool       ring_ready = false;
-    uint64_t secure_generation = 0, secure_accepted = 0;
+    bool          ring_ready        = false;
+    uint64_t      secure_generation = 0, secure_accepted = 0;
     wd_socket_pin socket_pin = WD_SOCKET_PIN_INITIALIZER;
 
     Message* head = nullptr;
     Message* tail = nullptr;
 
-    uint64_t inflight          = 0;
-    uint64_t inflight_max      = 0;
+    uint64_t inflight              = 0;
+    uint64_t inflight_max          = 0;
     uint64_t inflight_interval_max = 0;
-    uint64_t pending_bytes     = 0;
-    uint64_t max_pending_bytes = WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES;
-    uint64_t queued            = 0;
-    uint64_t completed         = 0;
-    uint64_t failed            = 0;
-    uint64_t overflows         = 0;
-    uint64_t partial_resubmits = 0;
-    uint64_t coalesced         = 0;
-    bool     submit_retry_pending = false;
-    bool     syscall_fallback  = false;
-    bool     fatal             = false;
+    uint64_t pending_bytes         = 0;
+    uint64_t max_pending_bytes     = WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES;
+    uint64_t queued                = 0;
+    uint64_t completed             = 0;
+    uint64_t failed                = 0;
+    uint64_t overflows             = 0;
+    uint64_t partial_resubmits     = 0;
+    uint64_t coalesced             = 0;
+    bool     submit_retry_pending  = false;
+    bool     syscall_fallback      = false;
+    bool     fatal                 = false;
 };
 
 namespace {
@@ -131,9 +131,9 @@ int syscall_send_once_locked(ClientAsyncTcpSender* sender, Message* msg) {
     {
         return -EINVAL;
     }
-    const iovec iov = {msg->bytes.data() + msg->bytes_sent, msg->bytes.size() - msg->bytes_sent};
+    const iovec            iov       = {msg->bytes.data() + msg->bytes_sent, msg->bytes.size() - msg->bytes_sent};
     const wd_tcp_transport transport = wd_tcp_transport_socket(sender->socket_pin.io_fd);
-    const ssize_t result = wd_tcp_transport_writev_some(&transport, &iov, 1);
+    const ssize_t          result    = wd_tcp_transport_writev_some(&transport, &iov, 1);
     if (result < 0)
     {
         return static_cast<int>(result);
@@ -153,15 +153,14 @@ bool progress_syscall_fallback_locked(ClientAsyncTcpSender* sender) {
 
     for (uint32_t i = 0; sender->head && i < 16; ++i)
     {
-        Message* msg = sender->head;
+        Message*  msg    = sender->head;
         const int result = syscall_send_once_locked(sender, msg);
         if (result == -EINTR || result == -EAGAIN)
         {
             return true;
         }
 
-        const wd_async_tcp_send_progress progress =
-            wd_async_tcp_advance(msg->bytes.size(), &msg->bytes_sent, result);
+        const wd_async_tcp_send_progress progress = wd_async_tcp_advance(msg->bytes.size(), &msg->bytes_sent, result);
         if (progress == WD_ASYNC_TCP_SEND_FAILED)
         {
             sender->failed++;
@@ -191,7 +190,7 @@ bool is_pointer_motion_message(const Message* msg) {
         return false;
     }
 
-    const uint8_t* payload = msg->bytes.data() + WD_TCP_HEADER_WIRE_SIZE;
+    const uint8_t* payload      = msg->bytes.data() + WD_TCP_HEADER_WIRE_SIZE;
     const uint32_t payload_size = static_cast<uint32_t>(msg->bytes.size() - WD_TCP_HEADER_WIRE_SIZE);
     if (!wd_protocol_payload_validate(WD_MSG_POINTER_EVENT, payload, payload_size))
     {
@@ -212,8 +211,7 @@ uint64_t replaceable_tail_pointer_motion_bytes_locked(const ClientAsyncTcpSender
     uint64_t bytes = 0;
     for (const Message* msg = sender->tail; msg; msg = msg->prev)
     {
-        if (msg->fd != fd || !is_pointer_motion_message(msg) ||
-            !wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
+        if (msg->fd != fd || !is_pointer_motion_message(msg) || !wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
         {
             break;
         }
@@ -232,8 +230,7 @@ uint64_t drop_replaceable_tail_pointer_motion_locked(ClientAsyncTcpSender* sende
     while (sender->tail)
     {
         Message* msg = sender->tail;
-        if (msg->fd != fd || !is_pointer_motion_message(msg) ||
-            !wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
+        if (msg->fd != fd || !is_pointer_motion_message(msg) || !wd_async_tcp_message_is_replaceable(msg->submitted, msg->bytes_sent))
         {
             break;
         }
@@ -353,7 +350,7 @@ wd_async_tcp_submit_progress flush_submit_locked(ClientAsyncTcpSender* sender, i
         *out_result = rc;
     }
     const wd_async_tcp_submit_progress progress = wd_async_tcp_submit_result(rc);
-    sender->submit_retry_pending = progress == WD_ASYNC_TCP_SUBMIT_RETRY;
+    sender->submit_retry_pending                = progress == WD_ASYNC_TCP_SUBMIT_RETRY;
     return progress;
 }
 
@@ -363,7 +360,7 @@ void retire_ring_locked(ClientAsyncTcpSender* sender) {
         return;
     }
     WD_UP_EXIT(sender, "client_async_tcp");
-    sender->ring_ready = false;
+    sender->ring_ready           = false;
     sender->submit_retry_pending = false;
 }
 
@@ -376,14 +373,15 @@ bool submit_message_locked(ClientAsyncTcpSender* sender, Message* msg) {
     io_uring_sqe* sqe = WD_UP_GET(sender);
     if (!sqe)
     {
-        WD_LOG_WARN("client io_uring TCP SQ unavailable for fd=%d message_type=%u; switching to nonblocking syscall fallback",
-                    msg->fd, msg->message_type);
+        WD_LOG_WARN("client io_uring TCP SQ unavailable for fd=%d message_type=%u; switching to nonblocking syscall fallback", msg->fd,
+                    msg->message_type);
         retire_ring_locked(sender);
         sender->syscall_fallback = true;
         return true;
     }
 
-    io_uring_prep_send(sqe, sender->socket_pin.io_fd, msg->bytes.data() + msg->bytes_sent, msg->bytes.size() - msg->bytes_sent, MSG_NOSIGNAL);
+    io_uring_prep_send(sqe, sender->socket_pin.io_fd, msg->bytes.data() + msg->bytes_sent, msg->bytes.size() - msg->bytes_sent,
+                       MSG_NOSIGNAL);
     io_uring_sqe_set_data(sqe, msg);
     WD_UP_PREPARED(sender, msg);
 
@@ -398,7 +396,7 @@ bool submit_message_locked(ClientAsyncTcpSender* sender, Message* msg) {
         sender->inflight_interval_max = sender->inflight;
     }
 
-    int submit_result = 0;
+    int                                submit_result   = 0;
     const wd_async_tcp_submit_progress submit_progress = flush_submit_locked(sender, &submit_result);
     if (submit_progress == WD_ASYNC_TCP_SUBMIT_FAILED)
     {
@@ -464,7 +462,7 @@ void reap_locked(ClientAsyncTcpSender* sender) {
 
     if (sender->submit_retry_pending)
     {
-        int submit_result = 0;
+        int                                submit_result   = 0;
         const wd_async_tcp_submit_progress submit_progress = flush_submit_locked(sender, &submit_result);
         if (submit_progress == WD_ASYNC_TCP_SUBMIT_RETRY)
         {
@@ -480,7 +478,7 @@ void reap_locked(ClientAsyncTcpSender* sender) {
             {
                 pending->submitted = false;
             }
-            sender->inflight = 0;
+            sender->inflight         = 0;
             sender->syscall_fallback = true;
             (void)progress_syscall_fallback_locked(sender);
             return;
@@ -781,8 +779,8 @@ void client_async_tcp_sender_reap(ClientAsyncTcpSender* sender) {
     try_start_head_locked(sender);
 }
 
-ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type,
-                                                            const void* payload, uint32_t payload_size) {
+ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
+                                                           uint32_t payload_size) {
     if (!sender || (sender->secure_generation ? fd != -1 : fd < 0))
     {
         return ClientAsyncTcpSendResult::Failed;
@@ -808,12 +806,12 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
         return ClientAsyncTcpSendResult::Failed;
     }
 
-    const uint64_t total_size = static_cast<uint64_t>(WD_TCP_HEADER_WIRE_SIZE) + static_cast<uint64_t>(wire_payload_size);
-    const bool coalesce_pointer_motion = message_type == WD_MSG_POINTER_EVENT && payload_size == sizeof(wd_pointer_event_payload) &&
-                                         payload &&
-                                         static_cast<const wd_pointer_event_payload*>(payload)->event_type == WD_POINTER_EVENT_MOTION;
-    const bool coalesce_selection_state = is_selection_state_type(message_type);
-    uint64_t replaceable_bytes = 0;
+    const uint64_t total_size               = static_cast<uint64_t>(WD_TCP_HEADER_WIRE_SIZE) + static_cast<uint64_t>(wire_payload_size);
+    const bool     coalesce_pointer_motion  = message_type == WD_MSG_POINTER_EVENT && payload_size == sizeof(wd_pointer_event_payload) &&
+                                              payload &&
+                                              static_cast<const wd_pointer_event_payload*>(payload)->event_type == WD_POINTER_EVENT_MOTION;
+    const bool     coalesce_selection_state = is_selection_state_type(message_type);
+    uint64_t       replaceable_bytes        = 0;
     if (coalesce_pointer_motion)
     {
         replaceable_bytes = replaceable_tail_pointer_motion_bytes_locked(sender, fd);
@@ -823,8 +821,7 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
         replaceable_bytes = replaceable_selection_state_bytes_locked(sender, fd, message_type);
     }
 
-    if (!wd_async_tcp_can_enqueue_after_replacing(sender->pending_bytes, replaceable_bytes, total_size,
-                                                   sender->max_pending_bytes))
+    if (!wd_async_tcp_can_enqueue_after_replacing(sender->pending_bytes, replaceable_bytes, total_size, sender->max_pending_bytes))
     {
         sender->overflows++;
         return ClientAsyncTcpSendResult::Backpressure;
@@ -858,10 +855,8 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
 
 bool client_async_tcp_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
                                    uint32_t payload_size) {
-    return client_async_tcp_try_send_message(sender, fd, message_type, payload, payload_size) ==
-           ClientAsyncTcpSendResult::Queued;
+    return client_async_tcp_try_send_message(sender, fd, message_type, payload, payload_size) == ClientAsyncTcpSendResult::Queued;
 }
-
 
 uint64_t client_async_tcp_sender_take_inflight_max(ClientAsyncTcpSender* sender) {
     if (!sender)
@@ -870,7 +865,7 @@ uint64_t client_async_tcp_sender_take_inflight_max(ClientAsyncTcpSender* sender)
     }
     std::lock_guard<std::mutex> lock(sender->mutex);
     reap_locked(sender);
-    const uint64_t value = sender->inflight_interval_max;
+    const uint64_t value          = sender->inflight_interval_max;
     sender->inflight_interval_max = sender->inflight;
     return value;
 }
@@ -887,16 +882,18 @@ ClientAsyncTcpSenderStats client_async_tcp_sender_stats(ClientAsyncTcpSender* se
 }
 
 bool client_async_tcp_sender_ring_active(ClientAsyncTcpSender* sender) {
-    if (!sender) return false;
+    if (!sender)
+        return false;
     std::lock_guard<std::mutex> lock(sender->mutex);
     return sender->ring_ready && !sender->syscall_fallback && !sender->fatal;
 }
 
 void client_async_tcp_sender_perf_snapshot(ClientAsyncTcpSender* owner, bool begin) {
 #if WD_URING_PERF_ENABLED
-    if (owner) {
+    if (owner)
+    {
         std::lock_guard<std::mutex> lock(owner->mutex);
-        auto snapshot = owner->perf;
+        auto                        snapshot = owner->perf;
         wd_uring_perf_report(&snapshot, begin ? "client_tcp_begin" : "client_tcp_end");
     }
 #else
@@ -906,27 +903,38 @@ void client_async_tcp_sender_perf_snapshot(ClientAsyncTcpSender* owner, bool beg
 }
 
 ClientAsyncTcpSender* client_async_tcp_sender_create_secure(uint64_t generation, uint64_t max_pending_bytes) {
-    if (!generation) return nullptr;
+    if (!generation)
+        return nullptr;
     auto* s = new (std::nothrow) ClientAsyncTcpSender();
-    if (!s) return nullptr;
+    if (!s)
+        return nullptr;
     s->secure_generation = generation;
     s->max_pending_bytes = max_pending_bytes ? max_pending_bytes : WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES;
     return s;
 }
-int client_async_tcp_sender_drain_secure(ClientAsyncTcpSender* s, uint64_t generation,
-                                        wd_tcp_queue_sink_fn sink, void* context, uint64_t now) {
-    if (!s || !sink || !generation || s->secure_generation != generation) return -ESTALE;
+int client_async_tcp_sender_drain_secure(ClientAsyncTcpSender* s, uint64_t generation, wd_tcp_queue_sink_fn sink, void* context,
+                                         uint64_t now) {
+    if (!s || !sink || !generation || s->secure_generation != generation)
+        return -ESTALE;
     std::lock_guard<std::mutex> lock(s->mutex);
-    if (s->fatal) return -EPIPE;
+    if (s->fatal)
+        return -EPIPE;
     Message* msg = s->head;
-    if (!msg) return 0;
+    if (!msg)
+        return 0;
     wd_buffer* frame = wd_buffer_alloc(msg->bytes.size());
-    if (!frame) return -ENOMEM;
+    if (!frame)
+        return -ENOMEM;
     std::memcpy(wd_buffer_data(frame), msg->bytes.data(), msg->bytes.size());
     int rc = sink(context, generation, frame, now);
     wd_buffer_release(frame);
-    if (rc == -EAGAIN) return 0;
-    if (rc) { s->fatal = true; return rc < 0 ? rc : -EPROTO; }
+    if (rc == -EAGAIN)
+        return 0;
+    if (rc)
+    {
+        s->fatal = true;
+        return rc < 0 ? rc : -EPROTO;
+    }
     pending_remove(s, msg);
     delete msg;
     ++s->secure_accepted;

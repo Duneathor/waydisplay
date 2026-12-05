@@ -7,13 +7,13 @@
  * check, AEAD open, commit and growth. No reset or shrink operation. */
 struct wd_security_replay {
     uint64_t* words;
-    size_t packets;
-    uint64_t highest, lower;
-    int initialized;
+    size_t    packets;
+    uint64_t  highest, lower;
+    int       initialized;
 };
 
 /* Initialize a zero-initialized object; never reinitialize a live epoch. */
-int wd_security_replay_init(struct wd_security_replay* replay, size_t packets);
+int  wd_security_replay_init(struct wd_security_replay* replay, size_t packets);
 void wd_security_replay_destroy(struct wd_security_replay* replay);
 /* Grow only from trusted local policy, never from a packet number. */
 int wd_security_replay_grow(struct wd_security_replay* replay, size_t packets);
