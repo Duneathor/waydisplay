@@ -33,6 +33,17 @@ for name in libSDL3 libavcodec libavutil libswscale; do
     ldd "$client" | grep -F "$private/$name.so."
 done
 /usr/bin/waydisplay-client --help
+case ${WAYDISPLAY_ENABLE_SECURITY:-ON} in
+    ON)
+        test "$(readlink -f /usr/bin/waydisplay-security)" = /opt/waydisplay/bin/waydisplay-security
+        check_resolution /opt/waydisplay/bin/waydisplay-security
+        /usr/bin/waydisplay-security --help
+        check_resolution "$fixture_dir/waydisplay_test_security_backend"
+        "$fixture_dir/waydisplay_test_security_backend"
+        ;;
+    OFF) test ! -e /usr/bin/waydisplay-security ;;
+    *) exit 2 ;;
+esac
 # Execute the existing fixtures against the installed private libraries, not
 # copies of builder libraries. The test executables have an explicit RPATH.
 check_resolution "$fixture_dir/waydisplay_test_video_decoder"
@@ -48,5 +59,7 @@ done
 rpm -e waydisplay-client
 test ! -e /usr/bin/waydisplay-client
 test ! -e "$client"
+test ! -e /usr/bin/waydisplay-security
+test ! -e /opt/waydisplay/bin/waydisplay-security
 test ! -e /usr/lib/sysctl.d/60-waydisplay-io-uring.conf
 echo 'Clean EL9 RPM install, private-library resolution, codec fixtures, SDL pixel fixture and removal passed.'

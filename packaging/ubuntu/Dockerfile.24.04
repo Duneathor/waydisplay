@@ -22,6 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 ARG WAYDISPLAY_REF=main
 ARG WLROOTS_REF=0.20.2
+ARG WAYDISPLAY_ENABLE_SECURITY=ON
+ARG OPENSSL_VERSION=3.5.10
+ENV WAYDISPLAY_ENABLE_SECURITY=${WAYDISPLAY_ENABLE_SECURITY}
 WORKDIR /src
 ENV PKG_CONFIG_PATH=/opt/waydisplay-deps/lib/x86_64-linux-gnu/pkgconfig:/opt/waydisplay-deps/lib/pkgconfig:/opt/waydisplay-deps/share/pkgconfig
 ENV CMAKE_PREFIX_PATH=/opt/waydisplay-deps
@@ -29,6 +32,11 @@ ENV LD_LIBRARY_PATH=/opt/waydisplay-deps/lib/x86_64-linux-gnu:/opt/waydisplay-de
 ENV PATH=/opt/waydisplay-deps/bin:$PATH
 COPY packaging/ubuntu/build-noble-deps.sh /usr/local/bin/build-noble-deps
 RUN bash /usr/local/bin/build-noble-deps "$WLROOTS_REF"
+# Keep private static OpenSSL out of the shared dependency prefix.
+COPY packaging/ubuntu/build-openssl.sh /usr/local/bin/build-waydisplay-openssl
+RUN if [ "$WAYDISPLAY_ENABLE_SECURITY" = ON ]; then \
+ bash /usr/local/bin/build-waydisplay-openssl "$OPENSSL_VERSION"; fi
+ENV WAYDISPLAY_PRIVATE_OPENSSL=/opt/waydisplay-openssl
 COPY packaging/ubuntu/verify-deps.sh /usr/local/bin/verify-waydisplay-deps
 COPY packaging/ubuntu/bundle.sh /usr/local/bin/bundle-waydisplay
 COPY packaging/ubuntu/package-deb.sh /usr/local/bin/package-waydisplay-deb

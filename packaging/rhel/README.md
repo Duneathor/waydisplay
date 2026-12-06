@@ -10,6 +10,16 @@ Open a terminal in the WayDisplay folder on a subscribed RHEL build host with Po
 podman build -f packaging/rhel/Dockerfile.9.9 --target artifacts --output type=local,dest=./out/rhel9 .
 ```
 
+The RHEL 9.9 build includes optional security support by default, using the
+system OpenSSL 3.5 libraries (including Argon2id and the required post-quantum
+TLS profile). It does not bundle or replace OpenSSL. The client defaults to
+plaintext; enable security explicitly using the [security configuration](../../docs/security/runtime-configuration.md).
+For a build without security, add `--build-arg WAYDISPLAY_ENABLE_SECURITY=OFF`.
+The security-enabled RPM requires a compatible OpenSSL 3.5 runtime (RHEL 9.7
+or later, subject to provider and crypto-policy compatibility). The build and
+clean-runtime checks exercise the required algorithms without changing the
+system crypto policy. This is not a claim of FIPS compatibility.
+
 ## Install and connect
 
 Before installing, ask the administrator if the host may allow unprivileged io_uring. The package installs a system-wide setting for `kernel.io_uring_disabled=0` and applies it during installation. An administrator can override it in `/etc/sysctl.d/`. Removing the package removes its configuration file. The running kernel value may still need to be restored by the administrator.

@@ -2,9 +2,24 @@
 set -euo pipefail
 root=/export/waydisplay
 mkdir -p "$root/bin" "$root/lib" "$root/reports"
-mapfile -t binaries < <(find /src/waydisplay/build -type f \( -name waydisplay-server -o -name waydisplay-client \) -executable)
-[[ ${#binaries[@]} == 2 ]] || { echo 'Expected exactly two executables' >&2; exit 1; }
-for f in "${binaries[@]}"; do cp -L "$f" "$root/bin/$(basename "$f")"; done
+apps=(waydisplay-server waydisplay-client)
+if [[ ${WAYDISPLAY_ENABLE_SECURITY:-OFF} == ON ]]; then
+ apps+=(waydisplay-security)
+fi
+for app in "${apps[@]}"; do
+ mapfile -t binaries < <(find /src/waydisplay/build -type f -name "$app" -executable)
+ [[ ${#binaries[@]} == 1 ]] || { echo "Expected exactly one $app executable" >&2; exit 1; }
+ cp -L "${binaries[0]}" "$root/bin/$app"
+ if [[ ${WAYDISPLAY_ENABLE_SECURITY:-OFF} == ON && -n ${WAYDISPLAY_PRIVATE_OPENSSL:-} ]]; then
+  if readelf -d "$root/bin/$app" | grep -E '\(NEEDED\).*lib(ssl|crypto)\.so'; then
+   echo "Unexpected direct shared OpenSSL dependency: $app" >&2; exit 1
+  fi
+ fi
+done
+if [[ ${WAYDISPLAY_ENABLE_SECURITY:-OFF} == ON && -n ${WAYDISPLAY_PRIVATE_OPENSSL:-} ]]; then
+ mkdir -p "$root/licenses"
+ cp "$WAYDISPLAY_PRIVATE_OPENSSL/LICENSE.txt" "$root/licenses/OpenSSL.txt"
+fi
 # ONLY copy ELF libraries installed by the source-build stage, not Ubuntu libraries.
 if [[ -d /opt/waydisplay-deps ]]; then
  while IFS= read -r -d '' f; do

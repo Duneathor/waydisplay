@@ -4,14 +4,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 spec="$root/packaging/rhel/waydisplay-client.spec"
 topdir=$(realpath -m "${WAYDISPLAY_RPM_TOPDIR:-$root/out/rhel9}")
 mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
-expanded=$(rpmspec -P "$spec")
+security_args=()
+case ${WAYDISPLAY_ENABLE_SECURITY:-ON} in
+    ON) ;;
+    OFF) security_args+=(--without security) ;;
+    *) echo "WAYDISPLAY_ENABLE_SECURITY must be ON or OFF" >&2; exit 2 ;;
+esac
+expanded=$(rpmspec -P "${security_args[@]}" "$spec")
 version=$(awk '$1 == "Version:" {print $2; exit}' <<< "$expanded")
 url=$(awk '$1 == "Source1:" {print $2; exit}' <<< "$expanded")
 sdl_sha256=$(awk '$1 == "%global" && $2 == "sdl_sha256" {print $3; exit}' "$spec")
 [[ -n $version && $url == https://* && $sdl_sha256 =~ ^[a-f0-9]{64}$ ]]
 tar -C "$root" --transform "s,^,waydisplay-$version/," -czf \
     "$topdir/SOURCES/waydisplay-$version.tar.gz" \
-    CMakeLists.txt cmake src include tests docs LICENSE README.md BUILDING.md SECURITY.md packaging/rhel
+    CMakeLists.txt cmake src include tests tools docs LICENSE README.md BUILDING.md SECURITY.md packaging/rhel
 archive="$topdir/SOURCES/${url##*/}"
 if [[ ! -s $archive ]]; then
     curl --fail --location --retry 3 --output "$archive.part" "$url"
@@ -47,7 +53,7 @@ output.write_text(spec.read_text()
     .replace('@BUNDLE_REQUIRES@', (bundle / 'requires.regex').read_text().strip())
     .replace('@BUNDLE_LICENSES@', (bundle / 'license-expression').read_text().strip()))
 PYTHON
-rpmbuild -ba --define "_topdir $topdir" "$topdir/SPECS/waydisplay-client.spec"
+rpmbuild -ba "${security_args[@]}" --define "_topdir $topdir" "$topdir/SPECS/waydisplay-client.spec"
 # Record actual input versions (including epochs) and artifact digests. These
 # identify a build; mutable repository contents are not a reproducible lock.
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' | LC_ALL=C sort > "$topdir/BUILD-INPUTS.tsv"

@@ -5,7 +5,11 @@ pkg=/tmp/waydisplay-deb
 rm -rf "$pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/opt/waydisplay" "$pkg/usr/bin" /export
 cp -a "$src/bin" "$src/lib" "$src/reports" "$pkg/opt/waydisplay/"
-for app in waydisplay-server waydisplay-client; do
+if [[ -d "$src/licenses" ]]; then
+ cp -a "$src/licenses" "$pkg/opt/waydisplay/"
+fi
+for binary in "$src/bin/"*; do
+ app=$(basename "$binary")
  cat > "$pkg/usr/bin/$app" <<WRAPPER
 #!/bin/sh
 exec /opt/waydisplay/bin/$app "\$@"

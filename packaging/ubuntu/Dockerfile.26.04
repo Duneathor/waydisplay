@@ -13,9 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  libswscale-dev libswresample-dev libavfilter-dev libva-dev libva-drm2 libva-x11-2 \
  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
  libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev \
- libpulse-dev patchelf file binutils pax-utils dpkg-dev && rm -rf /var/lib/apt/lists/*
+ libpulse-dev libssl-dev patchelf file binutils pax-utils dpkg-dev && rm -rf /var/lib/apt/lists/*
 ARG WLROOTS_REF=0.20.2
 ARG WAYDISPLAY_REF=main
+ARG WAYDISPLAY_ENABLE_SECURITY=ON
+ENV WAYDISPLAY_ENABLE_SECURITY=${WAYDISPLAY_ENABLE_SECURITY}
 WORKDIR /src
 RUN if ! pkg-config --exists 'wlroots-0.20 >= 0.20.0'; then \
  git clone --depth 1 --branch "$WLROOTS_REF" https://gitlab.freedesktop.org/wlroots/wlroots.git wlroots && \

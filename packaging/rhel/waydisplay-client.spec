@@ -1,3 +1,4 @@
+%bcond_without security
 %global sdl_version 3.4.2
 # Upstream release asset SHA-256: https://github.com/libsdl-org/SDL/releases/expanded_assets/release-3.4.2
 %global sdl_sha256 ef39a2e3f9a8a78296c40da701967dd1b0d0d6e267e483863ce70f8a03b4050c
@@ -9,7 +10,7 @@
 
 Name:           waydisplay-client
 Version:        0.1.0
-Release:        8%{?dist}
+Release:        9%{?dist}
 Summary:        Low-latency remote Wayland display client
 License:        AGPL-3.0-only AND Zlib AND @BUNDLE_LICENSES@
 URL:            https://github.com/Duneathor/waydisplay
@@ -21,6 +22,10 @@ ExclusiveArch:  x86_64
 BuildRequires:  gcc, gcc-c++, cmake >= 3.20, make, pkgconf-pkg-config
 BuildRequires:  binutils, patchelf, tar, gzip
 BuildRequires:  liburing-devel, libzstd-devel, opus-devel
+%if %{with security}
+BuildRequires:  openssl-devel >= 3.5
+Requires:       openssl-libs >= 3.5
+%endif
 # Select RPM Fusion explicitly: EPEL ffmpeg-free may omit H.264/HEVC.
 BuildRequires:  ffmpeg-devel >= 7.1, ffmpeg-devel < 8
 # FFmpeg links against the OpenH264 ABI, but uses native H.264 decoding here.
@@ -46,8 +51,9 @@ Provides:       bundled(SDL3) = %{sdl_version}
 WayDisplay SDL3 client with tile streaming and Opus audio. SDL3 is bundled
 privately under /opt/waydisplay, along with FFmpeg runtime libraries copied
 from EL9 RPMs. Software video decoding is enabled; available
-codecs are negotiated at runtime. The compositor, encoders and VAAPI
-client hardware decoding are not built.
+codecs are negotiated at runtime. Optional security uses system OpenSSL
+when enabled at build time; plaintext remains the default at runtime. The
+compositor, encoders and VAAPI client hardware decoding are not built.
 
 %prep
 echo "%{sdl_sha256}  %{SOURCE1}" | sha256sum -c -
@@ -73,7 +79,14 @@ export LD_LIBRARY_PATH="$deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 for module in sdl3 opus liburing libzstd libavcodec libavutil libswscale; do
     pkg-config --exists "$module" || { echo "Missing $module" >&2; exit 1; }
 done
+%if %{with security}
+pkg-config --atleast-version=3.5 openssl
+security=ON
+%else
+security=OFF
+%endif
 cmake -S . -B client-build \
+    -DWAYDISPLAY_ENABLE_SECURITY="$security" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{opt_prefix} \
     -DCMAKE_INSTALL_LIBDIR=%{_lib} -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib64' \
     -DWAYDISPLAY_BUILD_CLIENT_SDL=ON -DWAYDISPLAY_BUILD_WLROOTS_SERVER=OFF \
@@ -88,6 +101,9 @@ cmake -S . -B client-build \
     -DWAYDISPLAY_ENABLE_AV1_CLIENT_DECODER=ON \
     -DWAYDISPLAY_ENABLE_VAAPI_CLIENT_DECODER=OFF
 cmake --build client-build --target waydisplay_client_sdl waydisplay_test_video_decoder waydisplay_test_sdl_direct_tile_upload_runtime --parallel %{_smp_build_ncpus}
+%if %{with security}
+cmake --build client-build --target waydisplay_security_tool waydisplay_test_security_backend waydisplay_test_security_auth waydisplay_test_security_tls waydisplay_test_security_binding waydisplay_test_security_udp --parallel %{_smp_build_ncpus}
+%endif
 
 %install
 DESTDIR="%{buildroot}" cmake --install client-build --component Runtime
@@ -101,6 +117,9 @@ cp -a .client-deps/lib/libSDL3.so.* "%{buildroot}%{private_libdir}/"
 cp -a ffmpeg-runtime/lib/. "%{buildroot}%{private_libdir}/"
 install -d "%{buildroot}%{_bindir}"
 ln -s %{opt_prefix}/bin/waydisplay-client "%{buildroot}%{_bindir}/waydisplay-client"
+%if %{with security}
+ln -s %{opt_prefix}/bin/waydisplay-security "%{buildroot}%{_bindir}/waydisplay-security"
+%endif
 cp SDL3-%{sdl_version}/LICENSE.txt SDL3-LICENSE.txt
 install -D -m 0644 packaging/rhel/waydisplay-io-uring.conf \
     "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
@@ -147,12 +166,21 @@ LD_LIBRARY_PATH="$private" client-build/waydisplay_test_video_decoder --require-
 LD_LIBRARY_PATH="$private" client-build/waydisplay_test_sdl_direct_tile_upload_runtime
 grep -Fx 'kernel.io_uring_disabled = 0' "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
 "$client" --help
+%if %{with security}
+"%{buildroot}%{opt_prefix}/bin/waydisplay-security" --help
+ctest --test-dir client-build --output-on-failure -R '^waydisplay[.]security_(backend|auth|tls|binding|udp|provisioning)$'
+%else
+test ! -e "%{buildroot}%{opt_prefix}/bin/waydisplay-security"
+%endif
 # Export fixtures before rpmbuild cleans the build tree. They are not shipped
 # in the runtime RPM, and the clean-runtime stage receives no builder DSOs.
 if [ -n "${WAYDISPLAY_RUNTIME_TEST_DIR:-}" ]; then
     install -d "$WAYDISPLAY_RUNTIME_TEST_DIR"
     install -m 0755 client-build/waydisplay_test_video_decoder \
         client-build/waydisplay_test_sdl_direct_tile_upload_runtime "$WAYDISPLAY_RUNTIME_TEST_DIR/"
+%if %{with security}
+    install -m 0755 client-build/waydisplay_test_security_backend "$WAYDISPLAY_RUNTIME_TEST_DIR/"
+%endif
     cp -a tests/fixtures "$WAYDISPLAY_RUNTIME_TEST_DIR/"
     for fixture in "$WAYDISPLAY_RUNTIME_TEST_DIR"/waydisplay_test_*; do
         patchelf --force-rpath --set-rpath '%{private_libdir}' "$fixture"
@@ -171,7 +199,14 @@ fi
 %license LICENSE SDL3-LICENSE.txt ffmpeg-runtime/licenses/
 %doc README.md BUILDING.md SECURITY.md docs/deployment.md packaging/rhel/README.md ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
 %doc ffmpeg-runtime/package-epochs.tsv ffmpeg-runtime/libraries.sha256
+%if %{with security}
+%doc docs/security/runtime-configuration.md
+%endif
 %{_bindir}/waydisplay-client
+%if %{with security}
+%{_bindir}/waydisplay-security
+%{opt_prefix}/bin/waydisplay-security
+%endif
 %dir %{opt_prefix}
 %dir %{opt_prefix}/bin
 %{opt_prefix}/bin/waydisplay-client
