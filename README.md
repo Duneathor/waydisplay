@@ -1,114 +1,51 @@
 # WayDisplay
 
-WayDisplay is an experimental low-latency remote display system for Linux. The server runs a headless wlroots compositor and streams tiles, video, audio, clipboard data, and input events to an SDL client.
+WayDisplay lets you open Linux apps on one computer and use them from another. The **server** runs the apps. The **client** shows them and sends your keyboard and mouse input. You can also run both on one computer.
 
-Planned output resizes use an exact tile recovery frame while retaining the last visible client surface, then resume whichever video mode was previously selected. Server capture pacing may adapt below the client-requested FPS ceiling without changing the compositor session cadence.
+## Install
 
-The project is not deployed and the protocol is intentionally unstable. Protocol compatibility may be broken whenever doing so improves latency, throughput, or maintainability.
-
-## Trust model
-
-WayDisplay currently provides **no authentication or encryption**. Run it only on localhost, a trusted private network, or through a VPN. Do not expose the server port directly to an untrusted network.
-
-Both peers must be little-endian Linux systems. Big-endian hosts and non-Linux targets are intentionally unsupported. liburing is a required dependency for every build, and the wlroots server is pinned to the `wlroots-0.20` pkg-config ABI. The io_uring implementation is restricted to operations available in Linux 5.14; newer kernels are supported but newer-only operations are not used.
-
-## Build
-
-A native optimized build can be configured and compiled with:
-
-```sh
-cmake --preset native
-cmake --build --preset native
-```
-
-The resulting executables are:
-
-```text
-waydisplay-server
-waydisplay-client
-```
-
-See [BUILDING.md](BUILDING.md) for dependencies, profiles, feature switches, tests, and installation.
-See [video quality and cadence](docs/video-quality.md) for controlled A/B comparisons and measured frame rates.
-
-On Arch Linux, use the local `packaging/arch/PKGBUILD` to install dependencies,
-build both runtime binaries, run tests, and install the package directly from
-your current checkout (including uncommitted changes):
+On Arch Linux, open a terminal in the WayDisplay folder and run these commands as your normal user. The installer may ask for your system password to install packages.
 
 ```sh
 cd packaging/arch
 makepkg -si
 ```
 
-The package also installs `waydisplay-security` and builds the OpenSSL security
-components. Use `--security required` on both endpoints for authenticated
-transport. Provision the server identity and password and verify the server pin
-on the client before connecting. See
-[security model](SECURITY.md) and
-[local provisioning](docs/security/runtime-configuration.md).
+Install on both computers. For other distributions or a manual build, see [Install from source](BUILDING.md).
 
-The local-checkout recipe is not suitable for publishing to the AUR without
-replacing its empty source list with reproducible, pinned sources. See
-[BUILDING.md](BUILDING.md) for build-directory configuration.
+## Connect securely
 
-## Run
-
-Start the server first:
+Run these commands once on the **server** as the same Linux user who will start WayDisplay. Choose a WayDisplay password when prompted. The fingerprint is the long line that identifies your server.
 
 ```sh
-./build-native/waydisplay-server
+waydisplay-security init
+waydisplay-security set-password
+waydisplay-security fingerprint
 ```
 
-`konsole` is the default app and must be installed on the server; use `--launch-command`
-to choose another command.
-
-Then connect using the server address; TCP port 5000 and local UDP port 6000 are defaults:
+If the identity already exists, reuse it. Start the server in that terminal and leave it running. Replace `192.168.1.50` in the commands with your server’s IPv4 address. Use `127.0.0.1` when both programs run on the same computer.
 
 ```sh
-./build-native/waydisplay-client 127.0.0.1
+waydisplay-server --security required --listen-ipv4 192.168.1.50
 ```
 
-For a remote host, use that server's reachable IPv4 address instead of
-`127.0.0.1`; the default server listens on `0.0.0.0`, so use it only on a
-trusted network. Override the listener using `--listen-ipv4` when needed.
-Routine diagnostics are quiet by default. The server always prints its
-ready/stopped status and both commands report errors. Add `-v` or `--verbose`
-on each endpoint to see routine diagnostics; `--help` shows all options.
-The client prefers
-H.265; `--video-codec h264` selects H.264 and `--video-codec av1`
-selects AV1 explicitly where both peers support it. Both `--video-encoder`
-(server) and `--video-decoder` (client) accept `off|auto|software|vaapi`,
-defaulting to `auto`.
+On the **client**, open a terminal. Replace `PASTE_FINGERPRINT_HERE` with the full fingerprint you read on the server, including the text before the colon. You only need to run the `trust` command once for that address and port.
 
-**Ctrl+Alt+right-click** in the client opens a launcher menu. **LAUNCH DEFAULT**
-reopens the configured server app; **LAUNCH APPLICATION** prompts for a server-side
-command. Only use this with a trusted server/client pair.
+```sh
+waydisplay-security trust 192.168.1.50:5000 PASTE_FINGERPRINT_HERE
+waydisplay-client 192.168.1.50 --security required
+```
 
-Use `--help` for all arguments and see [Command line](docs/command-line.md)
-for modes and [HEVC troubleshooting](docs/video-hevc-troubleshooting.md) for
-diagnostic guidance and STATS/DEBUG telemetry.
+Enter your WayDisplay password when the client asks. The terminal hides what you type. The default app is Konsole. Press **Ctrl+Alt+right-click** inside the viewer to reopen it or launch a different app on the server.
 
-## Design priorities
+### Change the WayDisplay password
 
-The project makes tradeoffs in this order:
+On the server, run `waydisplay-security set-password` and enter the new password twice. Stop the server with **Ctrl+C**, start it again with the same command, then reconnect with the new password. Clients keep the same fingerprint.
 
-1. Latency
-2. Throughput
-3. Graphical correctness
-4. Audio correctness
-5. Security
+## Get help
 
-Memory safety, bounded queues, parser limits, and nonblocking network progress remain mandatory because failures in those areas directly damage latency and availability.
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Naming and telemetry conventions](docs/naming.md)
-- [Protocol](docs/protocol.md)
-- [Threading contract](docs/threading.md)
-- [Security model](SECURITY.md)
-- [Ubuntu server / RHEL client deployment](docs/deployment.md)
-- [Command line](docs/command-line.md)
-- [HEVC troubleshooting and DEBUG trace](docs/video-hevc-troubleshooting.md)
-- [Build, tests, and safe Arch packaging](BUILDING.md)
-- [Open work](TODO.md)
+- [Security setup and troubleshooting](docs/security/runtime-configuration.md)
+- [Where to find the server address and how to connect across a network](docs/deployment.md)
+- [Command-line options](docs/command-line.md)
+- [Security model and reporting](SECURITY.md)
+- [Developer reference and tests](docs/architecture.md)

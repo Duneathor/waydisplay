@@ -1,53 +1,9 @@
-# Security model
+# WayDisplay security
 
-## Current status
+Use [required mode](docs/security/runtime-configuration.md) on both endpoints to authenticate and encrypt a session. The client checks the server’s saved fingerprint before sending the password. Required mode protects control, input, clipboard, negotiated video and audio, and UDP tiles and probes. Authentication failures end the attempt.
 
-Production WayDisplay sessions do not currently authenticate peers or encrypt traffic. The connection token correlates channels within a session; it is not a password, identity proof, or cryptographic secret.
+Plaintext is the default. Use it only on the same machine or within a trusted private network or authenticated VPN. Avoid forwarding WayDisplay ports from the public internet.
 
-The server accepts remote input, clipboard data, media transport, and an
-application-launch command. Ctrl+Alt+right-click on the client can launch the
-server's default `--launch-command` (`konsole`) or run a supplied command via `/bin/sh -c`
-under the server user account. The session ID and connection token reject
-accidental cross-session messages, **not malicious clients**. Exposing it to
-an untrusted network can give an untrusted peer control over the session.
+A connected client can control the remote session, read and write clipboard data, and launch commands as the server’s Linux user. Give the password only to people you trust with that access. Run the server as a normal user. WayDisplay does not isolate remote apps from that account’s files.
 
-## Supported deployment
-
-Run WayDisplay only in one of these environments:
-
-- localhost
-- a trusted private network
-- a trusted VPN that provides peer authentication and encryption
-
-Do not forward the WayDisplay ports directly from the public internet.
-
-## In-scope defensive behavior
-
-Even on trusted networks, the implementation must retain:
-
-- strict frame and payload bounds
-- nonblocking incremental network reads
-- partial-frame deadlines
-- bounded queues and allocation sizes
-- complete protocol validation before dispatch
-- memory-safe cleanup and idempotent shutdown
-- rejection of stale session, generation, and sequence data
-
-These protect availability, latency, and memory safety in addition to security.
-
-## Platform assumptions
-
-Only little-endian Linux peers are supported. Big-endian systems are rejected at compile time. Protocol version `2` has no backward-compatibility commitment while the project remains undeployed.
-
-## Optional security backend
-
-The Arch package builds the OpenSSL security components and the
-`waydisplay-security` management utility. With the backend built, select
-`--security required` on both endpoints to use authenticated TLS channels and
-encrypted UDP. A required-mode authentication or binding failure cannot select
-plaintext. See the [security specification](docs/security/specification.md) and
-[local provisioning](docs/security/runtime-configuration.md).
-
-## Reporting issues
-
-Until a dedicated private reporting channel exists, avoid publishing secrets, private network addresses, or exploit payloads in public issue text. Provide a minimal reproduction with sensitive data removed.
+For implementation details, see the [security protocol](docs/security/specification.md). When reporting a security issue, omit passwords, private keys, verifier files, and personal network details from public reports.

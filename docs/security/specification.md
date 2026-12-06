@@ -1,57 +1,14 @@
-# WayDisplay security protocol v1 — implementation specification
+# WayDisplay security protocol v1
 
-The authenticated profile is available on both runtime endpoints when built
-with the optional security backend. See [runtime configuration](runtime-configuration.md).
-The keywords MUST, MUST NOT and SHOULD describe requirements for the subsequent
-implementation. The existing application protocol remains version 2; the
-security profile has a separate version. The approved security plan is the
-roadmap; this specification supersedes its draft wire and policy examples.
+This developer reference specifies the authenticated profile. See [Secure connections](runtime-configuration.md) to use it. The application protocol and security profile have independent version numbers.
 
 ## 1. Scope and configuration ownership
 
-Security is optional. `WAYDISPLAY_ENABLE_SECURITY`
-defaults OFF in generic builds; Arch packaging will enable it. Ubuntu and RHEL
-packaging are out of scope. Security OFF retains the existing protocol, no TLS
-sniffing, workers, crypto allocation or extra copies. Security REQUIRED means
-all negotiated channels and probes are protected, with no plaintext or
-classical-only fallback. A listener uses exactly one policy for its lifetime.
-The CLI selects this profile with `--security required`. Security-disabled builds
-reject that policy during argument parsing.
+`--security required` protects every negotiated channel and probe. Each listener uses one policy. Authentication failure never selects plaintext. Arch builds the security backend and generic CMake builds enable it with `WAYDISPLAY_ENABLE_SECURITY=ON`.
 
-`include/waydisplay/wd_config.h` is the sole owner of build-time policy:
-`WD_SECURITY_*` controls default policy, password and Argon2 cost, admission,
-queue budgets, timeouts, replay sizing and key usage. Tune there, rebuild and
-run tests. Do not duplicate defaults in implementation files, add environment
-aliases or add CLI switches for crypto algorithms, replay, KDF cost, limits or
-rekey thresholds. Connection-specific security policy and trust/identity
-selection may be runtime options. Private keys, pins and password verifiers are
-external credential data, never header constants. Protocol identifiers, field
-widths, key/tag sizes and fixed profile ceilings below are protocol definitions,
-not knobs. Fixed wire layouts, identifiers and key widths are declared in
-`include/waydisplay/wd_protocol.h`; multi-byte wire fields use byte arrays.
-The build option makes the profile available. Runtime policy selects which transport opens sockets.
-Arch installs the management utility; local provisioning and preflight checks
-do not authorize production network activity.
+`include/waydisplay/wd_config.h` owns policy defaults and bounds. `include/waydisplay/wd_protocol.h` owns wire identifiers, layouts, and field sizes. Credentials are stored outside the source and build. The runtime compresses before encryption and verifies authenticity before parsing or decoding protected data.
 
-Performance is first: compress before encrypting; authenticate before parsing
-inner messages, decompressing or decoding. No traffic-concealment padding,
-fixed-size buckets, cover traffic, security-layer UDP retransmission, added
-media buffering or artificial delays. Synthetic bytes for MTU probes are not
-traffic-concealment padding. Keep existing io_uring transports, independent
-TCP channels and tile repair. Use reusable EVP contexts, preallocated buffers,
-no per-packet heap allocation or logging in the steady state. Measure the
-production packet path, not just bulk EVP throughput.
-
-Threats: passive recording (including harvest-now/decrypt-later), active MITM,
-impersonation, downgrade, replay, forged input, stale channel/session injection,
-UDP reflection, malformed messages, resource exhaustion and asynchronous nonce
-reuse. Trusted endpoints and correct OS/crypto implementation are assumed.
-Traffic sizes/timing, addresses, activity and compression-related leakage are
-accepted. No sandbox, account federation, PAKE, multi-user ACL, migration or
-post-compromise recovery guarantee. An authenticated client retains existing
-remote launch and control privileges. Password verifier theft permits offline
-guessing. An on-path attacker can always drop traffic; bounded resource use is
-not a guarantee of availability.
+The profile protects against impersonation, tampering and replay. It leaves network addresses, packet sizes and timing visible. Endpoints and their operating systems must be trusted. An authenticated client can use the existing remote input, clipboard and launch facilities. [Security model](../../SECURITY.md)
 
 ## 2. Cryptographic profile and trust
 
@@ -92,11 +49,10 @@ Identity and credentials live under `$XDG_CONFIG_HOME/waydisplay/security/`
 (default `~/.config/waydisplay/security/`). Directory 0700; private key,
 verifier and trust files 0600, owner-checked, no symlink traversal, atomic
 replacement. Implemented `waydisplay-security init`, `set-password`, `fingerprint`,
-`trust SERVER_IPV4:PORT FINGERPRINT` utility. See [identity provisioning](identity.md) and [password credentials](credentials.md) for the implemented local storage layout and commands. Passwords from no-echo prompt or
+`trust SERVER_IPV4:PORT FINGERPRINT` utility. See [Secure connections](runtime-configuration.md) for provisioning. Passwords from no-echo prompt or
 explicit secure input, never argv, default environment, or logs. No silent
 normalization/truncation. Default password length 1..1024 bytes, no NUL;
-provision and authenticate the identical bytes. Client may hold password in
-memory for automatic reconnect only by explicit choice, no default disk cache.
+provision and authenticate the identical bytes. The client prompts for the password on a new connection.
 
 Verifier file format: ASCII PHC string, one line, no trailing data except an
 optional LF: `$argon2id$v=19$m=<decimal>,t=<decimal>,p=<decimal>$<salt>$<hash>`.
@@ -115,8 +71,6 @@ and global token buckets (defaults in config; one token per admitted password
 attempt, no refund; refill by monotonic time, capped at burst), bounded source
 rate table; unknown source at table capacity must not bypass global throttling.
 Count unfinished/abandoned worker jobs until retirement, even if socket closes.
-See [authentication implementation](authentication.md) for the bounded worker
-pool and standalone control TLS authentication state machine (patch 26).
 
 ## 3. TCP admission and framing
 
@@ -155,7 +109,7 @@ unsigned integers (as existing protocol v2), no native struct memcpy:
 | 6 | 2 | security message type |
 | 8 | 4 | payload length, excluding header |
 
-Maximum security payload 1026 bytes. Legacy application framing (`WD_TCP_MAGIC`,
+Maximum security payload 1026 bytes. Application framing (`WD_TCP_MAGIC`,
 12-byte header, version 2) remains intact inside TLS. The TLS plaintext parser
 uses magic to distinguish these frames, and validates class, state and bounds
 before dispatch. No security frame on the plaintext listener. Unknown magic,
@@ -189,7 +143,7 @@ listed):
 AUTH_REQUEST exactly once after verified control TLS; password length must equal
 remaining payload, 1..local configured maximum <=1024. Wrong credentials use
 AUTH_FAIL; malformed requests close. AUTH_OK is the authorization boundary;
-only afterward derive application keys and accept legacy CLIENT_HELLO. Auth
+only afterward derive application keys and accept CLIENT_HELLO. Auth
 failure must not disclose verifier or rate-table state. Auxiliary BIND_REQUEST
 is first message; require current authorized sid, allowed negotiated class,
 strictly newer instance than any accepted for that class, verified proof and
@@ -199,9 +153,9 @@ authenticated acknowledgement on the same TLS connection; client checks exact
 sid/class/instance before application traffic. Existing channel hello follows
 binding; correlation token never serves as a credential. No extra server HMAC
 needed because server identity and BIND_OK are authenticated by auxiliary TLS.
-Input and selection consume their class-specific legacy hello after binding.
+Input and selection consume their class-specific hello after binding.
 Their application messages are gated on both the current committed binding
-and the parent ACTIVE state; see [auxiliary transport](auxiliary-transport.md).
+and the parent ACTIVE state.
 Parallelize eligible connections after their configuration/offer dependencies;
 no sequential 500 ms raw accept waits. Full reconnect repeats password auth,
 creates fresh sid and keys. Auxiliary reconnect uses fresh TLS and instance,
@@ -245,11 +199,7 @@ handshake transcripts; integration tests must also exercise real exporters.
 
 ## 5. UDP wire format and ownership
 
-The packet-protection implementation and its ownership contract are described
-in [UDP packet protection](udp-transport.md). Replay is enforced inside
-authenticated open. The [path owner](path-validation.md) enforces endpoint
-validation and class/phase bulk gates; production transport integration remains
-a separate stage.
+Authenticated open enforces replay protection. The path owner enforces endpoint validation and packet-class and phase gates.
 
 One UDP datagram contains one protected inner packet. Exactly 32 bytes of
 added overhead, no padding. Outer header (16 bytes) is AAD as transmitted:
@@ -349,19 +299,16 @@ MTU 65535, it is 65431. Use checked subtraction and clamp before allocation.
 Current MTU probe header is 36 bytes (no input-sequence extension). To test
 exact wire length M, its synthetic data is M - 20 - 8 - 32 - 36 bytes; report
 usable tile payload after subtracting the full 44-byte header, not the 36-byte
-probe header. This is a required correction to current probe construction;
-no extra padding on application datagrams. Keep candidate range and local
+probe header. Application datagrams carry no extra padding. Keep candidate range and local
 fallback policy in config. Subtract envelope once only. Throughput probe uses
 selected tile payload budget, actual header length, encrypted wire accounting
 and verified receive counts; preserve `WD_THROUGHPUT_PROBE_DURATION_MS` and
 safe bandwidth policy. Reuse production send/receive scheduling instead of
 adding a second benchmark; count actual successful sends and authenticated
-unique receives (legacy probe fragment IDs repeat; crypto sequence does not).
+unique receives (probe fragment IDs can repeat, while cryptographic sequence numbers are unique).
 No separate crypto benchmark round trip or extra probe round beyond the
 existing negotiation, path validation and key setup. Tile data and repair
-use the same packet owner via the [encrypted tile interface](encrypted-tiles.md). See the
-[encrypted probe component](encrypted-probes.md) for the completion and report
-normalization interfaces.
+use the same packet owner. Probe reports distinguish sealed packets, successful send completions and verified receives.
 
 ## 7. Usage ceilings and rekey
 
@@ -426,7 +373,7 @@ update in time, close rather than exceed hard ceiling. Count actual OpenSSL encr
 reset the directional count on its KeyUpdate handshake message callback.
 Reserve conservative bounded-BIO/internal-record headroom before entering
 OpenSSL because the callback cannot stop an SSL call mid-record. Verify the
-accounting mechanism for the deployed OpenSSL version before enabling the profile. RFC 8446 section 5.5 gives an AES-GCM limit of 2^24.5 full-size records;
+accounting against the deployed OpenSSL version. RFC 8446 section 5.5 gives an AES-GCM limit of 2^24.5 full-size records.
 our profile applies the conservative lower cap also to ChaCha20. Exclusive TLS
 owner drives KeyUpdate including WANT_READ/WANT_WRITE and pending output;
 never manually change record nonces. Neither TLS KeyUpdate nor UDP rotation
@@ -435,74 +382,15 @@ independent key-establishment boundary.
 
 ## 8. Transport ownership, teardown and performance
 
-Introduce common plaintext transport abstraction first; keep existing
-application dispatch semantics. See [TCP byte-stream boundary](tcp-transport.md)
-for the plaintext transport and ownership contract. TLS adapter owns `SSL` and BIOs on exactly one
-execution owner per connection, shared worker across connections, no permanent
-thread per channel. Use bounded BIO pair or explicit memory BIO accounting
-(`WD_SECURITY_TLS_PENDING_BYTES`, existing per-channel pending-byte limits);
-count plaintext, ciphertext and reserved output; backpressure before committing
-more records. TLS read may generate writes and vice versa. Honor OpenSSL retry
-buffer/length semantics, partial writes and TLS close. Never drop committed
-stream bytes; stale media is dropped BEFORE TLS or channel closed. Retain
-immutable ciphertext and offset until io_uring completion. Cancellation and
-fd reuse carry local generation handles; retire stale completions and secrets
-safely. See [session lifecycle](session-lifecycle.md) for the bounded replacement
-registry and completion ownership contract (patch 38). Keep input/control independent of media pressure and Argon2 work.
+Each connected TCP channel has a serialized TLS owner. Bounded queues account for pending plaintext and ciphertext. Respect OpenSSL retry buffer and length semantics and retain committed bytes until written or the channel closes. Stale media can be dropped before TLS accepts it. UDP sends retain immutable ciphertext through completion or ring teardown.
 
-Control loss revokes all auxiliary authorization, UDP state and remote held
-input. Failed auxiliary connection can rebind only if current sid remains
-valid; video may fall back to encrypted tiles, audio may disable. Wrong pin,
-profile mismatch, auth failure or downgrade closes without automatic plaintext
-retry; incorrect password requires bounded retry/user action. Temporary
-network failure can reconnect with fresh TLS and password, then existing
-framebuffer bootstrap. Clean secrets on success/failure/shutdown; no raw keys,
-passwords, proofs or plaintext content in diagnostics. Do not log per packet.
+Registry handles and generations identify owners across retirement. Control loss revokes auxiliary and UDP authorization and releases held input. The client can rebind selection while the parent session is active. Video can fall back to encrypted tiles, and audio can stop. A new control connection performs a fresh hybrid TLS handshake and password authentication.
 
-See [local telemetry and memory lifecycle](telemetry.md) for owner snapshots,
-retirement accounting and the core-dump exclusion policy (patch 40).
-Aggregate existing telemetry: sealed/verified packets, useful and ciphertext
-bytes, actual sends, auth/replay/too-old drops, queue pressure, epochs and
-rotation duration, probe duration and goodput. Optional batch-level CPU timing;
-no per-packet time syscall. Cipher throughput benchmark (patch 19) on Arch:
-64/128/256/512/1024/1400/8900-byte payloads, reusable contexts, 1/2/4/8 workers,
-1/2.5/10 Gbps goals, seal/open, p50/p95/p99 and CPU cycles/packet/byte. UDP
-baseline >=1 Gbps on reference hardware, characterize 10 Gbps, target <1 ms
-added LAN p95 input-to-present latency, no structural plaintext regression.
-These are engineering targets, not measured results or grounds to reopen the
-approved AES-GCM selection. See [offline AEAD benchmark](benchmarks.md) for
-workloads, metrics and measurement boundaries. Throughput probe measures protected end-to-end
-capacity, not pure cipher throughput without separate instrumentation.
+Use owner-local counters and serialized snapshots for crypto telemetry. Keep passwords, keys, proof bytes and plaintext out of logs. Sensitive owner allocations use cleansed mappings with Linux core-dump exclusion. This does not cover all OpenSSL data, stack copies, or swap. Retain in-flight buffers until the last owner releases them.
 
-## 9. Implementation and validation
+## 9. Validation
 
-Follow the approved patch 17–45 roadmap. Patch 17 adds this specification and
-configuration policy only. Patch 18 introduces OpenSSL capability/build
-interfaces and wire declarations; patch 19 benchmarks; later patches add trust, credentials, common
-transport/admission, TLS, all reliable channels, UDP, rekey and reconnect.
-Do not activate production REQUIRED before every enabled channel is protected.
-No Pixman/damage capture work. Source integration: `src/common/wd_net.c` framing,
-`src/server/wd_server_net.c` negotiation/MTU/throughput and listener,
-`src/server/wd_async_tcp.c`, `src/client/client_async_tcp.cpp`,
-`src/client/client_transport.cpp`, `src/client/client_net.cpp`, existing async
-UDP send/receive, tile repair and media queues. Keep crypto types private to
-security module; compositor and SDL remain transport consumers.
-
-See [adversarial authentication and binding tests](adversarial-tests.md) for
-the component and socket-loopback regression coverage added in patch 41.
-
-Required tests: exact vectors, C/C++ config checks, profile rejection, pin
-mismatch before credentials, wrong password/rate-limit/slow connection,
-pre-auth side effects forbidden, stale auxiliary binding, TLS partial I/O and
-key updates, UDP nonce/counter ownership under cancellation, known plaintext,
-invalid tags/high forged sequence, replay/large jump/wrap, out-of-order epochs,
-MTU size boundaries and correct overhead, path spoofing, encrypted probe
-accounting, reconnect and old session injection, resize and media transition,
-resource exhaustion, fuzz/sanitizers. Run actual io_uring transport under
-netem at 1/3/30/100/250/500 ms RTT, 0–15% loss, jitter, reorder/duplicate/burst
-loss, MTU changes and concurrent control/media. Compare same plaintext and
-secure workloads. Full Arch builds and independent crypto review required;
-this specification is not a certification or claim of implementation safety.
+Use the [automated and live security checks](../testing.md) and [deterministic vectors](vectors.md). Test ownership and completion behavior with io_uring available. Measure useful bytes, protected bytes, successful sends and verified receives separately. [Benchmarks](performance-live.md)
 
 ## References
 

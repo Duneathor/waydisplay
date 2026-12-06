@@ -3,9 +3,7 @@
 These are synthetic inputs for the application key schedule, not a TLS
 handshake or live session. Hex is in byte order, with no whitespace required
 in binary decoding. `root` and `aux` stand in for verified TLS exporter output;
-production MUST obtain them from TLS. The vectors are generated using Python
-HMAC/SHA-384 and the cryptography AESGCM implementation, and will be consumed
-by the C tests as the security module is implemented.
+production MUST obtain them from TLS. The vectors use Python HMAC/SHA-384 and AESGCM for independent reference values.
 
 ## Binding
 

@@ -32,3 +32,11 @@ install(DIRECTORY docs/
     COMPONENT Documentation
     FILES_MATCHING PATTERN "*.md"
 )
+
+foreach(_waydisplay_doc_dir IN ITEMS packaging/rhel packaging/ubuntu tests/fixtures)
+    install(FILES ${_waydisplay_doc_dir}/README.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/${_waydisplay_doc_dir}
+        COMPONENT Documentation
+        OPTIONAL
+    )
+endforeach()

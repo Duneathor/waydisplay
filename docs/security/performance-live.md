@@ -1,42 +1,20 @@
-# Live compositor and SDL benchmarks
+# Live performance tests
 
-The live runner starts the real headless compositor and SDL viewer on one Linux desktop over IPv4 loopback. Its SDL workload runs inside the compositor. It supports plaintext and required-security transport. Run from a terminal in the desktop session that will display the viewer.
+The runner starts the real server and viewer on one computer. Run from a terminal on the desktop that will display the viewer. Use the same machine, workload, graphics settings, and build options for every comparison.
 
-## Build both profiles
-
-Use the same compiler, dependencies and CMake build type for both profiles. Enable STATS logging to collect periodic UDP and render counters.
+## Build and prepare
 
 ```sh
-cmake -S . -B bench-plain -DCMAKE_BUILD_TYPE=Release \
-  -DWAYDISPLAY_ENABLE_SECURITY=OFF -DWAYDISPLAY_LOG_LEVEL=STATS
-cmake --build bench-plain --target waydisplay_server_wlroots waydisplay_client_sdl
-
 cmake -S . -B bench-secure -DCMAKE_BUILD_TYPE=Release \
-  -DWAYDISPLAY_ENABLE_SECURITY=ON -DWAYDISPLAY_LOG_LEVEL=STATS \
-  -DWAYDISPLAY_BUILD_PERFORMANCE=ON
+  -DWAYDISPLAY_ENABLE_SECURITY=ON -DWAYDISPLAY_BUILD_PERFORMANCE=ON \
+  -DWAYDISPLAY_LOG_LEVEL=STATS
 cmake --build bench-secure --target waydisplay_server_wlroots waydisplay_client_sdl \
   waydisplay_security_tool waydisplay_perf_live_workload
 ```
 
-Provision under the desktop account. For a new identity only, run `bench-secure/waydisplay-security init` and `bench-secure/waydisplay-security set-password`. An existing identity can be reused with its current password. [Provisioning and storage details](runtime-configuration.md#provisioning-local-only)
+Use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
 
-For this single-host setup, read the fingerprint directly from the local server identity and pin it for the runner's exact address and port.
-
-```sh
-security=bench-secure/waydisplay-security
-endpoint=127.0.0.1:5000
-"$security" check-server &&
-  pin=$("$security" fingerprint) &&
-  { [ "$("$security" trust-show "$endpoint" 2>/dev/null)" = "$pin" ] ||
-    "$security" trust "$endpoint" "$pin"; } &&
-  "$security" check-client "$endpoint"
-```
-
-If you use `--tcp-port` on the runner, set `endpoint` to that port. If a different pin is already stored, verify the identity before using `trust-replace`. If a run fails, the runner prints its endpoint error and keeps the full logs under the run directory. A retry needs a new `--out` directory.
-
-## Verify and measure
-
-First verify that the authenticated client presents a live desktop. Enter the password at the SDL client's terminal prompt. A successful run requires a frame to reach SDL after the workload starts.
+## Run a five-second check
 
 ```sh
 python3 tools/performance/live_runner.py \
@@ -44,24 +22,26 @@ python3 tools/performance/live_runner.py \
   --warmup 0 --duration 5 --repeats 1 --out results/required-smoke
 ```
 
-For an interactive end-to-end check, extend the required run to 60 seconds or launch the same peers directly. Check that Space changes the remote pattern, resize the viewer, and use a text-capable Wayland app to check clipboard transfers in both directions. With an isolated test profile, verify that an incorrect password or missing pin prevents the session. After a control disconnect, start a fresh viewer and authenticate again.
+Enter the WayDisplay password when prompted. The check must authenticate and present a remote frame. If it fails, read the endpoint logs under the result directory. For a retry, give `--out` a new directory name.
 
-Then run the matched tile workload. The default workload updates a fullscreen pattern at 60 Hz. Tile mode and no audio are defaults for this comparison. The runner rotates profile order across repeats and prompts once per required session.
+## Compare plaintext and required mode
+
+Use the same build for both modes to compare their runtime behavior directly.
 
 ```sh
 python3 tools/performance/live_runner.py \
-  --plaintext bench-plain --required bench-secure \
+  --plaintext bench-secure --required bench-secure \
   --workload bench-secure/waydisplay_perf_live_workload \
   --warmup 5 --duration 30 --repeats 3 --out results/motion
 ```
 
-For input latency, add `--scenario input` and press Space at a steady cadence during the measurement window. Space changes the test pattern. Keep the SDL viewer focused and the pointer stationary to reduce unrelated input. To automate this, add `--input-driver /absolute/path/to/executable`. The runner starts that executable at the beginning of each measurement and passes the requested duration in seconds as its only argument. Use the same input schedule for every profile. The input driver operates in the viewer's desktop session.
+The runner alternates the order and prompts once per required session. This workload uses tiles with audio disabled. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
 
-For a video pass, use `--scenario motion --video-mode force --video-codec h265` and confirm from the logs that encoding and decoding actually activated. Use a separate output directory for every scenario. The built-in workload has no audio source. Use an audio-producing Wayland workload and `--audio` for audio testing. A custom workload executable receives `motion` or `input` as its first argument, and must write `perf-workload-ready` to stderr after it presents its first frame. It may write `perf-workload-error:` before a failure. For two-host, NIC, physical input or measured scanout runs, launch the peers directly using the same build and workload. [Command-line options](../command-line.md)
+For a video test, add `--video-mode force --video-codec h265` and check the logs for successful encode and decode. For an audio test, add `--audio` and use an audio-producing workload. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
 
 ## Read the results
 
-- `manifest.json` records the schedule, binary and workload hashes, build settings, environment and run status. `results.csv` has one row per run. Endpoint and optional input-driver logs are kept in each run directory.
-- Resource samples cover the compositor, viewer and startup workload processes. CPU uses Linux process accounting over the measurement window. RSS is the final sample. The common `interval_*` counters sum complete STATS records captured inside the window, with the number of intervals reported alongside each total. Short or quiet runs may have no complete intervals.
-- Both profiles record exact remote-present counts within the monotonic window and sequence-correlated input latency percentiles. A sample ends when `SDL_RenderPresent` succeeds. The runner allows one second for a match by default and reports queue rejections and offered inputs without a match. The unmatched count includes inputs that did not cause a correlated tile update. Blank percentiles mean no matching sample was collected.
-- `WAYDISPLAY_PERF_TRACE=1` enables per-frame and per-input logging on the client, and the runner applies it for both profiles. Keep both profiles on the same host and use the same logging and workload settings throughout. Use the component harness for dedicated owner throughput, and record hardware and profiler runs separately. [Transport owner benchmarks](performance-transport.md)
+- `results.csv` contains one row per run. `manifest.json` records build hashes, settings and run status. Logs are saved for each run.
+- `remote_present_fps` counts remote frame presentations. Input percentiles use matched inputs through successful SDL presentation. Blank percentiles mean there were no matched samples. These timings do not measure physical display scanout.
+- Periodic UDP and render counters need complete 60-second log intervals. Use at least `--duration 130` with the default warmup to collect those counters. Process CPU and final memory samples are separate.
+- These runs measure loopback. Use two hosts for physical network measurements. [Component benchmarks](benchmarks.md)
