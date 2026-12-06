@@ -3452,10 +3452,10 @@ void client_secure_network_reader(ClientState* state) {
         const int timeout = wd_secure_control_timeout(&s.negotiation.dispatch, now, poll_timeout_ms(now, deadline), progress);
         if (poll(pfds, n, timeout) < 0 && errno != EINTR)
             break;
-        if (pfds[1].revents & POLLIN)
+        if ((pfds[1].revents & POLLIN) && !wd_eventfd_clear(app.session.secure_wake_fd))
         {
-            uint64_t count;
-            (void)read(app.session.secure_wake_fd, &count, sizeof(count));
+            WD_LOG_ERROR("secure client wake eventfd read failed: %s", std::strerror(errno));
+            break;
         }
         if (!app.session.running.load(std::memory_order_acquire))
             break;

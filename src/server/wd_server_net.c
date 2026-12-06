@@ -3074,10 +3074,10 @@ static void wd_secure_server_run(struct wd_server* server) {
                 continue;
             break;
         }
-        if (pfds[wake].revents & POLLIN)
+        if ((pfds[wake].revents & POLLIN) && !wd_eventfd_clear(net->secure_wake_fd))
         {
-            uint64_t ignored;
-            (void)read(net->secure_wake_fd, &ignored, sizeof(ignored));
+            WD_LOG_ERROR("secure server wake eventfd read failed: %s", strerror(errno));
+            break;
         }
         if (!wd_net_run_state_is_running(&net->run_state))
             break;

@@ -19,3 +19,22 @@ bool wd_eventfd_signal(int fd) {
 
     return written == (ssize_t)sizeof(value);
 }
+
+bool wd_eventfd_clear(int fd) {
+    uint64_t value;
+    ssize_t received;
+    do
+    {
+        received = read(fd, &value, sizeof(value));
+    } while (received < 0 && errno == EINTR);
+
+    if (received == (ssize_t)sizeof(value) || (received < 0 && errno == EAGAIN))
+    {
+        return true;
+    }
+    if (received >= 0)
+    {
+        errno = EIO;
+    }
+    return false;
+}

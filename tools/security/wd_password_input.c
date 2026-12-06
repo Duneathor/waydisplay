@@ -51,7 +51,9 @@ static int prompt(int fd, const char* message, unsigned char* out, size_t* lengt
     if (write(fd, message, n) != (ssize_t)n) { errno = EIO; return -1; }
     int rc = read_password(fd, 1, out, length);
     int error = errno;
-    (void)write(fd, "\n", 1);
+    /* The visual newline is best effort. Preserve the password read result. */
+    while (write(fd, "\n", 1) < 0 && errno == EINTR && !interrupted) {
+    }
     errno = error;
     return rc;
 }
