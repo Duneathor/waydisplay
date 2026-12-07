@@ -1,3 +1,4 @@
+#include "video_codec_selection.hpp"
 #include "video_decoder.hpp"
 #include "video_keyframe_recovery.h"
 #include "waydisplay/wd_protocol.h"
@@ -389,7 +390,10 @@ bool run_dropped_reference_recovery(uint32_t codec) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const uint32_t selection = test_video_codec_selection(argc, argv);
+    if (selection == 0)
+        return 1;
     wd_video_encoder*   encoder = nullptr;
     ClientVideoDecoder* decoder = nullptr;
     if (!wd_video_encoder_create(&encoder, "software") || !waydisplay::client_video_decoder_create(&decoder))
@@ -398,36 +402,36 @@ int main() {
         waydisplay::client_video_decoder_destroy(decoder);
         return 1;
     }
-    const uint32_t common = wd_video_encoder_supported_codecs(encoder) & waydisplay::client_video_decoder_supported_codecs(decoder);
+    const uint32_t common = wd_video_encoder_supported_codecs(encoder) & waydisplay::client_video_decoder_supported_codecs_for_mode(decoder, WD_CLIENT_VIDEO_DECODER_SOFTWARE);
     wd_video_encoder_destroy(encoder);
     waydisplay::client_video_decoder_destroy(decoder);
 
-    if (common == 0)
+    if ((common & selection) == 0)
     {
         std::fprintf(stderr, "SKIP: no codec is available to both encoder and decoder\n");
         return 77;
     }
-    if ((common & WD_VIDEO_CODEC_H264) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_H264))
+    if ((common & selection & WD_VIDEO_CODEC_H264) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_H264))
     {
         return 1;
     }
-    if ((common & WD_VIDEO_CODEC_H265) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_H265))
+    if ((common & selection & WD_VIDEO_CODEC_H265) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_H265))
     {
         return 1;
     }
-    if ((common & WD_VIDEO_CODEC_AV1) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_AV1))
+    if ((common & selection & WD_VIDEO_CODEC_AV1) != 0 && !run_dropped_reference_recovery(WD_VIDEO_CODEC_AV1))
     {
         return 1;
     }
-    if ((common & WD_VIDEO_CODEC_H264) != 0 && !run_codec(WD_VIDEO_CODEC_H264))
+    if ((common & selection & WD_VIDEO_CODEC_H264) != 0 && !run_codec(WD_VIDEO_CODEC_H264))
     {
         return 1;
     }
-    if ((common & WD_VIDEO_CODEC_H265) != 0 && !run_codec(WD_VIDEO_CODEC_H265))
+    if ((common & selection & WD_VIDEO_CODEC_H265) != 0 && !run_codec(WD_VIDEO_CODEC_H265))
     {
         return 1;
     }
-    if ((common & WD_VIDEO_CODEC_AV1) != 0 && !run_codec(WD_VIDEO_CODEC_AV1))
+    if ((common & selection & WD_VIDEO_CODEC_AV1) != 0 && !run_codec(WD_VIDEO_CODEC_AV1))
     {
         return 1;
     }

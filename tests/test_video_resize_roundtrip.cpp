@@ -198,7 +198,7 @@ int main() {
         waydisplay::client_video_decoder_destroy(decoder);
         return 1;
     }
-    const uint32_t codecs = wd_video_encoder_supported_codecs(encoder) & waydisplay::client_video_decoder_supported_codecs(decoder);
+    const uint32_t codecs = wd_video_encoder_supported_codecs(encoder) & waydisplay::client_video_decoder_supported_codecs_for_mode(decoder, WD_CLIENT_VIDEO_DECODER_SOFTWARE);
     wd_video_encoder_destroy(encoder);
     waydisplay::client_video_decoder_destroy(decoder);
     if (codecs == 0)

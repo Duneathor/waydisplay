@@ -73,18 +73,42 @@ class Endpoint:
             except (FileNotFoundError, ProcessLookupError):
                 raise self.failure("compositor workload exited") from None
 
-    def stop(self):
+    def stop(self, timeout=5):
         if self.process.poll() is not None:
             return
         self.process.terminate()
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             if self.own_group:
                 os.killpg(self.process.pid, signal.SIGKILL)
             else:
                 self.process.kill()
             self.process.wait()
+
+
+def diagnostic_endpoint(args, argv, log, *, env=None, own_group=False):
+    env = dict(os.environ if env is None else env)
+    if args.diagnostics == "memcheck":
+        argv = ["valgrind", "--tool=memcheck", "--track-origins=yes", "--num-callers=30",
+                "--vex-guest-max-insns=16", "--vex-iropt-level=0", "--error-exitcode=99",
+                "--leak-check=full", "--errors-for-leak-kinds=definite,indirect",
+                "--trace-children=no", f"--log-file={log.with_suffix('.memcheck.log').resolve()}", *argv]
+    elif args.diagnostics == "sanitizers":
+        env.update(ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
+                   UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1")
+    return Endpoint(argv, log, env=env, own_group=own_group)
+
+
+def check_diagnostic_exit(args, endpoint):
+    if endpoint.process.returncode != 0:
+        raise endpoint.failure(f"diagnostic shutdown returned {endpoint.process.returncode}")
+    if args.diagnostics == "memcheck":
+        report = endpoint.log.with_suffix('.memcheck.log')
+        if not report.is_file() or not re.search(r"ERROR SUMMARY: 0 errors from 0 contexts", report.read_text(errors="replace")):
+            raise RunFailure(f"missing or non-clean Memcheck summary: {report}")
+    elif re.search(r"AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:", endpoint.log.read_text(errors="replace")):
+        raise endpoint.failure("sanitizer report detected")
 
 
 def process_stats(pid):
@@ -191,7 +215,7 @@ def run_profile(args, spec, profile, directory, run):
     server = client = driver = None
     workload_ready = False
     try:
-        server = Endpoint(spec["server"], directory / "server.log", own_group=True)
+        server = diagnostic_endpoint(args, spec["server"], directory / "server.log", own_group=True)
 
         def server_ready():
             nonlocal workload_ready
@@ -203,7 +227,7 @@ def run_profile(args, spec, profile, directory, run):
         if profile == "required":
             print("Enter the provisioned password at the SDL client's terminal prompt.", flush=True)
         env = dict(os.environ, WAYDISPLAY_PERF_TRACE="1")
-        client = Endpoint(spec["client"], directory / "client.log", env=env)
+        client = diagnostic_endpoint(args, spec["client"], directory / "client.log", env=env)
 
         def client_ready():
             nonlocal workload_ready
@@ -253,11 +277,19 @@ def run_profile(args, spec, profile, directory, run):
         run.update(current_metrics(client.log, start_ns, end_ns, timeout_ns))
         if args.scenario == "motion" and run["remote_presents"] == 0:
             raise RunFailure(f"no remote frames were presented during the motion run. See {client.log}")
+        if args.require_video:
+            video_frames = re.findall(r"perf-video-frame: presented_ns=(\d+)", client.log.read_text(errors="replace"))
+            run["video_presents"] = sum(start_ns <= int(t) < end_ns for t in video_frames)
+            if not run["video_presents"]:
+                raise client.failure("no decoded video frame presented during the measurement")
         run["status"] = "passed"
     finally:
         for endpoint in (driver, client, server):
             if endpoint:
-                endpoint.stop()
+                endpoint.stop(args.shutdown_timeout)
+    if args.diagnostics != "off":
+        for endpoint in (client, server):
+            check_diagnostic_exit(args, endpoint)
 
 
 def options():
@@ -280,7 +312,13 @@ def options():
     parser.add_argument("--video-mode", choices=("off", "auto", "force"), default="off")
     parser.add_argument("--video-codec", choices=("auto", "h264", "h265", "av1"), default="h265")
     parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--diagnostics", choices=("off", "memcheck", "sanitizers"), default="off")
+    parser.add_argument("--shutdown-timeout", type=float, default=5)
+    parser.add_argument("--software-video", action="store_true")
+    parser.add_argument("--require-video", action="store_true")
     args = parser.parse_args()
+    if args.require_video and args.video_mode != "force":
+        parser.error("--require-video requires --video-mode force")
     if not any(getattr(args, profile) for profile in PROFILES):
         parser.error("choose --plaintext or --required")
     if args.required:
@@ -289,7 +327,7 @@ def options():
                 pass
         except OSError:
             parser.error("--required needs a controlling terminal for the SDL client's password prompt")
-    durations = (args.warmup, args.duration, args.startup_timeout, args.input_timeout)
+    durations = (args.warmup, args.duration, args.startup_timeout, args.input_timeout, args.shutdown_timeout)
     if (any(not math.isfinite(s) or s < 0 for s in durations)
             or min(durations[1:]) < 0.001 or args.repeats < 1):
         parser.error("use timings of at least 0.001 s and positive repeats. Warmup may be zero")
@@ -323,6 +361,9 @@ def profiles(args):
         client = [str(client_path), "127.0.0.1", str(args.tcp_port), str(args.udp_port), "-v",
                   "--display-size", args.display_size, "--session-fps", str(args.session_fps),
                   "--video-mode", args.video_mode, "--video-codec", args.video_codec]
+        if args.software_video:
+            server.extend(("--video-encoder", "software"))
+            client.extend(("--video-decoder", "software"))
         if not args.audio:
             client.append("--no-audio")
         policy = "required" if profile == "required" else "off"
@@ -335,6 +376,10 @@ def profiles(args):
                 if re.match(r"^(WAYDISPLAY_[A-Z0-9_]+|CMAKE_(BUILD_TYPE|C_COMPILER|CXX_COMPILER|C_FLAGS|CXX_FLAGS)):", line):
                     key, value = line.split("=", 1)
                     options[key.split(":", 1)[0]] = value
+        if args.diagnostics != "off":
+            expected = "ON" if args.diagnostics == "sanitizers" else "OFF"
+            if options.get("WAYDISPLAY_ENABLE_SANITIZERS", "OFF") != expected:
+                raise RunFailure(f"{build}: expected WAYDISPLAY_ENABLE_SANITIZERS={expected}")
         result[profile] = {"server": server, "client": client, "server_sha256": file_hash(server_path),
                            "client_sha256": file_hash(client_path), "cmake": options}
     return result, {"argv": [str(workload), args.scenario], "sha256": file_hash(workload)}

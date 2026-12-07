@@ -2220,6 +2220,8 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
 
     if (video_present.valid)
     {
+        if (state.stream_config.performance_trace)
+            wd_log_status("perf-video-frame: presented_ns=%llu", static_cast<unsigned long long>(present_ns));
         uint64_t present_audio_playhead = 0;
         if (client_audio_playback_playhead_samples(state.session.audio_playback, &present_audio_playhead))
         {

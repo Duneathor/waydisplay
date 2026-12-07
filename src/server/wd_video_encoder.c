@@ -41,7 +41,7 @@ enum {
      */
     WD_VAAPI_PROBE_WIDTH      = WD_VIDEO_ENCODER_VAAPI_PROBE_WIDTH,
     WD_VAAPI_PROBE_HEIGHT     = WD_VIDEO_ENCODER_VAAPI_PROBE_HEIGHT,
-    WD_FFMPEG_FRAME_ALIGNMENT = WD_VIDEO_ENCODER_FFMPEG_FRAME_ALIGNMENT,
+    WD_FFMPEG_FRAME_ALIGNMENT = WD_VIDEO_FFMPEG_FRAME_ALIGNMENT,
 };
 #include "../common/wd_vaapi_device.h"
 
@@ -60,6 +60,7 @@ enum {
 #include <va/va_vpp.h>
 #endif
 #include <libavutil/log.h>
+#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixfmt.h>
 #include <libswscale/swscale.h>
@@ -164,7 +165,7 @@ static void wd_video_encoder_release_backend(struct wd_video_encoder* encoder) {
     sws_freeContext(encoder->sws_ctx);
     encoder->sws_ctx = NULL;
 
-    free(encoder->padded_pixels);
+    av_free(encoder->padded_pixels);
     encoder->padded_pixels         = NULL;
     encoder->padded_pixel_capacity = 0;
 
@@ -468,11 +469,11 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
     }
 
     const size_t pixel_count = (size_t)codec_ctx->width * (size_t)codec_ctx->height;
-    if (pixel_count == 0 || pixel_count > SIZE_MAX / sizeof(*xrgb_pixels))
+    if (pixel_count == 0 || pixel_count > (SIZE_MAX - AV_INPUT_BUFFER_PADDING_SIZE) / sizeof(*xrgb_pixels))
     {
         goto done;
     }
-    xrgb_pixels = malloc(pixel_count * sizeof(*xrgb_pixels));
+    xrgb_pixels = av_mallocz(pixel_count * sizeof(*xrgb_pixels) + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!xrgb_pixels)
     {
         goto done;
@@ -555,7 +556,7 @@ static bool wd_video_encoder_probe_vaapi_encode_path(AVCodecContext* codec_ctx, 
 
 done:
     sws_freeContext(sws_ctx);
-    free(xrgb_pixels);
+    av_free(xrgb_pixels);
     av_packet_free(&packet);
     av_frame_free(&vaapi_frame);
     av_frame_free(&upload_frame);
@@ -1582,20 +1583,30 @@ static const uint32_t* wd_video_encoder_prepare_xrgb_source(struct wd_video_enco
         return NULL;
     }
 
-    if (input->width == coded_width && input->height == coded_height)
+    /* swscale may read past the visible row. Caller-owned pixels have no
+     * padding contract, so use an aligned, edge-extended staging image. */
+    const size_t alignment_pixels = WD_FFMPEG_FRAME_ALIGNMENT / sizeof(uint32_t);
+    if (input->width > coded_width || input->height > coded_height ||
+        input->stride_pixels > INT_MAX / WD_BYTES_PER_PIXEL ||
+        (size_t)input->stride_pixels > SIZE_MAX / sizeof(uint32_t) / input->height)
     {
-        *out_stride_pixels = input->stride_pixels;
-        return input->pixels;
+        return NULL;
     }
-
-    const size_t needed = (size_t)coded_width * (size_t)coded_height;
+    const size_t stride = ((size_t)coded_width + alignment_pixels - 1u) / alignment_pixels * alignment_pixels;
+    if (stride > INT_MAX / WD_BYTES_PER_PIXEL ||
+        stride > (SIZE_MAX - AV_INPUT_BUFFER_PADDING_SIZE) / sizeof(uint32_t) / coded_height)
+    {
+        return NULL;
+    }
+    const size_t needed = stride * coded_height;
     if (encoder->padded_pixel_capacity < needed)
     {
-        uint32_t* new_pixels = realloc(encoder->padded_pixels, needed * sizeof(*new_pixels));
+        uint32_t* new_pixels = av_malloc(needed * sizeof(*new_pixels) + AV_INPUT_BUFFER_PADDING_SIZE);
         if (!new_pixels)
         {
             return NULL;
         }
+        av_free(encoder->padded_pixels);
         encoder->padded_pixels         = new_pixels;
         encoder->padded_pixel_capacity = needed;
     }
@@ -1604,16 +1615,16 @@ static const uint32_t* wd_video_encoder_prepare_xrgb_source(struct wd_video_enco
     {
         const uint32_t  src_y = y < input->height ? y : input->height - 1u;
         const uint32_t* src   = input->pixels + (size_t)src_y * input->stride_pixels;
-        uint32_t*       dst   = encoder->padded_pixels + (size_t)y * coded_width;
+        uint32_t*       dst   = encoder->padded_pixels + (size_t)y * stride;
         memcpy(dst, src, (size_t)input->width * sizeof(*dst));
-        const uint32_t edge = input->width != 0 ? src[input->width - 1u] : 0xff000000u;
-        for (uint32_t x = input->width; x < coded_width; ++x)
+        const uint32_t edge = src[input->width - 1u];
+        for (size_t x = input->width; x < stride; ++x)
         {
             dst[x] = edge;
         }
     }
-
-    *out_stride_pixels = coded_width;
+    memset(encoder->padded_pixels + needed, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+    *out_stride_pixels = (uint32_t)stride;
     return encoder->padded_pixels;
 }
 

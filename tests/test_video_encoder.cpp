@@ -1,3 +1,4 @@
+#include "video_codec_selection.hpp"
 #include "waydisplay/wd_protocol.h"
 #include "wd_video_encoder.h"
 
@@ -194,6 +195,14 @@ bool test_codec(uint32_t codec) {
     CHECK(std::strcmp(wd_video_encoder_backend_name(encoder), expected_backend) == 0);
 
     std::vector<uint32_t>   pixels(static_cast<size_t>(kStride) * kHeight);
+    wd_video_encoder_input_xrgb8888 invalid_stride{};
+    invalid_stride.pixels = pixels.data();
+    invalid_stride.width = kWidth;
+    invalid_stride.height = kHeight;
+    invalid_stride.stride_pixels = UINT32_MAX;
+    wd_video_encoder_packet rejected{};
+    CHECK(!wd_video_encoder_encode_xrgb8888(encoder, &invalid_stride, &rejected));
+    CHECK(rejected.data == nullptr && rejected.buffer == nullptr);
     wd_video_encoder_packet first{};
     CHECK(encode_until_packet(encoder, config, pixels, 0, first));
     CHECK((first.header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0);
@@ -261,7 +270,10 @@ bool test_codec(uint32_t codec) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const uint32_t selection = test_video_codec_selection(argc, argv);
+    if (selection == 0)
+        return 1;
     if (!test_invalid_api())
     {
         return 1;
@@ -300,21 +312,21 @@ int main() {
     }
     wd_video_encoder_destroy(encoder);
 
-    if (supported == 0)
+    if ((supported & selection) == 0)
     {
         std::fprintf(stderr, "SKIP: FFmpeg exposes no enabled software video encoder\n");
         return 77;
     }
 
-    if ((supported & WD_VIDEO_CODEC_H264) != 0 && !test_codec(WD_VIDEO_CODEC_H264))
+    if ((supported & selection & WD_VIDEO_CODEC_H264) != 0 && !test_codec(WD_VIDEO_CODEC_H264))
     {
         return 1;
     }
-    if ((supported & WD_VIDEO_CODEC_AV1) != 0 && !test_codec(WD_VIDEO_CODEC_AV1))
+    if ((supported & selection & WD_VIDEO_CODEC_AV1) != 0 && !test_codec(WD_VIDEO_CODEC_AV1))
     {
         return 1;
     }
-    if ((supported & WD_VIDEO_CODEC_H265) != 0 && !test_codec(WD_VIDEO_CODEC_H265))
+    if ((supported & selection & WD_VIDEO_CODEC_H265) != 0 && !test_codec(WD_VIDEO_CODEC_H265))
     {
         return 1;
     }

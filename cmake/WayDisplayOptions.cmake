@@ -1,3 +1,4 @@
+option(WAYDISPLAY_ENABLE_SANITIZERS "Instrument WayDisplay with ASan and UBSan" OFF)
 option(WAYDISPLAY_INSTRUMENT_IO_URING "Instrument production io_uring owners" OFF)
 option(WAYDISPLAY_BUILD_PERFORMANCE "Build opt-in performance harness" OFF)
 option(WAYDISPLAY_BUILD_CLIENT_SDL "Build the SDL WayDisplay client" ON)

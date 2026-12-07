@@ -211,8 +211,6 @@ bool test_invalid_api() {
     ClientVideoDecoder* decoder = nullptr;
     CHECK(waydisplay::client_video_decoder_create(&decoder));
     CHECK(decoder != nullptr);
-    CHECK(std::strcmp(waydisplay::client_video_decoder_backend_name(nullptr),
-                      aggregate_backend_name(waydisplay::client_video_decoder_supported_codecs(decoder))) == 0);
 
     ClientVideoDecoderConfig invalid{};
     CHECK(!waydisplay::client_video_decoder_configure(decoder, invalid));
@@ -485,10 +483,22 @@ bool test_delayed_codec(uint32_t codec, const char* fixture_name, const char* ma
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--discover") == 0)
+    {
+        ClientVideoDecoder* decoder = nullptr;
+        if (!waydisplay::client_video_decoder_create(&decoder))
+            return 1;
+        const uint32_t supported = waydisplay::client_video_decoder_supported_codecs(decoder);
+        const bool valid = (supported & ~compiled_codec_mask()) == 0 &&
+                           waydisplay::client_video_decoder_available(decoder) == (supported != 0) &&
+                           std::strcmp(waydisplay::client_video_decoder_backend_name(decoder), aggregate_backend_name(supported)) == 0;
+        waydisplay::client_video_decoder_destroy(decoder);
+        return valid ? 0 : 1;
+    }
     const bool require_h264_hevc = argc == 2 && std::strcmp(argv[1], "--require-h264-hevc") == 0;
     if (argc != 1 && !require_h264_hevc)
     {
-        std::fprintf(stderr, "usage: %s [--require-h264-hevc]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--require-h264-hevc|--discover]\n", argv[0]);
         return 1;
     }
     if (!test_invalid_api())
@@ -501,16 +511,11 @@ int main(int argc, char** argv) {
     {
         return 1;
     }
-    const uint32_t supported = waydisplay::client_video_decoder_supported_codecs(decoder);
+    const uint32_t supported = waydisplay::client_video_decoder_supported_codecs_for_mode(decoder, WD_CLIENT_VIDEO_DECODER_SOFTWARE);
     const uint32_t compiled  = compiled_codec_mask();
     if ((supported & ~compiled) != 0)
     {
         std::fprintf(stderr, "decoder reported codecs not enabled by this build: 0x%x\n", supported);
-        waydisplay::client_video_decoder_destroy(decoder);
-        return 1;
-    }
-    if (waydisplay::client_video_decoder_available(decoder) != (supported != 0))
-    {
         waydisplay::client_video_decoder_destroy(decoder);
         return 1;
     }

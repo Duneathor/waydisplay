@@ -2,7 +2,7 @@
 # Local checkout recipe. Run makepkg -si from packaging/arch/.
 pkgname=waydisplay
 pkgver=0.1.0
-pkgrel=50
+pkgrel=51
 pkgdesc='Low-latency remote Wayland display (SDL3 client and wlroots compositor)'
 arch=('x86_64')
 license=('AGPL-3.0-only')
@@ -16,6 +16,7 @@ makedepends=(
   'gcc' 'cmake' 'make' 'pkgconf'
   'wayland-protocols' 'vulkan-headers'
 )
+checkdepends=('valgrind' 'python')
 optdepends=(
   'vulkan-driver: hardware-specific Vulkan ICD for SDL3/Vulkan rendering'
   'libva-utils: vainfo for checking hardware video encoding'
@@ -53,7 +54,7 @@ prepare() {
 }
 
 _configure_waydisplay() {
-  local tree=$1 profile=$2 tests=$3
+  local tree=$1 profile=$2 tests=$3 sanitizers=${4:-OFF} performance=${5:-OFF}
   local release_log_level=${WAYDISPLAY_PACKAGE_LOG_LEVEL:-INFO}
   case $release_log_level in
     OFF|ERROR|WARN|INFO|STATS|DEBUG) ;;
@@ -80,6 +81,8 @@ _configure_waydisplay() {
     -DWAYDISPLAY_BUILD_WLROOTS_SERVER=ON \
     -DWAYDISPLAY_REQUIRE_RUNTIME_TARGETS=ON \
     -DWAYDISPLAY_BUILD_TESTS="$tests" \
+    -DWAYDISPLAY_ENABLE_SANITIZERS="$sanitizers" \
+    -DWAYDISPLAY_BUILD_PERFORMANCE="$performance" \
     -DWAYDISPLAY_RUN_TESTS_ON_BUILD=OFF \
     -DWAYDISPLAY_REQUIRE_CODEC_TESTS="$tests" \
     -DWAYDISPLAY_ENABLE_SECURITY=ON \
@@ -101,7 +104,32 @@ build() {
   cmake --build "$srcdir/build-tests" --parallel "$(nproc)"
 }
 check() {
-  ctest --test-dir "$srcdir/build-tests" --output-on-failure
+  local status=0
+  ctest --test-dir "$srcdir/build-tests" --output-on-failure || status=1
+  if (( status != 0 )) || [[ ${WAYDISPLAY_CODEC_MEMCHECK:-0} == 1 ]]; then
+    bash "$_repo_root/tools/run-codec-memcheck.sh" "$srcdir/build-tests" || status=1
+  fi
+  if [[ ${WAYDISPLAY_CODEC_SANITIZERS:-0} == 1 ]]; then
+    _configure_waydisplay build-sanitizers Debug ON ON || return 1
+    cmake --build "$srcdir/build-sanitizers" --parallel "$(nproc)" \
+      --target waydisplay_test_video_encoder waydisplay_test_video_codec_roundtrip \
+      waydisplay_test_video_decoder waydisplay_test_video_resize_roundtrip || return 1
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+      ctest --test-dir "$srcdir/build-sanitizers" --output-on-failure --no-tests=error \
+      -R '^waydisplay[.]video_(encoder[.]|codec_roundtrip[.]|decoder$|resize_roundtrip$)' || status=1
+  fi
+  if [[ ${WAYDISPLAY_RUNTIME_DIAGNOSTICS:-0} == 1 ]]; then
+    _configure_waydisplay build-tests Debug ON OFF ON || return 1
+    cmake --build "$srcdir/build-tests" --parallel "$(nproc)" --target \
+      waydisplay_server_wlroots waydisplay_client_sdl waydisplay_perf_live_workload || return 1
+    _configure_waydisplay build-sanitizers Debug ON ON ON || return 1
+    cmake --build "$srcdir/build-sanitizers" --parallel "$(nproc)" || return 1
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+      ctest --test-dir "$srcdir/build-sanitizers" --output-on-failure --no-tests=error || status=1
+    bash "$_repo_root/tools/run-runtime-diagnostics.sh" "$srcdir/build-tests" \
+      "$srcdir/build-sanitizers" "$(mktemp -d "$srcdir/runtime-diagnostics.XXXXXXXX")" || status=1
+  fi
+  return "$status"
 }
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build-release"

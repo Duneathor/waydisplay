@@ -177,6 +177,7 @@ struct ClientVideoDecoder {
     AVCodecContext*                     codec_ctx              = nullptr;
     AVFrame*                            frame                  = nullptr;
     AVFrame*                            sw_frame               = nullptr;
+    AVFrame*                            converted_frame        = nullptr;
     AVPacket*                           packet                 = nullptr;
     SwsContext*                         sws_ctx                = nullptr;
     AVBufferRef*                        hw_device_ctx          = nullptr;
@@ -203,6 +204,7 @@ void release_decoder_backend(ClientVideoDecoder* decoder) {
     decoder->sws_ctx = nullptr;
 
     av_packet_free(&decoder->packet);
+    av_frame_free(&decoder->converted_frame);
     av_frame_free(&decoder->sw_frame);
     av_frame_free(&decoder->frame);
     avcodec_free_context(&decoder->codec_ctx);
@@ -626,8 +628,6 @@ bool convert_decoder_frame(ClientVideoDecoder* decoder, const wd_video_frame_pay
     /* Keep decoded video in planar 4:2:0. SDL can upload this directly to an
      * IYUV texture, avoiding BGRA conversion and cutting CPU-to-GPU upload
      * traffic from four bytes to roughly one and a half bytes per pixel. */
-    const int  visible_width  = static_cast<int>(header.width);
-    const int  visible_height = static_cast<int>(header.height);
     const auto src_format     = static_cast<AVPixelFormat>(src_frame->format);
 
     /* Both layouts already contain the final 4:2:0 pixel grid. A direct
@@ -643,34 +643,34 @@ bool convert_decoder_frame(ClientVideoDecoder* decoder, const wd_video_frame_pay
     }
     if (!copied)
     {
-        if (!client_video_decoder_prepare_iyuv(*output, header.width, header.height))
-        {
+        /* Convert the coded grid into FFmpeg-owned aligned planes, then crop
+         * to the visible grid. Tight SDL-facing storage is not a SIMD target. */
+        if (!decoder->converted_frame)
+            decoder->converted_frame = av_frame_alloc();
+        AVFrame* converted = decoder->converted_frame;
+        if (!converted)
             return false;
+        if (!converted->buf[0] || converted->width != coded_width || converted->height != coded_height)
+        {
+            av_frame_unref(converted);
+            converted->format = AV_PIX_FMT_YUV420P;
+            converted->width = coded_width;
+            converted->height = coded_height;
+            if (av_frame_get_buffer(converted, WD_VIDEO_FFMPEG_FRAME_ALIGNMENT) < 0)
+                return false;
         }
-        uint8_t* const dst_slices[4] = {
-            output->bytes.data(),
-            output->bytes.data() + output->u_offset,
-            output->bytes.data() + output->v_offset,
-            nullptr,
-        };
-        const int dst_stride[4] = {
-            static_cast<int>(output->y_pitch),
-            static_cast<int>(output->uv_pitch),
-            static_cast<int>(output->uv_pitch),
-            0,
-        };
+        if (av_frame_make_writable(converted) < 0)
+            return false;
         const int scaler_flags = WD_VIDEO_SCALER_USE_FAST_BILINEAR ? SWS_FAST_BILINEAR : SWS_BILINEAR;
-        decoder->sws_ctx = sws_getCachedContext(decoder->sws_ctx, visible_width, visible_height, src_format, visible_width, visible_height,
+        decoder->sws_ctx = sws_getCachedContext(decoder->sws_ctx, coded_width, coded_height, src_format, coded_width, coded_height,
                                                 AV_PIX_FMT_YUV420P, scaler_flags, nullptr, nullptr, nullptr);
-        if (!decoder->sws_ctx) [[unlikely]]
-        {
+        if (!decoder->sws_ctx || sws_scale(decoder->sws_ctx, src_frame->data, src_frame->linesize, 0, coded_height,
+                                          converted->data, converted->linesize) != coded_height)
             return false;
-        }
-        if (sws_scale(decoder->sws_ctx, src_frame->data, src_frame->linesize, 0, visible_height, dst_slices, dst_stride) != visible_height)
-            [[unlikely]]
-        {
+        const uint8_t* const planes[3] = {converted->data[0], converted->data[1], converted->data[2]};
+        if (!client_video_decoder_copy_visible_planes(ClientVideoPlaneLayout::YUV420P, planes, converted->linesize,
+                                                       coded_width, coded_height, header.width, header.height, *output))
             return false;
-        }
     }
 
     client_video_decoder_assign_metadata(header, *out_frame);

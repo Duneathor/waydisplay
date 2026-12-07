@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKY_BASE=docker.io/library/rockylinux:9.9
+FROM ${ROCKY_BASE} AS build
+# Rocky CRB provides development dependencies without a RHEL subscription.
+ARG ROCKY_CRB_REPO=crb
+RUN dnf -y --enablerepo="$ROCKY_CRB_REPO" install \
+    rpm-build dnf-plugins-core ca-certificates curl-minimal tar gzip python3 \
+    && dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
+    && dnf -y install https://download1.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm \
+    && dnf config-manager --set-disabled epel-cisco-openh264 epel-cisco-openh264-source \
+    && dnf clean all
+ARG WAYDISPLAY_ENABLE_SECURITY=ON
+WORKDIR /src/waydisplay
+COPY packaging/rocky/waydisplay.spec /tmp/waydisplay.spec
+RUN case "$WAYDISPLAY_ENABLE_SECURITY" in \
+      ON) dnf -y --enablerepo="$ROCKY_CRB_REPO" builddep /tmp/waydisplay.spec ;; \
+      OFF) dnf -y --enablerepo="$ROCKY_CRB_REPO" builddep --without security /tmp/waydisplay.spec ;; \
+      *) exit 2 ;; \
+    esac && dnf clean all
+COPY . .
+RUN WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" \
+        WAYDISPLAY_RPM_TOPDIR=/tmp/waydisplay-rpm WAYDISPLAY_RUNTIME_TEST_DIR=/runtime-tests \
+        bash packaging/rocky/build-rpm.sh \
+    && mkdir -p /export/RPMS /export/SRPMS /export/VENDOR-SRPMS \
+    && cp -a /tmp/waydisplay-rpm/RPMS/. /export/RPMS/ \
+    && cp -a /tmp/waydisplay-rpm/SRPMS/. /export/SRPMS/ \
+    && cp -a /tmp/waydisplay-rpm/VENDOR-SRPMS/. /export/VENDOR-SRPMS/ \
+    && cp /tmp/waydisplay-rpm/BUILD-INPUTS.tsv /tmp/waydisplay-rpm/SHA256SUMS /export/
+
+# Do not inherit the build stage or its third-party libraries. Install only
+# the exported RPM with the repositories available to a real Rocky host.
+FROM ${ROCKY_BASE} AS runtime-check
+ARG WAYDISPLAY_ENABLE_SECURITY=ON
+RUN dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
+ARG ROCKY_RUNTIME_REPOS=baseos,appstream,crb,epel
+COPY --from=build /export/RPMS/x86_64/waydisplay-[0-9]*.rpm /tmp/waydisplay-rpm/
+COPY --from=build /runtime-tests/ /tmp/waydisplay-tests/
+COPY packaging/rocky/check-runtime.sh /tmp/check-runtime.sh
+RUN dnf -y --disablerepo='*' --enablerepo="$ROCKY_RUNTIME_REPOS" \
+        --setopt=install_weak_deps=False install /tmp/waydisplay-rpm/*.rpm \
+    && { WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" bash /tmp/check-runtime.sh > /runtime-validation.txt 2>&1 \
+         || { cat /runtime-validation.txt; exit 1; }; } \
+    && cat /runtime-validation.txt
+
+FROM scratch AS artifacts
+COPY --from=build /export/ /
+COPY --from=runtime-check /runtime-validation.txt /runtime-validation.txt

@@ -242,7 +242,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         cmake_parse_arguments(WAYDISPLAY_TEST
             ""
             "NAME;TARGET;SKIP_RETURN_CODE;TIMEOUT;RESOURCE_LOCK"
-            "SOURCES;LIBRARIES;INCLUDE_DIRECTORIES;COMPILE_DEFINITIONS;LABELS"
+            "SOURCES;LIBRARIES;INCLUDE_DIRECTORIES;COMPILE_DEFINITIONS;LABELS;CASES"
             ${ARGN}
         )
 
@@ -282,23 +282,33 @@ if(WAYDISPLAY_BUILD_TESTS)
                 ${WAYDISPLAY_TEST_COMPILE_DEFINITIONS})
         endif()
 
-        add_test(NAME ${WAYDISPLAY_TEST_NAME} COMMAND ${WAYDISPLAY_TEST_TARGET})
+        if(WAYDISPLAY_TEST_CASES)
+            set(_test_names)
+            foreach(_case IN LISTS WAYDISPLAY_TEST_CASES)
+                set(_test_name "${WAYDISPLAY_TEST_NAME}.${_case}")
+                add_test(NAME ${_test_name} COMMAND ${WAYDISPLAY_TEST_TARGET} ${_case})
+                list(APPEND _test_names ${_test_name})
+            endforeach()
+        else()
+            add_test(NAME ${WAYDISPLAY_TEST_NAME} COMMAND ${WAYDISPLAY_TEST_TARGET})
+            set(_test_names ${WAYDISPLAY_TEST_NAME})
+        endif()
         if(DEFINED WAYDISPLAY_TEST_TIMEOUT AND
            NOT WAYDISPLAY_TEST_TIMEOUT STREQUAL "")
-            set_tests_properties(${WAYDISPLAY_TEST_NAME} PROPERTIES
+            set_tests_properties(${_test_names} PROPERTIES
                 TIMEOUT ${WAYDISPLAY_TEST_TIMEOUT})
         else()
-            set_tests_properties(${WAYDISPLAY_TEST_NAME} PROPERTIES
+            set_tests_properties(${_test_names} PROPERTIES
                 TIMEOUT 10)
         endif()
         if(DEFINED WAYDISPLAY_TEST_RESOURCE_LOCK AND
            NOT WAYDISPLAY_TEST_RESOURCE_LOCK STREQUAL "")
-            set_tests_properties(${WAYDISPLAY_TEST_NAME} PROPERTIES
+            set_tests_properties(${_test_names} PROPERTIES
                 RESOURCE_LOCK ${WAYDISPLAY_TEST_RESOURCE_LOCK})
         endif()
         if(DEFINED WAYDISPLAY_TEST_SKIP_RETURN_CODE AND
            NOT WAYDISPLAY_TEST_SKIP_RETURN_CODE STREQUAL "")
-            set_tests_properties(${WAYDISPLAY_TEST_NAME} PROPERTIES
+            set_tests_properties(${_test_names} PROPERTIES
                 SKIP_RETURN_CODE ${WAYDISPLAY_TEST_SKIP_RETURN_CODE})
         endif()
         set(_waydisplay_test_labels ${WAYDISPLAY_TEST_LABELS})
@@ -311,7 +321,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         if(NOT _waydisplay_has_tier)
             list(PREPEND _waydisplay_test_labels unit)
         endif()
-        set_tests_properties(${WAYDISPLAY_TEST_NAME} PROPERTIES
+        set_tests_properties(${_test_names} PROPERTIES
             LABELS "${_waydisplay_test_labels}")
         set_property(GLOBAL APPEND PROPERTY WAYDISPLAY_TEST_TARGETS
             ${WAYDISPLAY_TEST_TARGET})
@@ -1471,6 +1481,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
         waydisplay_add_test(
             NAME waydisplay.video_encoder
+            CASES h264 hevc av1
             TARGET waydisplay_test_video_encoder
             SOURCES tests/test_video_encoder.cpp
             LIBRARIES waydisplay_video_encoder
@@ -1499,6 +1510,8 @@ if(WAYDISPLAY_BUILD_TESTS)
             LABELS "video;codec;decoder"
             TIMEOUT 30
         )
+        add_test(NAME waydisplay.video_decoder_discovery COMMAND waydisplay_test_video_decoder --discover)
+        set_tests_properties(waydisplay.video_decoder_discovery PROPERTIES LABELS "hardware;video;codec" TIMEOUT 30)
     endif()
 
     if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
@@ -1635,6 +1648,7 @@ if(WAYDISPLAY_BUILD_TESTS)
 
         waydisplay_add_test(
             NAME waydisplay.video_codec_roundtrip
+            CASES h264 hevc av1
             TARGET waydisplay_test_video_codec_roundtrip
             SOURCES tests/test_video_codec_roundtrip.cpp
             LIBRARIES

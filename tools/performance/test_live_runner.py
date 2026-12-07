@@ -58,6 +58,52 @@ class LiveRunnerTest(unittest.TestCase):
         for run in manifest["runs"]:
             self.assertGreater(run["remote_presents"], 0)
 
+    def test_memcheck_shutdown_validation(self):
+        args = unittest.mock.Mock(diagnostics="memcheck")
+        endpoint = unittest.mock.Mock()
+        endpoint.log = self.directory / "server.log"
+        endpoint.process.returncode = 0
+        report = endpoint.log.with_suffix(".memcheck.log")
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_diagnostic_exit(args, endpoint)
+        report.write_text("==42== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)\n")
+        live_runner.check_diagnostic_exit(args, endpoint)
+        report.write_text("==42== ERROR SUMMARY: 1 errors from 1 contexts\n")
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_diagnostic_exit(args, endpoint)
+
+    def test_diagnostic_launch_arguments(self):
+        args = unittest.mock.Mock(diagnostics="memcheck")
+        log = self.directory / "client.log"
+        with unittest.mock.patch("live_runner.Endpoint") as endpoint:
+            live_runner.diagnostic_endpoint(args, ["viewer", "127.0.0.1"], log, env={})
+            argv = endpoint.call_args.args[0]
+            self.assertEqual(argv[-2:], ["viewer", "127.0.0.1"])
+            self.assertIn("--vex-guest-max-insns=16", argv)
+            self.assertIn("--error-exitcode=99", argv)
+            self.assertIn(f"--log-file={log.with_suffix('.memcheck.log')}", argv)
+        args.diagnostics = "sanitizers"
+        with unittest.mock.patch("live_runner.Endpoint") as endpoint:
+            live_runner.diagnostic_endpoint(args, ["viewer"], log, env={})
+            self.assertEqual(endpoint.call_args.args[0], ["viewer"])
+            self.assertIn("halt_on_error=1", endpoint.call_args.kwargs["env"]["ASAN_OPTIONS"])
+
+    def test_sanitizer_shutdown_validation(self):
+        args = unittest.mock.Mock(diagnostics="sanitizers")
+        endpoint = unittest.mock.Mock()
+        endpoint.log = self.directory / "client.log"
+        endpoint.process.returncode = 0
+        endpoint.failure.side_effect = live_runner.RunFailure("sanitizer report")
+        endpoint.log.write_text("clean shutdown\n")
+        live_runner.check_diagnostic_exit(args, endpoint)
+        endpoint.log.write_text("runtime error: signed integer overflow\n")
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_diagnostic_exit(args, endpoint)
+        endpoint.log.write_text("clean shutdown\n")
+        endpoint.process.returncode = 99
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_diagnostic_exit(args, endpoint)
+
     def test_latency_deadlines_and_missing_samples(self):
         log = self.directory / "client.log"
         log.write_text(
