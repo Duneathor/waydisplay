@@ -1247,14 +1247,14 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
 
     {
         std::lock_guard<std::mutex> processing_lock(state.udp_processing_mutex);
+        std::scoped_lock reconfigure_state_lock(state.config_mutex, state.framebuffer_mutex, state.dirty_rect_mutex, state.generation_mutex,
+                                                state.retx_mutex);
+
+        if (!state.pending_config_valid || std::memcmp(&state.pending_config, &config, sizeof(config)) != 0)
         {
-            std::lock_guard<std::mutex> config_lock(state.config_mutex);
-            if (!state.pending_config_valid || std::memcmp(&state.pending_config, &config, sizeof(config)) != 0)
-            {
-                SDL_DestroyTexture(new_texture);
-                SDL_DestroyTexture(new_video_texture);
-                return false;
-            }
+            SDL_DestroyTexture(new_texture);
+            SDL_DestroyTexture(new_video_texture);
+            return false;
         }
         if (transport_changed && !client_reconfigure_udp_transport_locked(state, config))
         {
@@ -1264,8 +1264,6 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
             state.session.running.store(false, std::memory_order_relaxed);
             return false;
         }
-        std::scoped_lock reconfigure_state_lock(state.config_mutex, state.framebuffer_mutex, state.dirty_rect_mutex, state.generation_mutex,
-                                                state.retx_mutex);
 
         if (state.media_clock_id != config.media_clock_id)
         {

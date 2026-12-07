@@ -40,6 +40,8 @@ struct wd_frame {
         } cpu;
 
         struct {
+            /* Optional shared reference to a producer's buffer lifetime. */
+            struct wd_buffer*         lifetime;
             uint32_t                  plane_count;
             struct wd_frame_drm_plane planes[WD_FRAME_MAX_PLANES];
         } drm;

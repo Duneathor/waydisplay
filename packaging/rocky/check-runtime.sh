@@ -61,7 +61,13 @@ check_resolution "$fixture_dir/waydisplay_test_sdl_direct_tile_upload_runtime"
 export WAYDISPLAY_TEST_FIXTURE_DIR="$fixture_dir/fixtures"
 "$fixture_dir/waydisplay_test_video_decoder" --require-h264-hevc
 "$fixture_dir/waydisplay_test_sdl_direct_tile_upload_runtime"
-for codec in h264 hevc av1; do
+codecs=(h264 hevc)
+case ${WAYDISPLAY_ENABLE_AV1_ENCODER:-OFF} in
+    ON) codecs+=(av1) ;;
+    OFF) ;;
+    *) exit 2 ;;
+esac
+for codec in "${codecs[@]}"; do
     "$fixture_dir/waydisplay_test_video_encoder" "$codec"
     "$fixture_dir/waydisplay_test_video_codec_roundtrip" "$codec"
 done

@@ -102,7 +102,8 @@ def collect(destination):
         target = libdir / filename
         if filename == real.name:
             shutil.copyfile(real, target)
-            target.chmod(0o644)
+            # EL9 RPM ELF dependency classification requires executable DSOs.
+            target.chmod(0o755)
         else:
             target.symlink_to(real.name)
     capabilities = set()

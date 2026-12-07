@@ -61,6 +61,7 @@ void wd_frame_reset(struct wd_frame* frame) {
                 close(frame->data.drm.planes[i].fd);
             }
         }
+        wd_buffer_release(frame->data.drm.lifetime);
     }
 
     wd_frame_init(frame);
@@ -78,7 +79,12 @@ static bool wd_frame_cpu_range_valid(const struct wd_buffer* buffer, size_t offs
         return false;
     }
     const size_t bytes = (size_t)(height - 1u) * stride_bytes + (size_t)row_bytes;
-    return offset <= wd_buffer_size(buffer) && bytes <= wd_buffer_size(buffer) - offset;
+    const uint8_t* data = wd_buffer_const_data(buffer);
+    if (!data || !wd_buffer_range_valid(buffer, offset, bytes))
+    {
+        return false;
+    }
+    return (uintptr_t)(data + offset) % _Alignof(uint32_t) == 0;
 }
 
 bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer, size_t offset, uint32_t width, uint32_t height,
@@ -155,8 +161,20 @@ bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source)
                                          source->data.cpu.stride_bytes, source->fourcc, source->pts_usec);
     }
 
-    return wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc, source->pts_usec, source->data.drm.planes,
-                                      source->data.drm.plane_count);
+    struct wd_buffer* lifetime = wd_buffer_retain(source->data.drm.lifetime);
+    if (source->data.drm.lifetime && !lifetime)
+    {
+        return false;
+    }
+
+    if (!wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc, source->pts_usec,
+                                   source->data.drm.planes, source->data.drm.plane_count))
+    {
+        wd_buffer_release(lifetime);
+        return false;
+    }
+    destination->data.drm.lifetime = lifetime;
+    return true;
 }
 
 bool wd_frame_valid(const struct wd_frame* frame) {

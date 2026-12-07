@@ -30,6 +30,7 @@
 #include "wd_bandwidth_plan.h"
 #include "wd_compositor_capture.h"
 #include "wd_frame_pacing.h"
+#include "wd_gpu_capture.h"
 #include "wd_net_listener.h"
 #include "wd_net_run_state.h"
 #include "wd_process.h"
@@ -1092,7 +1093,8 @@ struct wd_server {
      * and must not satisfy a tile-recovery/full-refresh request. */
     bool            framebuffer_refreshed_by_render;
     uint64_t        framebuffer_generation;
-    struct wd_frame captured_video_frame;
+    struct wd_frame       captured_video_frame;
+    struct wd_gpu_capture gpu_capture;
 
     const char*               socket_name;
     const char*               startup_command;

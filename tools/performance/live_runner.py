@@ -92,11 +92,13 @@ def diagnostic_endpoint(args, argv, log, *, env=None, own_group=False):
     if args.diagnostics == "memcheck":
         argv = ["valgrind", "--tool=memcheck", "--track-origins=yes", "--num-callers=30",
                 "--vex-guest-max-insns=16", "--vex-iropt-level=0", "--error-exitcode=99",
-                "--leak-check=full", "--errors-for-leak-kinds=definite,indirect",
+                "--keep-debuginfo=yes", "--leak-check=full", "--errors-for-leak-kinds=definite,indirect",
                 "--trace-children=no", f"--log-file={log.with_suffix('.memcheck.log').resolve()}", *argv]
     elif args.diagnostics == "sanitizers":
         env.update(ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
                    UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1")
+        # Preserve load addresses for libraries that dlclose removes before LSan runs.
+        env.update(LD_DEBUG="files", LD_DEBUG_OUTPUT=str(log.with_suffix(".loader").resolve()))
     return Endpoint(argv, log, env=env, own_group=own_group)
 
 
@@ -288,8 +290,14 @@ def run_profile(args, spec, profile, directory, run):
             if endpoint:
                 endpoint.stop(args.shutdown_timeout)
     if args.diagnostics != "off":
+        failures = []
         for endpoint in (client, server):
-            check_diagnostic_exit(args, endpoint)
+            try:
+                check_diagnostic_exit(args, endpoint)
+            except RunFailure as exc:
+                failures.append(f"{endpoint.log.stem}: {exc}")
+        if failures:
+            raise RunFailure("\n".join(failures))
 
 
 def options():
@@ -314,6 +322,7 @@ def options():
     parser.add_argument("--audio", action="store_true")
     parser.add_argument("--diagnostics", choices=("off", "memcheck", "sanitizers"), default="off")
     parser.add_argument("--shutdown-timeout", type=float, default=5)
+    parser.add_argument("--compositor-renderer", choices=("auto", "pixman", "gles2", "vulkan"))
     parser.add_argument("--software-video", action="store_true")
     parser.add_argument("--require-video", action="store_true")
     args = parser.parse_args()
@@ -361,8 +370,13 @@ def profiles(args):
         client = [str(client_path), "127.0.0.1", str(args.tcp_port), str(args.udp_port), "-v",
                   "--display-size", args.display_size, "--session-fps", str(args.session_fps),
                   "--video-mode", args.video_mode, "--video-codec", args.video_codec]
-        if args.software_video:
+        if args.compositor_renderer:
+            server.extend(("--compositor-renderer", args.compositor_renderer))
+        if args.diagnostics != "off" and args.video_mode == "off":
+            server.extend(("--video-encoder", "off"))
+        elif args.software_video:
             server.extend(("--video-encoder", "software"))
+        if args.software_video:
             client.extend(("--video-decoder", "software"))
         if not args.audio:
             client.append("--no-audio")

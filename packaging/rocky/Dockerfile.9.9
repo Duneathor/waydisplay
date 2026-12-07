@@ -10,6 +10,7 @@ RUN dnf -y --enablerepo="$ROCKY_CRB_REPO" install \
     && dnf config-manager --set-disabled epel-cisco-openh264 epel-cisco-openh264-source \
     && dnf clean all
 ARG WAYDISPLAY_ENABLE_SECURITY=ON
+ARG WAYDISPLAY_ENABLE_AV1_ENCODER=OFF
 WORKDIR /src/waydisplay
 COPY packaging/rocky/waydisplay.spec /tmp/waydisplay.spec
 RUN case "$WAYDISPLAY_ENABLE_SECURITY" in \
@@ -19,6 +20,7 @@ RUN case "$WAYDISPLAY_ENABLE_SECURITY" in \
     esac && dnf clean all
 COPY . .
 RUN WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" \
+        WAYDISPLAY_ENABLE_AV1_ENCODER="$WAYDISPLAY_ENABLE_AV1_ENCODER" \
         WAYDISPLAY_RPM_TOPDIR=/tmp/waydisplay-rpm WAYDISPLAY_RUNTIME_TEST_DIR=/runtime-tests \
         bash packaging/rocky/build-rpm.sh \
     && mkdir -p /export/RPMS /export/SRPMS /export/VENDOR-SRPMS \
@@ -31,6 +33,7 @@ RUN WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" \
 # the exported RPM with the repositories available to a real Rocky host.
 FROM ${ROCKY_BASE} AS runtime-check
 ARG WAYDISPLAY_ENABLE_SECURITY=ON
+ARG WAYDISPLAY_ENABLE_AV1_ENCODER=OFF
 RUN dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
 ARG ROCKY_RUNTIME_REPOS=baseos,appstream,crb,epel
 COPY --from=build /export/RPMS/x86_64/waydisplay-[0-9]*.rpm /tmp/waydisplay-rpm/
@@ -38,7 +41,7 @@ COPY --from=build /runtime-tests/ /tmp/waydisplay-tests/
 COPY packaging/rocky/check-runtime.sh /tmp/check-runtime.sh
 RUN dnf -y --disablerepo='*' --enablerepo="$ROCKY_RUNTIME_REPOS" \
         --setopt=install_weak_deps=False install /tmp/waydisplay-rpm/*.rpm \
-    && { WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" bash /tmp/check-runtime.sh > /runtime-validation.txt 2>&1 \
+    && { WAYDISPLAY_ENABLE_SECURITY="$WAYDISPLAY_ENABLE_SECURITY" WAYDISPLAY_ENABLE_AV1_ENCODER="$WAYDISPLAY_ENABLE_AV1_ENCODER" bash /tmp/check-runtime.sh > /runtime-validation.txt 2>&1 \
          || { cat /runtime-validation.txt; exit 1; }; } \
     && cat /runtime-validation.txt
 

@@ -2,7 +2,7 @@
 # Local checkout recipe. Run makepkg -si from packaging/arch/.
 pkgname=waydisplay
 pkgver=0.1.0
-pkgrel=51
+pkgrel=52
 pkgdesc='Low-latency remote Wayland display (SDL3 client and wlroots compositor)'
 arch=('x86_64')
 license=('AGPL-3.0-only')

@@ -16,6 +16,12 @@
         }                                                                                                                                  \
     } while (0)
 
+static void record_release(void* data, uint8_t* bytes, size_t size) {
+    (void)bytes;
+    (void)size;
+    ++*(unsigned int*)data;
+}
+
 int main(void) {
     struct wd_frame frame;
     struct wd_frame clone;
@@ -26,6 +32,8 @@ int main(void) {
     CHECK(pixels != NULL);
     memset(wd_buffer_data(pixels), 0x5a, wd_buffer_size(pixels));
     CHECK(wd_frame_set_cpu_xrgb8888(&frame, pixels, 0, 4, 4, 16, 0x34325258u, 99));
+    CHECK(!wd_frame_set_cpu_xrgb8888(&frame, pixels, 1, 3, 4, 16, 0x34325258u, 100));
+    CHECK(frame.pts_usec == 99);
     wd_buffer_release(pixels);
     CHECK(wd_frame_valid(&frame));
     CHECK(wd_frame_cpu_data(&frame)[0] == 0x5a);
@@ -39,6 +47,9 @@ int main(void) {
     CHECK(pipe(pipefd) == 0);
     struct wd_frame_drm_plane plane = {.fd = pipefd[0], .stride = 256, .offset = 32, .modifier = 0x1122334455667788ull};
     CHECK(wd_frame_set_drm_prime_dup(&frame, 64, 32, 0x34325258u, 1234, &plane, 1));
+    unsigned int releases = 0;
+    frame.data.drm.lifetime = wd_buffer_wrap(NULL, 0, record_release, &releases);
+    CHECK(frame.data.drm.lifetime != NULL);
     close(pipefd[0]);
     close(pipefd[1]);
     CHECK(wd_frame_valid(&frame));
@@ -48,9 +59,11 @@ int main(void) {
     CHECK(clone.data.drm.planes[0].fd != frame.data.drm.planes[0].fd);
     wd_frame_reset(&frame);
     CHECK(wd_frame_valid(&clone));
+    CHECK(releases == 0);
     CHECK((fcntl(clone.data.drm.planes[0].fd, F_GETFD) & FD_CLOEXEC) != 0);
     wd_frame_reset(&clone);
 
+    CHECK(releases == 1);
     CHECK(!wd_frame_valid(&clone));
     puts("wd_frame ownership: PASS");
     return 0;

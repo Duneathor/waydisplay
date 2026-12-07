@@ -99,6 +99,9 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         return WD_RENDER_RESULT_ERROR;
     }
 
+    wd_frame_reset(&server->captured_video_frame);
+    wd_gpu_capture_reap(&server->gpu_capture);
+
     struct wlr_output_state state;
     wlr_output_state_init(&state);
 
@@ -147,15 +150,17 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
      * no longer needs a CPU framebuffer snapshot. Export independent plane FDs
      * before committing the wlroots output state. Tile ownership and every
      * unsupported GPU path continue through the existing CPU readback below. */
-    wd_frame_reset(&server->captured_video_frame);
-    const bool gpu_capture_requested = !wlr_renderer_is_pixman(server->renderer) && wd_stream_video_gpu_capture_needed(server);
+    /* Keep at most one swapchain buffer pinned. Use CPU capture while the
+     * encoder still owns the previous GPU snapshot. */
+    const bool gpu_capture_requested = !server->gpu_capture.buffer && !wlr_renderer_is_pixman(server->renderer) &&
+                                       wd_stream_video_gpu_capture_needed(server);
     if (gpu_capture_requested)
     {
         pthread_mutex_lock(&server->net.lock);
         server->net.stats.video_gpu_capture_attempts++;
         pthread_mutex_unlock(&server->net.lock);
 
-        if (wd_gpu_capture_export_wlr_buffer(state.buffer, 0, &server->captured_video_frame))
+        if (wd_gpu_capture_export_wlr_buffer(&server->gpu_capture, state.buffer, 0, &server->captured_video_frame))
         {
             pthread_mutex_lock(&server->net.lock);
             server->net.stats.video_gpu_export_success++;
@@ -364,10 +369,12 @@ out:
      * commits it. A failed capture or commit must invalidate that history. */
     if (result == WD_RENDER_RESULT_ERROR)
     {
+        wd_frame_reset(&server->captured_video_frame);
         wlr_damage_ring_add_whole(&server->scene_output->damage_ring);
         wlr_output_schedule_frame(server->output);
     }
     wlr_output_state_finish(&state);
+    wd_gpu_capture_reap(&server->gpu_capture);
 
     return result;
 }

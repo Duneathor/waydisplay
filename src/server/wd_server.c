@@ -678,6 +678,7 @@ static int server_frame_timer(void* data) {
      * returns instead of adding another fixed delay. */
     wl_event_source_timer_update(server->frame_timer, (int)wd_stream_frame_service_interval_ms(server));
 
+    wd_gpu_capture_reap(&server->gpu_capture);
     const bool stream_worker_idle = wd_stream_frame_worker_idle(server);
     if (stream_worker_idle)
     {
@@ -1669,6 +1670,7 @@ bool wd_server_apply_display_mode(struct wd_server* server, uint32_t width, uint
 
 static bool wd_server_init(struct wd_server* server, const struct wd_server_config* config) {
     memset(server, 0, sizeof(*server));
+    atomic_init(&server->gpu_capture.in_use, false);
     wd_spawned_process_init(&server->startup_process);
     for (size_t i = 0; i < sizeof(server->launched_processes) / sizeof(server->launched_processes[0]); ++i)
     {
@@ -1879,6 +1881,11 @@ static void wd_server_destroy(struct wd_server* server) {
     wd_xdg_decoration_destroy(server);
     wd_net_destroy(server);
 
+    /* Release the remaining capture DMA-BUF descriptors before destroying
+     * the output and its allocator. The stream workers have released theirs. */
+    wd_frame_reset(&server->captured_video_frame);
+    wd_gpu_capture_reap(&server->gpu_capture);
+
     if (server->new_xdg_surface.link.prev && server->new_xdg_surface.link.next)
     {
         wl_list_remove(&server->new_xdg_surface.link);
@@ -1927,6 +1934,36 @@ static void wd_server_destroy(struct wd_server* server) {
         server->scene_layout = NULL;
     }
 
+    if (server->keyboard_group)
+    {
+        wlr_seat_set_keyboard(server->seat, NULL);
+        wlr_keyboard_group_destroy(server->keyboard_group);
+        server->keyboard_group = NULL;
+        server->keyboard       = NULL;
+    }
+
+    /* Destroy the headless outputs while their rendering dependencies and
+     * the Wayland event loop are alive. The backend removes its event-loop
+     * destroy listener, so display teardown won't destroy it again. */
+    if (server->backend)
+    {
+        wlr_backend_destroy(server->backend);
+        server->backend = NULL;
+        server->output  = NULL;
+    }
+
+    if (server->allocator)
+    {
+        wlr_allocator_destroy(server->allocator);
+        server->allocator = NULL;
+    }
+
+    if (server->renderer)
+    {
+        wlr_renderer_destroy(server->renderer);
+        server->renderer = NULL;
+    }
+
     if (server->display)
     {
         /* wlr_output_layout_create(display) registers a display-destroy
@@ -1939,7 +1976,6 @@ static void wd_server_destroy(struct wd_server* server) {
         server->scene_layout  = NULL;
     }
 
-    wd_frame_reset(&server->captured_video_frame);
     free(server->framebuffer_xrgb8888);
     server->framebuffer_xrgb8888 = NULL;
     free(server->framebuffer_readback_xrgb8888);

@@ -1,4 +1,7 @@
 %bcond_without security
+# FFmpeg 7.1.5's libaom encoder has a use-after-free during avcodec_open2.
+# Enable AV1 encoding only when building against a patched FFmpeg.
+%bcond_with av1_encoder
 %global sdl_version 3.4.2
 # Upstream release asset SHA-256: https://github.com/libsdl-org/SDL/releases/expanded_assets/release-3.4.2
 %global sdl_sha256 ef39a2e3f9a8a78296c40da701967dd1b0d0d6e267e483863ce70f8a03b4050c
@@ -6,11 +9,11 @@
 %global private_libdir %{opt_prefix}/lib64
 %global _build_id_links none
 %global __provides_exclude_from ^%{private_libdir}/.*$
-%global __requires_exclude ^(libSDL3[.]so[.].*|lib(wlroots-0[.]20|wayland-[a-z]+|drm|drm_amdgpu|drm_intel|drm_nouveau|drm_radeon|pixman-1|xkbcommon|display-info|xcb|xcb-(composite|damage|dri2|dri3|glx|present|randr|record|render|res|screensaver|shape|shm|sync|xfixes|xinerama|xinput|xkb|xtest|xv|xvmc|errors))[.]so.*|@BUNDLE_REQUIRES@)$
+%global __requires_exclude ^(libSDL3[.]so[.].*|lib(wlroots-0[.]20|wayland-[a-z]+|drm|drm_amdgpu|drm_intel|drm_nouveau|drm_radeon|pixman-1|xkbcommon|display-info|xcb|xcb-(composite|damage|dbe|dpms|dri2|dri3|glx|present|randr|record|render|res|screensaver|shape|shm|sync|xf86dri|xfixes|xinerama|xinput|xkb|xtest|xv|xvmc|errors))[.]so.*|@BUNDLE_REQUIRES@)$
 
 Name:           waydisplay
 Version:        0.1.0
-Release:        10%{?dist}
+Release:        12%{?dist}
 Summary:        Low-latency remote Wayland display client and compositor
 License:        AGPL-3.0-only AND Zlib AND MIT AND BSD-3-Clause AND HPND AND @BUNDLE_LICENSES@
 URL:            https://github.com/Duneathor/waydisplay
@@ -97,6 +100,11 @@ security=ON
 %else
 security=OFF
 %endif
+%if %{with av1_encoder}
+av1_encoder=ON
+%else
+av1_encoder=OFF
+%endif
 cmake -S . -B client-build \
     -DWAYDISPLAY_ENABLE_SECURITY="$security" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{opt_prefix} \
@@ -107,7 +115,7 @@ cmake -S . -B client-build \
     -DWAYDISPLAY_ENABLE_XWAYLAND=ON -DWAYDISPLAY_ENABLE_AUDIO=ON \
     -DWAYDISPLAY_ENABLE_H264_SERVER_ENCODER=ON \
     -DWAYDISPLAY_ENABLE_H265_SERVER_ENCODER=ON \
-    -DWAYDISPLAY_ENABLE_AV1_SERVER_ENCODER=ON \
+    -DWAYDISPLAY_ENABLE_AV1_SERVER_ENCODER="$av1_encoder" \
     -DWAYDISPLAY_ENABLE_H264_CLIENT_DECODER=ON \
     -DWAYDISPLAY_ENABLE_H265_CLIENT_DECODER=ON \
     -DWAYDISPLAY_ENABLE_AV1_CLIENT_DECODER=ON \
@@ -201,6 +209,16 @@ for lib in "$private"/*.so*; do
     LD_LIBRARY_PATH="$private" ldd "$private/$(basename "$lib")" > runtime-ldd.txt
     check_private_resolution runtime-ldd.txt
 done
+# Bundled XCB modules must never become external RPM requirements.
+# Check the installed SONAMEs against the same regex RPM uses for ELF deps.
+for lib in "$private"/libxcb*.so.*; do
+    test -L "$lib" && continue
+    soname="$(readelf -d "$lib" | sed -n 's/.*(SONAME).*\[\([^]]*\)\].*/\1/p')"
+    if [ -z "$soname" ] || ! printf '%%s()(64bit)\n' "$soname" | grep -Eq '%{__requires_exclude}'; then
+        echo "Bundled XCB SONAME missing from the RPM requires filter: $lib ($soname)" >&2
+        exit 1
+    fi
+done
 # Run the real software decoder fixture test, not just a library presence
 # check. Both H.264 and HEVC must be present and pass their fixtures.
 LD_LIBRARY_PATH="$private" client-build/waydisplay_test_video_decoder --require-h264-hevc
@@ -236,7 +254,7 @@ fi
 %post
 # Apply only the packaged setting, honoring the normal sysctl.d precedence.
 # Chroots/containers may expose a read-only /proc/sys; do not fail the install.
-if [ -e /proc/sys/kernel/io_uring_disabled ]; then
+if [ -e /proc/sys/kernel/io_uring_disabled ] && [ -x /usr/lib/systemd/systemd-sysctl ]; then
     /usr/lib/systemd/systemd-sysctl --prefix=/kernel/io_uring_disabled || \
         echo 'WayDisplay: unable to apply io_uring policy; check host sysctl configuration.' >&2
 fi

@@ -14,7 +14,7 @@ struct wd_buffer {
     void*                release_data;
     bool                 inline_storage;
     bool                 sensitive;
-    uint8_t              storage[];
+    _Alignas(max_align_t) uint8_t storage[];
 };
 
 struct wd_buffer* wd_buffer_alloc_padded(size_t size, size_t padding) {

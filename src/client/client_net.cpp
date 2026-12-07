@@ -2970,13 +2970,11 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     state.pending_cursor_shape.store(WD_CURSOR_SHAPE_DEFAULT, std::memory_order_relaxed);
     state.pending_cursor_shape_dirty.store(true, std::memory_order_release);
 
-    if (!client_video_decoder_create(&state.session.video_decoder))
+    if (wd_client_video_offer_enabled(stream_config.video_mode, stream_config.video_decoder_mode) &&
+        !client_video_decoder_create(&state.session.video_decoder))
     {
         WD_LOG_WARN("failed to create video decoder skeleton");
     }
-    WD_LOG_INFO("video decoder: backend=%s codecs=0x%x available=%s", client_video_decoder_backend_name(state.session.video_decoder),
-                client_video_decoder_supported_codecs(state.session.video_decoder),
-                client_video_decoder_available(state.session.video_decoder) ? "yes" : "no");
 
     if (!state.stream_config.disable_audio && client_audio_playback_available())
     {
@@ -3139,10 +3137,18 @@ static ClientAsyncTcpSendResult flush_deferred_selection_locked(ClientState& sta
         return ClientAsyncTcpSendResult::Backpressure;
     }
 
+    uint8_t session_id;
+    uint64_t connection_token;
+    {
+        std::lock_guard<std::mutex> lock(state.config_mutex);
+        session_id       = state.config.session_id;
+        connection_token = state.config.connection_token;
+    }
+
     const std::string&   text = deferred_selection_text(state, primary);
     std::vector<uint8_t> payload(sizeof(wd_selection_payload_header) + text.size());
     uint32_t             payload_size = 0;
-    if (!wd_selection_payload_encode(state.config.session_id, state.config.connection_token, WD_SELECTION_MIME_TEXT_UTF8,
+    if (!wd_selection_payload_encode(session_id, connection_token, WD_SELECTION_MIME_TEXT_UTF8,
                                      reinterpret_cast<const uint8_t*>(text.data()), static_cast<uint32_t>(text.size()), payload.data(),
                                      payload.size(), &payload_size))
     {

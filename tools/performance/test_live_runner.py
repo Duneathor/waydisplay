@@ -58,6 +58,27 @@ class LiveRunnerTest(unittest.TestCase):
         for run in manifest["runs"]:
             self.assertGreater(run["remote_presents"], 0)
 
+    def test_diagnostics_check_both_endpoints_without_enabling_tile_encoder(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        (self.directory / "CMakeCache.txt").write_text("WAYDISPLAY_ENABLE_SANITIZERS:BOOL=ON\n")
+        out = self.directory / "results"
+        with unittest.mock.patch("live_runner.check_diagnostic_exit", side_effect=live_runner.RunFailure("diagnostic report")) as check:
+            with unittest.mock.patch("sys.argv", [
+                "live_runner", "--plaintext", str(self.directory), "--workload", workload,
+                "--out", str(out), "--duration", ".06", "--warmup", "0", "--input-timeout", ".01",
+                "--repeats", "1", "--diagnostics", "sanitizers", "--compositor-renderer", "pixman",
+            ]):
+                self.assertEqual(live_runner.main(), 1)
+        self.assertEqual([call.args[1].log.stem for call in check.call_args_list], ["client", "server"])
+        manifest = json.loads((out / "manifest.json").read_text())
+        server = manifest["profiles"]["plaintext"]["server"]
+        self.assertEqual(server[server.index("--compositor-renderer") + 1], "pixman")
+        self.assertEqual(server[server.index("--video-encoder") + 1], "off")
+        self.assertIn("client: diagnostic report", manifest["runs"][0]["error"])
+        self.assertIn("server: diagnostic report", manifest["runs"][0]["error"])
+
     def test_memcheck_shutdown_validation(self):
         args = unittest.mock.Mock(diagnostics="memcheck")
         endpoint = unittest.mock.Mock()
@@ -81,12 +102,16 @@ class LiveRunnerTest(unittest.TestCase):
             self.assertEqual(argv[-2:], ["viewer", "127.0.0.1"])
             self.assertIn("--vex-guest-max-insns=16", argv)
             self.assertIn("--error-exitcode=99", argv)
+            self.assertIn("--keep-debuginfo=yes", argv)
             self.assertIn(f"--log-file={log.with_suffix('.memcheck.log')}", argv)
         args.diagnostics = "sanitizers"
         with unittest.mock.patch("live_runner.Endpoint") as endpoint:
             live_runner.diagnostic_endpoint(args, ["viewer"], log, env={})
             self.assertEqual(endpoint.call_args.args[0], ["viewer"])
-            self.assertIn("halt_on_error=1", endpoint.call_args.kwargs["env"]["ASAN_OPTIONS"])
+            env = endpoint.call_args.kwargs["env"]
+            self.assertIn("halt_on_error=1", env["ASAN_OPTIONS"])
+            self.assertEqual(env["LD_DEBUG"], "files")
+            self.assertEqual(env["LD_DEBUG_OUTPUT"], str(log.with_suffix(".loader").resolve()))
 
     def test_sanitizer_shutdown_validation(self):
         args = unittest.mock.Mock(diagnostics="sanitizers")
