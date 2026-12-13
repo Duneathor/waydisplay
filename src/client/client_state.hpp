@@ -546,7 +546,6 @@ struct ClientState {
      * framebuffer copy for allocator churn. */
     std::mutex                        tile_present_recycle_mutex;
     std::vector<std::vector<uint8_t>> tile_present_recycled_buffers;
-    uint64_t                          pending_dirty_epoch = 1;
     struct wd_client_stream_ownership stream_ownership    = WD_CLIENT_STREAM_OWNERSHIP_INITIALIZER;
     std::mutex                        remote_content_mutex;
     uint64_t                          remote_content_epoch = 0;

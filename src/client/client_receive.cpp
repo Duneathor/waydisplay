@@ -377,7 +377,6 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
                 return true;
             }
             state.pending_dirty_rect_count.store(state.pending_dirty_tiles.dirty_tile_count(), std::memory_order_release);
-            state.pending_dirty_epoch = wd_client_stream_ownership_snapshot(&state.stream_ownership).epoch;
             wake_render               = wake_render || dirty_was_empty;
         }
 

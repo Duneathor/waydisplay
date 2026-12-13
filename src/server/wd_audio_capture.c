@@ -17,6 +17,7 @@
 #endif
 
 #if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
+#include <dlfcn.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/utils/defs.h>
@@ -39,13 +40,39 @@ struct wd_audio_capture {
 };
 
 static pthread_once_t wd_audio_pipewire_init_once = PTHREAD_ONCE_INIT;
+static pthread_once_t wd_audio_dbus_once          = PTHREAD_ONCE_INIT;
+static bool           wd_audio_pipewire_initialized;
+static void*          wd_audio_dbus;
 
 static void wd_audio_pipewire_init(void) {
     pw_init(NULL, NULL);
-    /* The PipeWire runtime is process-wide, shared by all capture instances. */
-    if (atexit(pw_deinit) != 0)
+    wd_audio_pipewire_initialized = true;
+}
+
+static void wd_audio_retain_dbus(void) {
+    /* The last stream can unload the D-Bus plugin even during failed
+     * initialization. Never load libdbus on systems that did not use it. */
+    wd_audio_dbus = dlopen("libdbus-1.so.3", RTLD_NOLOAD | RTLD_NOW);
+}
+
+void wd_audio_capture_shutdown_process(void) {
+    if (wd_audio_pipewire_initialized)
     {
-        WD_LOG_WARN("could not register PipeWire shutdown");
+        pw_deinit();
+        wd_audio_pipewire_initialized = false;
+    }
+    if (wd_audio_dbus)
+    {
+        void* symbol = dlsym(wd_audio_dbus, "dbus_shutdown");
+        if (symbol)
+        {
+            void (*shutdown_bus)(void);
+            _Static_assert(sizeof(shutdown_bus) == sizeof(symbol), "dlsym requires POSIX function pointers");
+            memcpy(&shutdown_bus, &symbol, sizeof(shutdown_bus));
+            shutdown_bus();
+        }
+        dlclose(wd_audio_dbus);
+        wd_audio_dbus = NULL;
     }
 }
 
@@ -166,6 +193,7 @@ static void wd_audio_capture_cleanup(struct wd_audio_capture* capture) {
         pw_thread_loop_lock(capture->loop);
         if (capture->stream)
         {
+            pthread_once(&wd_audio_dbus_once, wd_audio_retain_dbus);
             pw_stream_destroy(capture->stream);
             capture->stream = NULL;
         }

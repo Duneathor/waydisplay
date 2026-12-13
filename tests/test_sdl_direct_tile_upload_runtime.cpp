@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #define CHECK(condition)                                                                                                                   \
@@ -105,6 +106,49 @@ int main() {
     waydisplay::recycle_direct_tile_upload_buffers(state, uploads);
     CHECK(uploads[0].pixels.empty());
     CHECK(state.tile_present_recycled_buffers.size() == 1);
+
+    state.config.tile_width  = 4;
+    state.config.tile_height = 4;
+    state.config.tiles_x     = 1;
+    state.config.tiles_y     = 1;
+    state.config.total_tiles = 1;
+    CHECK(state.pending_dirty_tiles.reset(4, 4, 4, 4));
+    state.remote_content_epoch       = 9;
+    state.pending_present_generation = {7};
+    state.presented_generation       = {0};
+    state.pending_tile_telemetry     = {{1, 9, 7, 100, 41}};
+    CHECK(state.tile_present_queue.push(make_upload(ownership.epoch)) == waydisplay::ClientTilePresentPushResult::Queued);
+    waydisplay::ClientTilePresentation batch;
+    batch.claim(state, false);
+    CHECK(batch.generations.size() == 1 && batch.generations[0].generation == 7);
+    CHECK(batch.telemetry.input_sequence_count == 1 && batch.telemetry.input_sequences[0] == 41);
+    CHECK(waydisplay::upload_completed_tiles_direct(state, texture, batch.uploads, batch.direct_rects));
+
+    // Publish the next completion for this tile before SDL presents the previous one.
+    auto next       = make_upload(ownership.epoch);
+    next.generation = 8;
+    CHECK(state.tile_present_queue.push(std::move(next)) == waydisplay::ClientTilePresentPushResult::Queued);
+    state.pending_present_generation[0] = 8;
+    state.pending_tile_telemetry[0]     = {2, 9, 8, 150, 42};
+    CHECK(SDL_RenderTexture(renderer, texture, nullptr, nullptr));
+    CHECK(SDL_RenderPresent(renderer));
+    batch.finish(state, true);
+    CHECK(state.presented_generation[0] == 7 && state.pending_present_generation[0] == 8);
+    CHECK(state.pending_tile_telemetry[0].input_sequence == 42);
+
+    batch.claim(state, true);
+    CHECK(batch.generations.size() == 1 && batch.generations[0].generation == 8);
+    CHECK(batch.telemetry.input_sequence_count == 1 && batch.telemetry.input_sequences[0] == 42);
+    batch.finish(state, false);
+    CHECK(state.pending_present_generation[0] == 8 && state.presented_generation[0] == 7);
+    CHECK(state.pending_dirty_tiles.mark_rect({1, 1, 2, 2}));
+    batch.claim(state, false);
+    CHECK(batch.dirty_rects.size() == 1 && batch.generations.size() == 1);
+    wd_client_stream_ownership_reset_to_tiles(&state.stream_ownership);
+    batch.finish(state, true);
+    CHECK(state.presented_generation[0] == 7 && state.pending_present_generation[0] == 0);
+    batch.finish(state, false);
+    CHECK(state.pending_present_generation[0] == 0);
 
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);

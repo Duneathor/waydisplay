@@ -20,7 +20,104 @@ void record_atomic_max_local(std::atomic<uint64_t>& value, uint64_t sample) {
     }
 }
 
+void collect_base_tile_ids_for_rects(const wd_server_config_payload& config, const std::vector<ClientDirtyRect>& rects,
+                                     std::vector<uint16_t>& out_tile_ids) {
+    out_tile_ids.clear();
+    if (config.tile_width == 0 || config.tile_height == 0 || config.total_tiles == 0)
+    {
+        return;
+    }
+
+    for (const ClientDirtyRect& rect : rects)
+    {
+        if (rect.w == 0 || rect.h == 0 || rect.x >= config.width || rect.y >= config.height)
+        {
+            continue;
+        }
+        const uint32_t right  = std::min<uint32_t>(config.width, static_cast<uint32_t>(rect.x) + rect.w);
+        const uint32_t bottom = std::min<uint32_t>(config.height, static_cast<uint32_t>(rect.y) + rect.h);
+        const uint32_t bx0    = rect.x / config.tile_width;
+        const uint32_t by0    = rect.y / config.tile_height;
+        const uint32_t bx1    = (right - 1u) / config.tile_width;
+        const uint32_t by1    = (bottom - 1u) / config.tile_height;
+        for (uint32_t by = by0; by <= by1 && by < config.tiles_y; ++by)
+        {
+            for (uint32_t bx = bx0; bx <= bx1 && bx < config.tiles_x; ++bx)
+            {
+                const uint32_t base_id = by * static_cast<uint32_t>(config.tiles_x) + bx;
+                if (base_id < config.total_tiles)
+                {
+                    out_tile_ids.push_back(static_cast<uint16_t>(base_id));
+                }
+            }
+        }
+    }
+}
+
 } // namespace
+
+void ClientTilePresentation::claim(ClientState& state, bool full) {
+    // The receive path holds this lock through queue insertion, generation
+    // publication and telemetry publication. Never hold it across SDL calls.
+    std::lock_guard<std::mutex> content_lock(state.remote_content_mutex);
+    std::scoped_lock locks(state.dirty_rect_mutex, state.tile_present_mutex, state.generation_mutex, state.present_mutex);
+    ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);
+    uploads.clear();
+    dirty_rects.clear();
+    generations.clear();
+    telemetry.clear();
+    state.tile_present_queue.drain(uploads);
+    state.pending_tile_upload_count.store(0, std::memory_order_release);
+    if (ownership.owner != WD_CLIENT_CONTENT_OWNER_TILES)
+    {
+        return;
+    }
+    if (full)
+    {
+        state.pending_dirty_tiles.clear();
+        claim_all_pending_tile_generations(state.pending_present_generation, state.presented_generation, generations);
+    }
+    else
+    {
+        state.pending_dirty_tiles.take_rects(dirty_rects);
+        direct_rects.clear();
+        for (const auto& upload : uploads)
+        {
+            if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership))
+            {
+                direct_rects.push_back(upload.rect);
+            }
+        }
+        direct_rects.insert(direct_rects.end(), dirty_rects.begin(), dirty_rects.end());
+        collect_base_tile_ids_for_rects(state.config, direct_rects, tile_ids);
+        claim_pending_tile_generations(state.pending_present_generation, state.presented_generation, tile_ids, generations);
+    }
+    state.pending_dirty_rect_count.store(0, std::memory_order_release);
+    if (!generations.empty())
+    {
+        claim_tile_present_telemetry(state.pending_tile_telemetry, generations, state.remote_content_epoch, wd_now_ns(), telemetry);
+    }
+}
+
+void ClientTilePresentation::finish(ClientState& state, bool presented) {
+    if (generations.empty())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> content_lock(state.remote_content_mutex);
+    std::scoped_lock locks(state.generation_mutex, state.present_mutex);
+    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner))
+    {
+        return;
+    }
+    if (!presented)
+    {
+        requeue_tile_generation_updates(state.pending_present_generation, generations);
+        return;
+    }
+    commit_tile_generation_updates(state.presented_generation, generations);
+    commit_tile_present_telemetry(state.pending_tile_telemetry, generations, telemetry.content_epoch);
+}
 
 bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture, std::vector<ClientTileUpload>& uploads,
                                    std::vector<ClientDirtyRect>& uploaded_rects) {

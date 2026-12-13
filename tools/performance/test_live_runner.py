@@ -9,6 +9,12 @@ import live_runner
 
 SERVER = """#!/usr/bin/env python3
 import time
+import signal
+import sys
+def stop(*_):
+    print("server stopped", flush=True)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
 print("server ready: tcp=127.0.0.1:5000", flush=True)
 print("perf-workload-ready", flush=True)
 while True:
@@ -18,6 +24,8 @@ while True:
 CLIENT = """#!/usr/bin/env python3
 import sys
 import time
+import signal
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 while True:
     time.sleep(.01)
     if "--security" in sys.argv:
@@ -203,13 +211,48 @@ class LiveRunnerTest(unittest.TestCase):
         self.assertEqual(data["server_reports"][0]["fields"]["encoded_fps"], "12.5")
 
     def test_comparison_requires_matched_workload_and_uses_successes(self):
-        baseline = {"profiles": {"required": {}}, "options": {"duration": 5}, "runs": [
+        build = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
+                 "CMAKE_C_FLAGS": "", "CMAKE_CXX_FLAGS": "", "CMAKE_C_FLAGS_RELEASE": "-O3",
+                 "WAYDISPLAY_ENABLE_SANITIZERS": "OFF", "WAYDISPLAY_INSTRUMENT_IO_URING": "OFF",
+                 "WAYDISPLAY_LOG_LEVEL": "STATS", "WAYDISPLAY_ENABLE_AUDIO": "ON"}
+        baseline = {"schema": 2, "profiles": {"required": {"cmake": build}}, "options": {"duration": 5}, "runs": [
             {"profile": "required", "status": "passed", "remote_present_fps": 10},
             {"profile": "required", "status": "failed", "remote_present_fps": 100}]}
         current = dict(baseline, runs=[{"profile": "required", "status": "passed", "remote_present_fps": 15}])
         self.assertEqual(live_runner.compare_results(current, baseline)[0]["delta"], 5)
         with self.assertRaises(live_runner.RunFailure):
             live_runner.compare_results(dict(current, options={"duration": 6}), baseline)
+
+        for key, value in (("CMAKE_BUILD_TYPE", "Debug"), ("CMAKE_C_COMPILER", "clang"),
+                           ("CMAKE_C_FLAGS_RELEASE", "-O1"), ("WAYDISPLAY_ENABLE_SANITIZERS", "ON"),
+                           ("WAYDISPLAY_INSTRUMENT_IO_URING", "ON"), ("WAYDISPLAY_ENABLE_AUDIO", "OFF")):
+            with self.subTest(setting=key), self.assertRaisesRegex(live_runner.RunFailure, key):
+                live_runner.compare_results(dict(current, profiles={"required": {"cmake": {**build, key: value}}}), baseline)
+        for bad in (dict(baseline, schema=1), dict(baseline, profiles={"required": {}})):
+            with self.assertRaises(live_runner.RunFailure):
+                live_runner.compare_results(current, bad)
+
+    def test_measurement_and_shutdown_failures(self):
+        self.binary("waydisplay-server", SERVER)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        for case, client, scenario, status in (
+            ("shutdown", CLIENT.replace("sys.exit(0)", "sys.exit(23)"), "motion", "failed"),
+            ("idle", CLIENT, "input", "insufficient"),
+            ("unmatched", CLIENT + '        print(f"perf-input: sequence=1 offered_ns={time.monotonic_ns()} queued=1", flush=True)\n',
+             "input", "failed"),
+        ):
+            with self.subTest(case=case):
+                self.binary("waydisplay-client", client)
+                out = self.directory / case
+                with unittest.mock.patch("sys.argv", [
+                    "live_runner", "--plaintext", str(self.directory), "--workload", workload,
+                    "--out", str(out), "--scenario", scenario, "--warmup", "0", "--duration", ".12",
+                    "--input-timeout", ".01", "--startup-timeout", "3", "--repeats", "1",
+                ]):
+                    self.assertEqual(live_runner.main(), 1)
+                run = json.loads((out / "manifest.json").read_text())["runs"][0]
+                self.assertEqual(run["status"], status)
+                self.assertEqual(run["exit_codes"]["client"], 23 if case == "shutdown" else 0)
 
     def test_premature_endpoint_exit_retains_failure(self):
         self.binary("waydisplay-server", SERVER)

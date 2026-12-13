@@ -26,6 +26,12 @@ typedef void (*wd_audio_capture_callback)(void* userdata, const float* samples, 
 bool wd_audio_capture_create(struct wd_audio_capture** out_capture, uint8_t channels, wd_audio_capture_callback callback, void* userdata);
 void wd_audio_capture_destroy(struct wd_audio_capture* capture);
 
+#if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
+/* Standalone server only, once after all workers and captures have stopped.
+ * No further capture creation is permitted after process shutdown. */
+void wd_audio_capture_shutdown_process(void);
+#endif
+
 /* Enable or disable delivery to callback. The PipeWire sink itself remains
  * connected and consumes audio while delivery is disabled. */
 bool wd_audio_capture_start(struct wd_audio_capture* capture);

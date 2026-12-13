@@ -8,8 +8,7 @@
 #include "wd_server_cli.h"
 
 #if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
-#include <dlfcn.h>
-#include <string.h>
+#include "wd_audio_capture.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,35 +79,18 @@ int main(int argc, char** argv) {
         .video_encoder_backend           = options.video_encoder_backend,
         .tile_compression_benchmark_mode = (uint8_t)WD_SERVER_TILE_COMPRESSION_BENCHMARK_MODE_DEFAULT,
     };
-    struct wd_server* server = wd_server_create(&config);
-    if (!server)
+    struct wd_server* server      = wd_server_create(&config);
+    const bool        initialized = server != NULL;
+    const int         rc          = initialized ? wd_server_run(server) : 1;
+    wd_server_free(server);
+#if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
+    wd_audio_capture_shutdown_process();
+#endif
+    if (!initialized)
     {
         fprintf(stderr, "WayDisplay: server initialization failed; use -v for diagnostics.\n");
         return 1;
     }
-
-    const int rc = wd_server_run(server);
-#if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
-    /* PipeWire can unload its D-Bus plugin when the last stream is destroyed.
-     * Keep an already loaded libdbus alive until all server threads have
-     * stopped. Only the standalone executable owns process-wide shutdown. */
-    void* dbus = dlopen("libdbus-1.so.3", RTLD_NOLOAD | RTLD_NOW);
-#endif
-    wd_server_free(server);
-#if WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE
-    if (dbus)
-    {
-        void* symbol = dlsym(dbus, "dbus_shutdown");
-        if (symbol)
-        {
-            void (*shutdown_bus)(void);
-            _Static_assert(sizeof(shutdown_bus) == sizeof(symbol), "dlsym requires POSIX function pointers");
-            memcpy(&shutdown_bus, &symbol, sizeof(shutdown_bus));
-            shutdown_bus();
-        }
-        dlclose(dbus);
-    }
-#endif
     if (rc == 0)
     {
         wd_log_status("server stopped");

@@ -12,9 +12,14 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 ## Automated checks
 
 ```sh
+ctest --test-dir build-tests-full --output-on-failure -R 'async_udp|udp_receive_fallback|async_sender_shutdown'
 ctest --test-dir build-tests-full --output-on-failure -L security
 ctest --test-dir build-tests-full --output-on-failure -R 'video_(encoder|decoder|resize_roundtrip|codec_roundtrip)|xwayland'
 ```
+
+Run `ctest --test-dir build-tests-asan-ubsan -R server_startup_shutdown --output-on-failure` with the wlroots server, PipeWire, Opus and error logging enabled. The test selects a missing PipeWire remote and unsets the Wayland runtime directory in the child. It expects an initialization error before listener startup and rejects sanitizer diagnostics even if the exit code matches. Use the normal PipeWire client configuration and SPA plugins to exercise D-Bus plugin teardown. Missing plugins can cause capture to fail earlier. Check a successful audio session separately with the [live runner](security/performance-live.md).
+
+The UDP ownership test first uses the available sender backend. It then forces syscall fallback in the test executable and injects one send error at a time. Loopback receives verify retry order, packet boundaries and absence of duplicates. The queue test blocks automatic reaping at capacity, frees one slot and aborts the remaining sends. These checks cover fallback behavior even on io_uring hosts. Native ring performance and physical network congestion require separate measurements.
 
 The security suite covers local provisioning, TLS and pin checks, authentication, channel binding, replay and key rotation, and simulated loss. Real desktop and NIC tests are separate. Use the `tests-asan-ubsan`, `tests-tsan`, and `tests-coverage` presets for sanitizer and coverage builds.
 

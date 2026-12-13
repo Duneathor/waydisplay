@@ -1135,6 +1135,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         LABELS "unit;network;io_uring;ownership"
         TIMEOUT 10
     )
+    target_link_options(waydisplay_test_async_udp_owned_payload PRIVATE -Wl,--wrap=io_uring_queue_init -Wl,--wrap=sendmsg)
 
     waydisplay_add_test(
         NAME waydisplay.async_sender_shutdown
@@ -1310,6 +1311,17 @@ if(WAYDISPLAY_BUILD_TESTS)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xdg_configure_guard.py
             )
             set_tests_properties(waydisplay.xdg_configure_guards PROPERTIES LABELS "wayland;wlroots;xdg;regression")
+        endif()
+        if(WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE AND WAYDISPLAY_HAVE_OPUS_AUDIO AND NOT WAYDISPLAY_LOG_LEVEL STREQUAL "OFF")
+            add_test(
+                NAME waydisplay.server_startup_shutdown
+                COMMAND ${CMAKE_COMMAND} "-DSERVER=$<TARGET_FILE:waydisplay_server_wlroots>"
+                        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_server_startup_shutdown.cmake
+            )
+            set_tests_properties(waydisplay.server_startup_shutdown PROPERTIES
+                LABELS "audio;wlroots;lifecycle;regression"
+                TIMEOUT 20
+            )
         endif()
         waydisplay_add_test(
             NAME waydisplay.wlroots_scene_graph

@@ -983,40 +983,6 @@ void free_cached_cursors() {
      */
 }
 
-void collect_base_tile_ids_for_rects(const wd_server_config_payload& config, const std::vector<ClientDirtyRect>& rects,
-                                     std::vector<uint16_t>& out_tile_ids) {
-    out_tile_ids.clear();
-    if (config.tile_width == 0 || config.tile_height == 0 || config.total_tiles == 0)
-    {
-        return;
-    }
-
-    for (const ClientDirtyRect& rect : rects)
-    {
-        if (rect.w == 0 || rect.h == 0 || rect.x >= config.width || rect.y >= config.height)
-        {
-            continue;
-        }
-        const uint32_t right  = std::min<uint32_t>(config.width, static_cast<uint32_t>(rect.x) + rect.w);
-        const uint32_t bottom = std::min<uint32_t>(config.height, static_cast<uint32_t>(rect.y) + rect.h);
-        const uint32_t bx0    = rect.x / config.tile_width;
-        const uint32_t by0    = rect.y / config.tile_height;
-        const uint32_t bx1    = (right - 1u) / config.tile_width;
-        const uint32_t by1    = (bottom - 1u) / config.tile_height;
-        for (uint32_t by = by0; by <= by1 && by < config.tiles_y; ++by)
-        {
-            for (uint32_t bx = bx0; bx <= bx1 && bx < config.tiles_x; ++bx)
-            {
-                const uint32_t base_id = by * static_cast<uint32_t>(config.tiles_x) + bx;
-                if (base_id < config.total_tiles)
-                {
-                    out_tile_ids.push_back(static_cast<uint16_t>(base_id));
-                }
-            }
-        }
-    }
-}
-
 uint16_t sdl_button_to_linux_button(uint8_t button) {
     switch (button)
     {
@@ -1275,7 +1241,6 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
         state.framebuffer          = std::move(new_framebuffer);
         state.pending_dirty_tiles  = std::move(new_dirty_tiles);
         state.pending_dirty_rect_count.store(0, std::memory_order_release);
-        state.pending_dirty_epoch = 0;
         {
             std::lock_guard<std::mutex> upload_lock(state.tile_present_mutex);
             state.tile_present_queue.clear();
@@ -2405,12 +2370,7 @@ int run_sdl_viewer(ClientState& state) {
     uint64_t                                pending_resize_since_ns   = 0;
     uint64_t                                last_present_ns           = 0;
     ContextMenu                             context_menu;
-    ClientPresentTelemetryBatch             tile_telemetry_batch;
-    std::vector<ClientDirtyRect>            dirty_rects;
-    std::vector<ClientTileUpload>           direct_tile_uploads;
-    std::vector<ClientDirtyRect>            direct_tile_rects;
-    std::vector<uint16_t>                   dirty_tile_ids;
-    std::vector<ClientTileGenerationUpdate> tile_generation_updates;
+    ClientTilePresentation                  tiles;
     ClientVideoFrameBuffer                  video_upload_frame;
     std::vector<uint32_t>                   tile_upload_pixels;
     std::vector<StagedTextureRect>          staged_texture_rects;
@@ -2561,13 +2521,14 @@ int run_sdl_viewer(ClientState& state) {
             SDL_Texture*   active_texture_before_upload = active_texture;
 
             VideoPresentInfo video_present;
-            tile_generation_updates.clear();
+            tiles.generations.clear();
+            tiles.telemetry.clear();
             struct wd_client_content_ownership_snapshot uploaded_ownership{};
             bool                                        content_texture_updated = false;
             bool                                        upload_has_ownership    = false;
             if (texture_needs_full_upload || remote_frame_dirty)
             {
-                dirty_rects.clear();
+                tiles.dirty_rects.clear();
                 VideoTextureUploadResult video_result = VideoTextureUploadResult::NoFrame;
                 if (state.pending_video_frame_dirty.load(std::memory_order_acquire))
                 {
@@ -2620,41 +2581,24 @@ int run_sdl_viewer(ClientState& state) {
                         pending_surface_tile_ready && (!video_result_stale || ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES);
 
                     bool direct_tile_updated = false;
-                    direct_tile_uploads.clear();
-                    direct_tile_rects.clear();
                     if (allow_tile_upload)
                     {
-                        {
-                            std::lock_guard<std::mutex> upload_lock(state.tile_present_mutex);
-                            state.tile_present_queue.drain(direct_tile_uploads);
-                            state.pending_tile_upload_count.store(0, std::memory_order_release);
-                        }
-                        const bool direct_upload_ok = upload_completed_tiles_direct(state, texture, direct_tile_uploads, direct_tile_rects);
-                        recycle_direct_tile_upload_buffers(state, direct_tile_uploads);
+                        tiles.claim(state, texture_needs_full_upload || stale_video_needs_tile_restore);
+                        uploaded_ownership   = tiles.ownership;
+                        upload_has_ownership = true;
+                        const bool direct_upload_ok = upload_completed_tiles_direct(state, texture, tiles.uploads, tiles.direct_rects);
+                        recycle_direct_tile_upload_buffers(state, tiles.uploads);
                         if (!direct_upload_ok)
                         {
+                            tiles.finish(state, false);
                             WD_LOG_ERROR("failed to upload completed tile directly: %s", SDL_GetError());
                             state.session.running.store(false, std::memory_order_relaxed);
                             break;
                         }
-                        direct_tile_updated = !direct_tile_rects.empty();
-                        if (direct_tile_updated)
-                        {
-                            uploaded_ownership   = wd_client_stream_ownership_snapshot(&state.stream_ownership);
-                            upload_has_ownership = true;
-                        }
+                        direct_tile_updated = !tiles.direct_rects.empty();
                     }
 
-                    if (allow_tile_upload && !texture_needs_full_upload && !stale_video_needs_tile_restore)
-                    {
-                        std::lock_guard<std::mutex> dirty_lock(state.dirty_rect_mutex);
-                        state.pending_dirty_tiles.take_rects(dirty_rects);
-                        state.pending_dirty_rect_count.store(0, std::memory_order_release);
-                        uploaded_ownership       = wd_client_stream_ownership_snapshot(&state.stream_ownership);
-                        uploaded_ownership.epoch = state.pending_dirty_epoch;
-                        upload_has_ownership     = true;
-                    }
-
+                    const auto& dirty_rects = tiles.dirty_rects;
                     const uint64_t                        source_dirty_rect_count = dirty_rects.size();
                     const ClientRemoteTilePresentDecision tile_present_decision =
                         client_remote_tile_present_decide(remote_frame_dirty, direct_tile_updated, texture_needs_full_upload,
@@ -2674,7 +2618,8 @@ int run_sdl_viewer(ClientState& state) {
                     const bool cost_selected_full = !texture_needs_full_upload && !stale_video_needs_tile_restore &&
                                                     source_dirty_rect_count != 0 && upload_plan.mode == DirtyTextureUploadMode::Full;
                     const bool upload_full =
-                        allow_tile_upload && (texture_needs_full_upload || stale_video_needs_tile_restore || cost_selected_full);
+                        allow_tile_upload && tiles.ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES &&
+                        (texture_needs_full_upload || stale_video_needs_tile_restore || cost_selected_full);
                     if (source_dirty_rect_count != 0)
                     {
                         state.stats.sdl_texture_grid_rects.fetch_add(source_dirty_rect_count, std::memory_order_relaxed);
@@ -2689,42 +2634,9 @@ int run_sdl_viewer(ClientState& state) {
                         }
                     }
 
-                    if (upload_full)
-                    {
-                        uploaded_ownership   = wd_client_stream_ownership_snapshot(&state.stream_ownership);
-                        upload_has_ownership = true;
-                    }
-
-                    // Each claim consumes pending generations and replaces the output.
-                    // Claim once for the entire presentation, including direct uploads.
-                    if (direct_tile_updated || upload_full || source_dirty_rect_count != 0)
-                    {
-                        if (!upload_full)
-                        {
-                            direct_tile_rects.insert(direct_tile_rects.end(), dirty_rects.begin(), dirty_rects.end());
-                            collect_base_tile_ids_for_rects(state.config, direct_tile_rects, dirty_tile_ids);
-                        }
-                        std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                        if (upload_full)
-                        {
-                            claim_all_pending_tile_generations(state.pending_present_generation, state.presented_generation,
-                                                               tile_generation_updates);
-                        }
-                        else
-                        {
-                            claim_pending_tile_generations(state.pending_present_generation, state.presented_generation, dirty_tile_ids,
-                                                           tile_generation_updates);
-                        }
-                    }
-
                     bool tile_texture_updated = direct_tile_updated;
                     if (upload_full)
                     {
-                        {
-                            std::lock_guard<std::mutex> dirty_lock(state.dirty_rect_mutex);
-                            state.pending_dirty_tiles.clear();
-                            state.pending_dirty_rect_count.store(0, std::memory_order_release);
-                        }
                         tile_texture_updated =
                             upload_full_texture(state, texture, frame_width, frame_height, tile_upload_pixels, texture_upload_costs);
                     }
@@ -2737,8 +2649,7 @@ int run_sdl_viewer(ClientState& state) {
 
                     if ((upload_full || source_dirty_rect_count != 0) && !tile_texture_updated)
                     {
-                        std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                        requeue_tile_generation_updates(state.pending_present_generation, tile_generation_updates);
+                        tiles.finish(state, false);
                         WD_LOG_ERROR("failed to update SDL tile texture: %s", SDL_GetError());
                         state.session.running.store(false, std::memory_order_relaxed);
                         break;
@@ -2758,12 +2669,7 @@ int run_sdl_viewer(ClientState& state) {
             {
                 upload_stale                                              = true;
                 const struct wd_client_content_ownership_snapshot current = wd_client_stream_ownership_snapshot(&state.stream_ownership);
-                if (!tile_generation_updates.empty() && current.owner == WD_CLIENT_CONTENT_OWNER_TILES)
-                {
-                    std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                    requeue_tile_generation_updates(state.pending_present_generation, tile_generation_updates);
-                }
-                tile_generation_updates.clear();
+                // The next epoch owns its own pending generations.
                 remote_texture_updated = false;
                 video_present.valid    = false;
                 active_texture         = fallback_texture ? fallback_texture : active_texture_before_upload;
@@ -2777,26 +2683,10 @@ int run_sdl_viewer(ClientState& state) {
             const bool should_present = !upload_stale && (local_frame_dirty || remote_texture_updated);
             if (should_present)
             {
-                tile_telemetry_batch.clear();
-                if (remote_texture_updated && !tile_generation_updates.empty())
-                {
-                    uint64_t content_epoch = 0;
-                    {
-                        std::lock_guard<std::mutex> content_lock(state.remote_content_mutex);
-                        content_epoch = state.remote_content_epoch;
-                    }
-                    std::lock_guard<std::mutex> present_lock(state.present_mutex);
-                    claim_tile_present_telemetry(state.pending_tile_telemetry, tile_generation_updates, content_epoch, wd_now_ns(),
-                                                 tile_telemetry_batch);
-                }
                 if (!present_sdl_frame(state, renderer, active_texture, context_menu, remote_texture_updated, video_present,
-                                       tile_telemetry_batch, last_present_ns))
+                                       tiles.telemetry, last_present_ns))
                 {
-                    if (!tile_generation_updates.empty())
-                    {
-                        std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                        requeue_tile_generation_updates(state.pending_present_generation, tile_generation_updates);
-                    }
+                    tiles.finish(state, false);
                     state.session.running.store(false, std::memory_order_relaxed);
                     break;
                 }
@@ -2809,19 +2699,7 @@ int run_sdl_viewer(ClientState& state) {
                     fallback_texture = nullptr;
                 }
 
-                if (!tile_generation_updates.empty())
-                {
-                    {
-                        std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                        commit_tile_generation_updates(state.presented_generation, tile_generation_updates);
-                    }
-                    if (!tile_telemetry_batch.empty())
-                    {
-                        std::lock_guard<std::mutex> present_lock(state.present_mutex);
-                        commit_tile_present_telemetry(state.pending_tile_telemetry, tile_generation_updates,
-                                                      tile_telemetry_batch.content_epoch);
-                    }
-                }
+                tiles.finish(state, true);
                 frame_dirty = false;
                 if (content_texture_updated && !upload_stale)
                 {

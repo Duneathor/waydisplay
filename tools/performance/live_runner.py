@@ -302,6 +302,8 @@ def write_intervals(directory, client, server, start_ns, end_ns, server_start, s
 
 
 def compare_results(current, baseline):
+    if current.get("schema") != 2 or baseline.get("schema") != 2:
+        raise RunFailure("comparison requires schema 2 manifests with validated shutdown and build settings")
     for key in ("workload", "cpu_model", "cpu_affinity", "input_driver_sha256"):
         if current.get(key) != baseline.get(key):
             raise RunFailure(f"comparison mismatch in {key}")
@@ -311,6 +313,19 @@ def compare_results(current, baseline):
             raise RunFailure(f"comparison mismatch in {key}")
     rows = []
     for profile in current["profiles"]:
+        builds = [report["profiles"].get(profile, {}).get("cmake", {}) for report in (baseline, current)]
+        required = {"CMAKE_BUILD_TYPE", "CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
+                    "WAYDISPLAY_ENABLE_SANITIZERS", "WAYDISPLAY_INSTRUMENT_IO_URING", "WAYDISPLAY_LOG_LEVEL"}
+        for build in builds:
+            if not build.get("CMAKE_BUILD_TYPE") or not required.issubset(build):
+                raise RunFailure(f"missing build metadata for {profile}")
+        config = builds[1]["CMAKE_BUILD_TYPE"].upper()
+        settings = required | {key for build in builds for key in build if key.startswith("WAYDISPLAY_ENABLE_")}
+        for flags in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS", "CMAKE_EXE_LINKER_FLAGS"):
+            settings.update((flags, f"{flags}_{config}"))
+        for key in sorted(settings):
+            if builds[0].get(key) != builds[1].get(key):
+                raise RunFailure(f"comparison mismatch in {profile} {key}")
         groups = [[r for r in report["runs"] if r["profile"] == profile and r["status"] == "passed"]
                   for report in (baseline, current)]
         if not all(groups):
@@ -477,11 +492,16 @@ def measure_session(args, spec, profile, directory, run, env, password):
             if failures and sys.exc_info()[0] is None:
                 raise RunFailure("\n".join(failures))
 
-    if args.interactive or args.reconnect or args.provision_security or args.audio or args.diagnostics != "off":
-        if any(run["exit_codes"].values()) or "server stopped" not in server.log.read_text(errors="replace"):
-            raise RunFailure("unclean endpoint shutdown")
-        if server.workload_pid and Path(f"/proc/{server.workload_pid}").exists():
-            raise RunFailure("workload still present after shutdown")
+    if any(run["exit_codes"].values()) or "server stopped" not in server.log.read_text(errors="replace"):
+        raise RunFailure(f"unclean endpoint shutdown {run['exit_codes']}")
+    if server.workload_pid and Path(f"/proc/{server.workload_pid}").exists():
+        raise RunFailure("workload still present after shutdown")
+    if args.scenario == "input":
+        if not run["inputs_offered"]:
+            run["status"] = "insufficient"
+            raise RunFailure("no input offered during measurement")
+        if not run["remote_presents"] or not run["inputs_correlated"]:
+            raise RunFailure("input measurement requires a remote frame and a correlated presentation")
     run["status"] = "passed"
 
 
@@ -583,7 +603,7 @@ def profiles(args):
         options = {}
         if cache.is_file():
             for line in cache.read_text(errors="replace").splitlines():
-                if re.match(r"^(WAYDISPLAY_[A-Z0-9_]+|CMAKE_(BUILD_TYPE|C_COMPILER|CXX_COMPILER|C_FLAGS|CXX_FLAGS)):", line):
+                if re.match(r"^(WAYDISPLAY_[A-Z0-9_]+|CMAKE_(BUILD_TYPE|C_COMPILER|CXX_COMPILER|(?:C|CXX|EXE_LINKER)_FLAGS(?:_[A-Z0-9_]+)?)):", line):
                     key, value = line.split("=", 1)
                     options[key.split(":", 1)[0]] = value
         if args.diagnostics != "off":
@@ -612,7 +632,7 @@ def main():
         specs, workload = profiles(args)
         args.out.mkdir(mode=0o700, parents=True)
         manifest = {
-            "schema": 1, "kernel": platform.uname()._asdict(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
+            "schema": 2, "kernel": platform.uname()._asdict(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
             "cpu_model": next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                                if line.startswith("model name")), platform.machine()),
             "options": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()},
@@ -633,8 +653,9 @@ def main():
                 try:
                     run_profile(args, specs[profile], profile, directory, run)
                 except (OSError, RunFailure, subprocess.SubprocessError, KeyboardInterrupt) as exc:
-                    run.update(status="interrupted" if isinstance(exc, KeyboardInterrupt) else "failed",
-                               error=str(exc))
+                    if run["status"] == "running":
+                        run["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+                    run["error"] = str(exc)
                     raise
                 finally:
                     save_results(args.out, manifest)

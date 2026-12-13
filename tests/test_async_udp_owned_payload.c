@@ -1,8 +1,10 @@
 #include "waydisplay/wd_buffer.h"
+#include "waydisplay/wd_config.h"
 #include "wd_async_udp.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <liburing.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,6 +23,30 @@
             return false;                                                                                                                  \
         }                                                                                                                                  \
     } while (0)
+
+// Keep the normal backend for the ownership tests. Force fallback only for
+// the final group so it also runs on machines with working io_uring.
+static bool force_fallback;
+static int  next_send_error;
+
+int     __wrap_io_uring_queue_init(unsigned entries, struct io_uring* ring, unsigned flags);
+ssize_t __wrap_sendmsg(int fd, const struct msghdr* msg, int flags);
+int     __real_io_uring_queue_init(unsigned entries, struct io_uring* ring, unsigned flags);
+ssize_t __real_sendmsg(int fd, const struct msghdr* msg, int flags);
+
+int __wrap_io_uring_queue_init(unsigned entries, struct io_uring* ring, unsigned flags) {
+    return force_fallback ? -EPERM : __real_io_uring_queue_init(entries, ring, flags);
+}
+
+ssize_t __wrap_sendmsg(int fd, const struct msghdr* msg, int flags) {
+    if (next_send_error)
+    {
+        errno           = next_send_error;
+        next_send_error = 0;
+        return -1;
+    }
+    return __real_sendmsg(fd, msg, flags);
+}
 
 struct release_probe {
     unsigned calls;
@@ -167,11 +193,7 @@ static enum wd_async_udp_send_status fill_payload(void* user_data, uint8_t* outp
 static bool test_fallback_burst(void) {
     struct wd_async_udp_sender* sender = NULL;
     CHECK(wd_async_udp_sender_create(&sender, 8));
-    if (wd_async_udp_sender_ring_active(sender))
-    {
-        wd_async_udp_sender_destroy(sender);
-        return true;
-    }
+    CHECK(!wd_async_udp_sender_ring_active(sender));
 
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
@@ -203,6 +225,130 @@ static bool test_fallback_burst(void) {
     CHECK(sent.calls == 40 && sent.success);
     CHECK(wd_async_udp_sender_pending_bytes(sender) == 0);
     wd_async_udp_sender_destroy(sender);
+    close(tx);
+    close(rx);
+    return true;
+}
+
+static bool test_fallback_retry_and_failure(void) {
+    struct wd_async_udp_sender* sender = NULL;
+    CHECK(wd_async_udp_sender_create(&sender, WD_ASYNC_MIN_RING_ENTRIES));
+    CHECK(!wd_async_udp_sender_ring_active(sender));
+    const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    CHECK(tx >= 0);
+    int                rx = -1;
+    struct sockaddr_in destination;
+    CHECK(configure_receiver(&rx, &destination));
+
+    struct completion_probe done[4] = {0};
+    struct release_probe    release = {0};
+    struct wd_buffer*       owner   = make_owner(4, &release);
+    CHECK(owner != NULL);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, NULL, 0, owner, i, 1, complete, &done[i]) ==
+              WD_ASYNC_UDP_SEND_QUEUED);
+        if (i == 0)
+        {
+            CHECK(wd_async_udp_sender_flush(sender));
+        }
+    }
+    wd_buffer_release(owner);
+
+    // The first datagram is sent but unreaped. Retry the second through
+    // both entry points without resending the first or losing the tail.
+    next_send_error = EAGAIN;
+    CHECK(!wd_async_udp_sender_flush(sender));
+    CHECK(wd_async_udp_sender_pending_packets(sender) == 4 && wd_async_udp_sender_pending_bytes(sender) == 4);
+    CHECK(done[0].calls == 0 && done[1].calls == 0 && release.calls == 0);
+    next_send_error = EINTR;
+    wd_async_udp_sender_reap_up_to(sender, 2);
+    CHECK(next_send_error == 0);
+    CHECK(done[0].calls == 1 && done[0].success && done[1].calls == 0);
+    CHECK(wd_async_udp_sender_pending_packets(sender) == 3 && wd_async_udp_sender_failed(sender) == 0);
+    wd_async_udp_sender_reap_up_to(sender, 1);
+    CHECK(done[1].calls == 1 && done[1].success && done[2].calls == 0);
+
+    // A terminal error consumes only its own packet. Repeated flushes
+    // must neither replay that packet nor duplicate the successful tail.
+    next_send_error = EMSGSIZE;
+    CHECK(wd_async_udp_sender_flush(sender));
+    CHECK(wd_async_udp_sender_flush(sender));
+    CHECK(done[2].calls == 0 && done[3].calls == 0 && release.calls == 0);
+    CHECK(wd_async_udp_sender_drain(sender));
+    CHECK(done[2].calls == 1 && !done[2].success && done[3].calls == 1 && done[3].success);
+    CHECK(wd_async_udp_sender_completed(sender) == 3 && wd_async_udp_sender_failed(sender) == 1);
+    CHECK(wd_async_udp_sender_pending_packets(sender) == 0 && wd_async_udp_sender_pending_bytes(sender) == 0);
+    CHECK(release.calls == 1);
+
+    // make_owner fills each byte with offset * 29 + 3. Offset 2 failed.
+    const uint8_t expected[] = {3, 32, 90};
+    uint8_t       packet[2];
+    for (size_t i = 0; i < sizeof(expected); ++i)
+    {
+        CHECK(recv(rx, packet, sizeof(packet), 0) == 1 && packet[0] == expected[i]);
+    }
+    CHECK(recv(rx, packet, sizeof(packet), MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    wd_async_udp_sender_destroy(sender);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        CHECK(done[i].calls == 1);
+    }
+    close(tx);
+    close(rx);
+    return true;
+}
+
+static bool test_fallback_saturation(void) {
+    struct wd_async_udp_sender* sender = NULL;
+    CHECK(wd_async_udp_sender_create(&sender, WD_ASYNC_MIN_RING_ENTRIES));
+    CHECK(!wd_async_udp_sender_ring_active(sender));
+    const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    CHECK(tx >= 0);
+    int                rx = -1;
+    struct sockaddr_in destination;
+    CHECK(configure_receiver(&rx, &destination));
+
+    enum { limit = WD_SERVER_ASYNC_UDP_PENDING_MIN_PACKETS };
+    struct completion_probe done[limit + 1] = {0};
+    struct release_probe    release         = {0};
+    struct wd_buffer*       owner           = make_owner(8, &release);
+    CHECK(owner != NULL);
+    for (unsigned i = 0; i < limit; ++i)
+    {
+        CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, NULL, 0, owner, 0, 8, complete, &done[i]) ==
+              WD_ASYNC_UDP_SEND_QUEUED);
+    }
+
+    // The capacity check tries to reap before rejecting the new packet.
+    struct release_probe rejected = {0};
+    struct wd_buffer*    extra    = make_owner(8, &rejected);
+    CHECK(extra != NULL);
+    next_send_error = EAGAIN;
+    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, NULL, 0, extra, 0, 8, complete, &done[limit]) ==
+          WD_ASYNC_UDP_SEND_SATURATED);
+    CHECK(next_send_error == 0 && wd_async_udp_sender_saturation_count(sender) == 1);
+    wd_buffer_release(extra);
+    CHECK(rejected.calls == 1 && done[limit].calls == 0);
+    CHECK(wd_async_udp_sender_queued(sender) == limit && wd_async_udp_sender_pending_packets(sender) == limit);
+    CHECK(wd_async_udp_sender_pending_bytes(sender) == limit * 8u && wd_async_udp_sender_failed(sender) == 0);
+
+    wd_async_udp_sender_reap_up_to(sender, 1);
+    CHECK(done[0].calls == 1 && done[0].success && wd_async_udp_sender_pending_bytes(sender) == (limit - 1u) * 8u);
+    CHECK(wd_async_udp_send_packet_owned(sender, tx, &destination, NULL, 0, owner, 0, 8, complete, &done[limit]) ==
+          WD_ASYNC_UDP_SEND_QUEUED);
+    wd_buffer_release(owner);
+    CHECK(release.calls == 0 && wd_async_udp_sender_pending_packets(sender) == limit);
+    CHECK(wd_async_udp_sender_queued(sender) == limit + 1u && wd_async_udp_sender_completed(sender) == 1);
+    wd_async_udp_sender_abort(sender);
+    CHECK(release.calls == 1 && done[0].calls == 1);
+    for (unsigned i = 1; i <= limit; ++i)
+    {
+        CHECK(done[i].calls == 1 && !done[i].success);
+    }
+    uint8_t packet[8];
+    CHECK(recv(rx, packet, sizeof(packet), 0) == 8);
+    CHECK(recv(rx, packet, sizeof(packet), MSG_DONTWAIT) == -1 && errno == EAGAIN);
     close(tx);
     close(rx);
     return true;
@@ -252,8 +398,12 @@ int main(void) {
     }
     wd_async_udp_sender_destroy(probe);
 
-    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner() || !test_generated_payload_and_abort() ||
-        !test_fallback_burst())
+    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner() || !test_generated_payload_and_abort())
+    {
+        return 1;
+    }
+    force_fallback = true;
+    if (!test_fallback_burst() || !test_fallback_retry_and_failure() || !test_fallback_saturation())
     {
         return 1;
     }

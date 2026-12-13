@@ -1276,13 +1276,12 @@ void discard_pending_video_frame(ClientState& state) {
     bool wake_render = false;
     {
         std::scoped_lock dirty_video_lock(state.dirty_rect_mutex, state.video_frame_mutex);
-        const uint64_t   tile_epoch = wd_client_stream_ownership_end_video_stream(&state.stream_ownership);
+        wd_client_stream_ownership_end_video_stream(&state.stream_ownership);
         state.video_present_queue.clear();
         state.pending_video_frame_dirty.store(false, std::memory_order_release);
         if (state.pending_dirty_tiles.dirty_tile_count() != 0)
         {
-            state.pending_dirty_epoch = tile_epoch;
-            wake_render               = true;
+            wake_render = true;
         }
     }
     if (wake_render)
@@ -1480,7 +1479,6 @@ bool publish_decoded_video_frame(ClientState& state, ClientVideoDecoder* decoder
         state.pending_dirty_tiles.clear();
         state.pending_dirty_rect_count.store(0, std::memory_order_release);
         std::fill(state.pending_present_generation.begin(), state.pending_present_generation.end(), 0);
-        state.pending_dirty_epoch = ownership.epoch;
         state.pending_video_frame_dirty.store(true, std::memory_order_release);
     }
 

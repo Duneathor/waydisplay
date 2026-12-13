@@ -20,10 +20,14 @@ void reset_pending_content_locked(ClientState& state, enum wd_client_content_own
     /* A remote content-epoch advance invalidates any upload already in
      * progress even when ownership remains on the same transport. Ordinary
      * video frames do not change this local ownership epoch. */
-    const uint64_t local_epoch = owner == WD_CLIENT_CONTENT_OWNER_VIDEO
-                                     ? wd_client_stream_ownership_reset_to_video(&state.stream_ownership)
-                                     : wd_client_stream_ownership_reset_to_tiles(&state.stream_ownership);
-    state.pending_dirty_epoch  = local_epoch;
+    if (owner == WD_CLIENT_CONTENT_OWNER_VIDEO)
+    {
+        wd_client_stream_ownership_reset_to_video(&state.stream_ownership);
+    }
+    else
+    {
+        wd_client_stream_ownership_reset_to_tiles(&state.stream_ownership);
+    }
 }
 
 void reset_present_telemetry(ClientState& state) {
