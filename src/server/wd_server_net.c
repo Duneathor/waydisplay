@@ -38,6 +38,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <xf86drm.h>
 
 static const char* wd_video_mode_name(uint8_t mode) {
     switch (mode)
@@ -409,7 +410,6 @@ static void wd_set_socket_timeout_ms(int fd, int optname, long timeout_ms) {
 static void wd_configure_accepted_tcp_socket(int tcp_fd) {
     int yes = 1;
 
-    (void)setsockopt(tcp_fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
     (void)setsockopt(tcp_fd, SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof(yes));
 
     wd_set_socket_timeout_ms(tcp_fd, SO_RCVTIMEO, WD_TCP_HANDSHAKE_TIMEOUT_MS);
@@ -696,6 +696,17 @@ bool wd_net_init(struct wd_server* server, uint16_t tcp_port, struct in_addr lis
     if (!wd_video_encoder_create(&net->video_encoder, server->video_encoder_backend))
     {
         net->video_encoder = NULL;
+    }
+    else
+    {
+        const int renderer_fd = wlr_renderer_get_drm_fd(server->renderer);
+        char* render_node = renderer_fd >= 0 ? drmGetRenderDeviceNameFromFd(renderer_fd) : NULL;
+        if (render_node)
+        {
+            wd_video_encoder_set_render_node(net->video_encoder, render_node);
+            WD_LOG_DEBUG("video encoder renderer render node: %s", render_node);
+            free(render_node);
+        }
     }
     if (!wd_audio_stream_create(&net->audio_stream))
     {

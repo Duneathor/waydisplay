@@ -10,6 +10,14 @@ void wd_stream_controller_tick(struct wd_server* server) {
     struct wd_net_state* net = &server->net;
     pthread_mutex_lock(&net->lock);
 
+    if (server->performance_trace && net->stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY &&
+        net->stream_policy.video_recovery_class == WD_VIDEO_RECOVERY_PLANNED && net->stream_policy.tile_recovery_refresh_sent)
+    {
+        wd_log_status("perf-recovery: expected=%llu presented=%llu reports=%llu",
+                      (unsigned long long)net->stream_policy.tile_recovery_content_epoch,
+                      (unsigned long long)net->stats.client_tile_content_epoch_presented,
+                      (unsigned long long)net->stats.client_stats_rx);
+    }
     const bool video_owned_before = wd_stream_mode_video_owns_display(net->stream_policy.stream_mode);
     wd_stream_policy_update_health_locked(&net->stream_policy, &net->stats);
     const bool video_runtime_available = net->video_stream_negotiated && net->video_worker != NULL;

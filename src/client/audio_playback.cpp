@@ -21,6 +21,7 @@
 namespace waydisplay {
 
 struct ClientAudioPlayback {
+    bool                  performance_trace = false;
     std::mutex            mutex;
     SDL_AudioStream*      stream    = nullptr;
     SDL_AudioDeviceID     device_id = 0;
@@ -327,12 +328,16 @@ bool clear_for_discontinuity_locked(ClientAudioPlayback* playback) {
 
 } // namespace
 
-bool client_audio_playback_create(ClientAudioPlayback** out_playback) {
+bool client_audio_playback_create(ClientAudioPlayback** out_playback, bool performance_trace) {
     if (!out_playback)
     {
         return false;
     }
     *out_playback = new (std::nothrow) ClientAudioPlayback();
+    if (*out_playback)
+    {
+        (*out_playback)->performance_trace = performance_trace;
+    }
     return *out_playback != nullptr;
 }
 
@@ -429,7 +434,8 @@ bool client_audio_playback_configure(ClientAudioPlayback* playback, const wd_aud
 #endif
 }
 
-bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const uint8_t* payload, uint32_t payload_size) {
+bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const uint8_t* payload, uint32_t payload_size,
+                                         uint64_t queue_age_ns) {
     if (!playback || !payload || payload_size < sizeof(wd_audio_packet_payload_header))
     {
         return false;
@@ -503,6 +509,7 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
     }
 
 #if !WAYDISPLAY_HAVE_OPUS_AUDIO
+    (void)queue_age_ns;
     return false;
 #else
     if (header.duration_samples != playback->config.frame_samples || UINT64_MAX - header.pts_samples < header.duration_samples)
@@ -538,9 +545,10 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
     (void)handle_device_starvation_locked(playback);
     const uint64_t current_playhead = device_playhead_locked(playback);
     const uint64_t late_limit       = (WD_AUDIO_SAMPLE_RATE_DEFAULT * WD_CLIENT_AUDIO_LATE_PACKET_MS) / WD_MSEC_PER_SEC;
-    const bool     late =
+    const bool behind_playhead =
         playback->playing && decoded_range.end_pts <= UINT64_MAX - late_limit && decoded_range.end_pts + late_limit < current_playhead;
-    if (late)
+    const bool expired_in_decode_queue = queue_age_ns > (uint64_t)WD_CLIENT_AUDIO_LATE_PACKET_MS * WD_NSEC_PER_MSEC;
+    if (behind_playhead || expired_in_decode_queue)
     {
         /* Opus is stateful. Decode the late packet to advance the decoder, but
          * discard its PCM and move the expected wire timeline forward. Reset
@@ -550,7 +558,7 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
         playback->expected_pts_samples = wire_end_pts;
         playback->have_expected_pts    = true;
         playback->late_drops++;
-        return clear_for_output_gap_locked(playback);
+        return !playback->have_playback_start_pts || clear_for_output_gap_locked(playback);
     }
 
     const int queued_frames = decoded - skip;
@@ -589,6 +597,13 @@ bool client_audio_playback_handle_packet(ClientAudioPlayback* playback, const ui
             WD_LOG_ERROR("failed to queue SDL audio: %s", SDL_GetError());
             (void)clear_for_discontinuity_locked(playback);
             return false;
+        }
+        if (playback->performance_trace && playback->playing)
+        {
+            const auto end = queued_pcm + queued_frames * playback->config.channels;
+            const bool signal = std::any_of(queued_pcm, end, [](float sample) { return sample > 0.01f || sample < -0.01f; });
+            wd_log_status("perf-audio: queued_ns=%llu playhead=%llu signal=%d", static_cast<unsigned long long>(wd_now_ns()),
+                          static_cast<unsigned long long>(current_playhead), signal);
         }
         if (!playback->playing)
         {

@@ -114,6 +114,7 @@ Result udp_phase(const Options& o, unsigned seconds) {
     wd_async_udp_sender* raw = nullptr;
     if (!wd_async_udp_sender_create(&raw, o.entries)) throw Unavailable("server UDP io_uring unavailable");
     std::unique_ptr<wd_async_udp_sender, decltype(&wd_async_udp_sender_destroy)> sender(raw, wd_async_udp_sender_destroy);
+    if (!wd_async_udp_sender_ring_active(sender.get())) throw Unavailable("server UDP io_uring unavailable at setup");
     auto destroy_rx = [](ClientAsyncUdpReceiver* p) { client_async_udp_receiver_destroy(p); };
     std::unique_ptr<ClientAsyncUdpReceiver, decltype(destroy_rx)> receiver(
         client_async_udp_receiver_create(rx.value, o.entries, o.payload + Sequence{}.size()), destroy_rx);
@@ -178,6 +179,8 @@ Result tcp_phase(const Options& o, unsigned seconds) {
     std::unique_ptr<ClientAsyncTcpSender, decltype(destroy_client)> cs(
         server ? nullptr : client_async_tcp_sender_create(o.entries, 0), destroy_client);
     if (!server && !cs) throw Unavailable("client TCP io_uring unavailable");
+    if (server ? !wd_async_tcp_sender_ring_active(ss.get()) : !client_async_tcp_sender_ring_active(cs.get()))
+        throw Unavailable("TCP io_uring unavailable at setup");
     const uint16_t type = server ? WD_MSG_LINK_PROBE_PING : WD_MSG_LINK_PROBE_PONG;
     constexpr size_t frame_size = WD_TCP_HEADER_WIRE_SIZE + sizeof(wd_link_probe_payload);
     std::vector<uint8_t> buffer(o.batch * frame_size);

@@ -1,6 +1,7 @@
 #include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
+#include "video_encode_pacing.h"
 #include "wd_async_tcp.h"
 #include "wd_async_udp.h"
 #include "wd_audio_routing.h"
@@ -24,53 +25,6 @@
 #include <wlr/types/wlr_damage_ring.h>
 
 static volatile sig_atomic_t g_terminate_requested = 0;
-
-static uint64_t wd_server_clamp_u64(uint64_t value, uint64_t min_value, uint64_t max_value) {
-    if (value < min_value)
-    {
-        return min_value;
-    }
-    if (value > max_value)
-    {
-        return max_value;
-    }
-    return value;
-}
-
-static uint64_t wd_server_delta_summary_interval_locked(struct wd_server* server, uint64_t now_ns) {
-    (void)now_ns;
-    if (!server)
-    {
-        return WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
-    }
-
-    struct wd_net_state* net = &server->net;
-    bool active = net->retransmit_queue_count != 0 || net->stats.retx_req_rx != 0 || net->stats.retx_req_stale_generation != 0 ||
-                  net->stats.retx_req_upgraded_generation != 0 || net->stats.retx_tiles_superseded_by_fresh != 0 ||
-                  net->stats.client_partial_tiles_timed_out != 0 || net->stats.client_retx_requests_tx != 0;
-
-    uint64_t interval_ns = active ? net->active_summary_interval_ns : net->clean_summary_interval_ns;
-    if (interval_ns == 0)
-    {
-        interval_ns = active ? WD_LINK_ACTIVE_SUMMARY_INTERVAL_DEFAULT_NS : WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
-    }
-
-    if (active)
-    {
-        uint64_t stale_or_superseded = net->stats.retx_req_stale_generation + net->stats.retx_tiles_superseded_by_fresh;
-        uint64_t repair_activity     = stale_or_superseded + net->stats.retx_tiles_req + net->stats.retx_req_ignored_live;
-        if (stale_or_superseded >= WD_SERVER_STALE_REPAIR_MIN_SAMPLES && repair_activity != 0 &&
-            stale_or_superseded * 100ull >= repair_activity * (uint64_t)WD_LINK_STALE_REPAIR_BACKOFF_PERCENT)
-        {
-            interval_ns *= WD_LINK_STALE_REPAIR_BACKOFF_MULTIPLIER;
-            interval_ns = wd_server_clamp_u64(interval_ns, WD_LINK_ACTIVE_SUMMARY_INTERVAL_MIN_NS, WD_LINK_ACTIVE_SUMMARY_INTERVAL_MAX_NS);
-            net->stats.tcp_summary_repair_backoff++;
-        }
-    }
-
-    net->stats.tcp_summary_budget_interval_ns = interval_ns;
-    return interval_ns;
-}
 
 static void handle_signal(int signo) {
     /*
@@ -393,6 +347,22 @@ void wd_server_wake_input(struct wd_server* server) {
     }
 }
 
+static void server_arm_frame_timer(struct wd_server* server, uint32_t delay_ms) {
+    const uint64_t deadline_ns = wd_now_ns() + (uint64_t)delay_ms * WD_NSEC_PER_MSEC;
+
+    /* Input wakes may advance a frame tick, including while another event
+     * is due. Repeated wakes must leave an earlier tick armed. */
+    if (server->frame_timer_deadline_ns != 0 && server->frame_timer_deadline_ns <= deadline_ns)
+    {
+        return;
+    }
+
+    if (wl_event_source_timer_update(server->frame_timer, (int)delay_ms) == 0)
+    {
+        server->frame_timer_deadline_ns = deadline_ns;
+    }
+}
+
 static int server_input_wakeup(int fd, uint32_t mask, void* data) {
     struct wd_server* server      = data;
     uint64_t          wake_events = 0;
@@ -405,35 +375,22 @@ static int server_input_wakeup(int fd, uint32_t mask, void* data) {
 
     if ((mask & WL_EVENT_READABLE) != 0)
     {
-        for (;;)
+        ssize_t received;
+        do
         {
-            uint64_t value    = 0;
-            ssize_t  received = read(fd, &value, sizeof(value));
+            received = read(fd, &wake_events, sizeof(wake_events));
+        } while (received < 0 && errno == EINTR);
 
-            if (received == (ssize_t)sizeof(value))
-            {
-                wake_events += value;
-                continue;
-            }
-            if (received < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (received < 0 && errno == EAGAIN)
-            {
-                break;
-            }
-
-            read_failed = true;
-            break;
-        }
+        /* A single eventfd read takes the accumulated wake count. New
+         * signals leave the fd readable for the next dispatch. */
+        read_failed = received != (ssize_t)sizeof(wake_events) && !(received < 0 && errno == EAGAIN);
     }
 
     server_apply_pending_compositor_requests(server);
     server_drain_pending_input(server);
     if (server->frame_timer && server->scene_dirty && wd_stream_frame_worker_idle(server))
     {
-        wl_event_source_timer_update(server->frame_timer, (int)WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
+        server_arm_frame_timer(server, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
     }
 
     const uint64_t write_failures = atomic_exchange_explicit(&server->input_wakeup_write_failures, 0, memory_order_relaxed);
@@ -462,10 +419,11 @@ static void wd_server_reap_and_sample_async_locked(struct wd_server* server) {
         return;
     }
 
-    wd_async_tcp_sender_reap(server->net.control_tx);
-    wd_async_tcp_sender_reap(server->net.selection_tx);
-    wd_async_tcp_sender_reap(server->net.video_tx);
-    wd_async_udp_sender_reap(server->net.udp_tx);
+    /* Periodic frame service revisits each sender even with a static scene. */
+    wd_async_tcp_sender_reap_up_to(server->net.control_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
+    wd_async_tcp_sender_reap_up_to(server->net.selection_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
+    wd_async_tcp_sender_reap_up_to(server->net.video_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
+    wd_async_udp_sender_reap_up_to(server->net.udp_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
 
     if (server->net.control_tx)
     {
@@ -660,6 +618,7 @@ static int server_frame_timer(void* data) {
         return 0;
     }
 
+    server->frame_timer_deadline_ns = 0;
     server_reap_startup_process(server);
     server_reap_launched_processes(server);
 
@@ -676,7 +635,7 @@ static int server_frame_timer(void* data) {
      * target, capped by the backend refresh and by the queue-service ceiling.
      * If work exceeds the interval, the timer is ready when this callback
      * returns instead of adding another fixed delay. */
-    wl_event_source_timer_update(server->frame_timer, (int)wd_stream_frame_service_interval_ms(server));
+    server_arm_frame_timer(server, wd_stream_frame_service_interval_ms(server));
 
     wd_gpu_capture_reap(&server->gpu_capture);
     const bool stream_worker_idle = wd_stream_frame_worker_idle(server);
@@ -695,8 +654,6 @@ static int server_frame_timer(void* data) {
 
     pthread_mutex_lock(&server->net.lock);
     wd_server_reap_and_sample_async_locked(server);
-    wd_clipboard_send_pending_locked(server);
-    wd_cursor_flush_pending_locked(server);
     pthread_mutex_unlock(&server->net.lock);
 
     const bool scene_damage_promoted = server_promote_wlroots_scene_damage(server);
@@ -721,12 +678,14 @@ static int server_frame_timer(void* data) {
 
         if (render_result == WD_RENDER_RESULT_FRAME)
         {
-            tile_stream_pass = wd_stream_frame_worker_submit(server);
+            tile_stream_pass = wd_stream_frame_worker_submit(server, render_start_ns);
             if (!tile_stream_pass)
             {
                 /* Keep compositor damage live if the worker became busy
                  * between the idle check and publication. */
-                server->scene_dirty = true;
+                wd_frame_reset(&server->captured_frame);
+                wd_gpu_capture_reap(&server->gpu_capture);
+                wd_server_request_full_refresh(server);
             }
         }
         else if (render_result == WD_RENDER_RESULT_IDLE)
@@ -750,34 +709,6 @@ static int server_frame_timer(void* data) {
     if (!tile_stream_pass && stream_worker_idle)
     {
         wd_stream_frame_worker_request_service(server);
-    }
-
-    if (server->last_summary_ns == 0 || t - server->last_summary_ns >= WD_GENERATION_SUMMARY_FULL_SANITY_INTERVAL_NS)
-    {
-        pthread_mutex_lock(&server->net.lock);
-        bool summary_sent = wd_stream_send_generation_summary_locked(server);
-        pthread_mutex_unlock(&server->net.lock);
-
-        if (summary_sent)
-        {
-            server->last_summary_ns       = t;
-            server->last_delta_summary_ns = t;
-        }
-    }
-    else
-    {
-        uint64_t delta_interval_ns = WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
-        pthread_mutex_lock(&server->net.lock);
-        delta_interval_ns            = wd_server_delta_summary_interval_locked(server, t);
-        const bool should_send_delta = server->last_delta_summary_ns == 0 || t - server->last_delta_summary_ns >= delta_interval_ns;
-        if (should_send_delta && server->net.summary_dirty_count != 0)
-        {
-            if (wd_stream_send_pending_generation_summary_locked(server))
-            {
-                server->last_delta_summary_ns = t;
-            }
-        }
-        pthread_mutex_unlock(&server->net.lock);
     }
 
     if (t - server->last_stats_ns >= WD_SERVER_STATS_HEALTH_INTERVAL_NS)
@@ -819,6 +750,15 @@ static int server_frame_timer(void* data) {
         if (render_readback_ns > server->net.stats.server_render_readback_max_ns)
         {
             server->net.stats.server_render_readback_max_ns = render_readback_ns;
+        }
+        if (render_result == WD_RENDER_RESULT_FRAME && render_readback_ns != 0)
+        {
+            struct wd_stream_policy* policy = &server->net.stream_policy;
+            policy->capture_service_ewma_ns = wd_video_encode_pacing_ewma(policy->capture_service_ewma_ns, render_readback_ns);
+            if (policy->capture_service_samples < WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES)
+            {
+                ++policy->capture_service_samples;
+            }
         }
         if (render_result == WD_RENDER_RESULT_IDLE)
         {
@@ -1693,6 +1633,8 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
 
     server->scene_dirty = true;
 
+    const char* trace = getenv("WAYDISPLAY_PERF_TRACE");
+    server->performance_trace = trace && strcmp(trace, "1") == 0;
     server->startup_command    = config->app_command;
     server->output_scale       = config->output_scale;
     server->output_refresh_mhz = (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
@@ -1803,7 +1745,7 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
         return false;
     }
 
-    wl_event_source_timer_update(server->frame_timer, 1);
+    server_arm_frame_timer(server, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
 
     setenv("WAYLAND_DISPLAY", server->socket_name, 1);
 
@@ -1883,7 +1825,7 @@ static void wd_server_destroy(struct wd_server* server) {
 
     /* Release the remaining capture DMA-BUF descriptors before destroying
      * the output and its allocator. The stream workers have released theirs. */
-    wd_frame_reset(&server->captured_video_frame);
+    wd_frame_reset(&server->captured_frame);
     wd_gpu_capture_reap(&server->gpu_capture);
 
     if (server->new_xdg_surface.link.prev && server->new_xdg_surface.link.next)

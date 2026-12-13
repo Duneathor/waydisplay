@@ -87,6 +87,7 @@ struct wd_video_encoder {
     enum wd_video_encoder_preference preference;
     enum wd_video_encoder_backend    active_backend;
     char                             vaapi_device[PATH_MAX];
+    char                             preferred_render_node[PATH_MAX];
     uint32_t                         vaapi_failed_codecs;
 
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
@@ -680,7 +681,7 @@ static bool wd_video_encoder_vaapi_codec_available(struct wd_video_encoder* enco
     };
     struct wd_video_encoder_vaapi_match match  = {.encoder = encoder, .config = &probe_config};
     AVBufferRef*                        device = NULL;
-    const int                           rc = wd_vaapi_open_matching_device(&device, NULL, 0, wd_video_encoder_vaapi_device_matches, &match);
+    const int                           rc = wd_vaapi_open_matching_device(&device, NULL, 0, encoder->preferred_render_node, wd_video_encoder_vaapi_device_matches, &match);
     av_buffer_unref(&device);
     return rc >= 0;
 }
@@ -695,7 +696,8 @@ static bool wd_video_encoder_select_vaapi_device_for_config(struct wd_video_enco
     AVBufferRef*                        selected                = NULL;
     char                                selected_path[PATH_MAX] = {0};
     const int                           rc =
-        wd_vaapi_open_matching_device(&selected, selected_path, sizeof(selected_path), wd_video_encoder_vaapi_device_matches, &match);
+        wd_vaapi_open_matching_device(&selected, selected_path, sizeof(selected_path), encoder->preferred_render_node,
+                                      wd_video_encoder_vaapi_device_matches, &match);
     if (rc < 0)
     {
         wd_video_encoder_log_av_error("failed to discover a codec-capable VAAPI encode device", rc);
@@ -929,6 +931,12 @@ static VAStatus wd_video_encoder_import_drm_surface(VADisplay display, const str
             return status;
         }
 
+        if (plane->modifier != DRM_FORMAT_MOD_LINEAR)
+        {
+            WD_LOG_DEBUG("VAAPI rejected explicit DRM modifier 0x%016llx: %s", (unsigned long long)plane->modifier, vaErrorStr(status));
+            return status;
+        }
+
         WD_LOG_DEBUG("VAAPI DRM PRIME_2 import rejected format=0x%08x modifier=0x%016llx: %s; retrying legacy PRIME", input->fourcc,
                      (unsigned long long)plane->modifier, vaErrorStr(status));
     }
@@ -985,6 +993,12 @@ static bool wd_video_encoder_vpp_drm_to_vaapi(struct wd_video_encoder* encoder, 
     const uint32_t                   object_size = wd_video_encoder_dmabuf_object_size(plane, input->height);
     if (object_size == 0)
     {
+        return false;
+    }
+
+    if (!wd_frame_wait_acquire(input, WD_CAPTURE_FENCE_TIMEOUT_MS))
+    {
+        WD_LOG_DEBUG("VAAPI DRM PRIME VPP failed stage=producer-fence");
         return false;
     }
 
@@ -1308,6 +1322,13 @@ bool wd_video_encoder_create(struct wd_video_encoder** out_encoder, const char* 
 
     *out_encoder = encoder;
     return true;
+}
+
+void wd_video_encoder_set_render_node(struct wd_video_encoder* encoder, const char* render_node) {
+    if (encoder && render_node)
+    {
+        (void)snprintf(encoder->preferred_render_node, sizeof(encoder->preferred_render_node), "%s", render_node);
+    }
 }
 
 void wd_video_encoder_destroy(struct wd_video_encoder* encoder) {

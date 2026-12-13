@@ -92,7 +92,7 @@ int main() {
     std::vector<uint8_t> payload(sizeof(header) + static_cast<size_t>(encoded_bytes));
     std::memcpy(payload.data(), &header, sizeof(header));
     std::memcpy(payload.data() + sizeof(header), encoded.data(), static_cast<size_t>(encoded_bytes));
-    CHECK(waydisplay::client_audio_playback_handle_packet(playback, payload.data(), static_cast<uint32_t>(payload.size())));
+    CHECK(waydisplay::client_audio_playback_handle_packet(playback, payload.data(), static_cast<uint32_t>(payload.size()), 0));
 
     uint32_t       hold_age_ms = 0;
     bool           timed_out   = false;
@@ -109,6 +109,28 @@ int main() {
         CHECK(timed_out);
         CHECK(hold_age_ms >= WD_CLIENT_AUDIO_VIDEO_STARTUP_HOLD_MAX_MS);
     }
+
+    const uint64_t discontinuities = waydisplay::client_audio_playback_discontinuities(playback);
+    const uint64_t late_drops = waydisplay::client_audio_playback_late_drops(playback);
+    for (uint64_t sequence = 2; sequence <= 4; ++sequence)
+    {
+        const int bytes = opus_encode_float(encoder, pcm.data(), config.frame_samples, encoded.data(),
+                                           static_cast<opus_int32>(encoded.size()));
+        CHECK(bytes > 0);
+        header.sequence = sequence;
+        header.pts_samples = (sequence - 1) * config.frame_samples;
+        header.flags = 0;
+        header.data_size = static_cast<uint32_t>(bytes);
+        payload.resize(sizeof(header) + static_cast<size_t>(bytes));
+        std::memcpy(payload.data(), &header, sizeof(header));
+        std::memcpy(payload.data() + sizeof(header), encoded.data(), static_cast<size_t>(bytes));
+        const uint64_t expired_age_ns = (static_cast<uint64_t>(WD_CLIENT_AUDIO_LATE_PACKET_MS) + 1) * WD_NSEC_PER_MSEC;
+        CHECK(waydisplay::client_audio_playback_handle_packet(playback, payload.data(), static_cast<uint32_t>(payload.size()),
+                                                             sequence < 4 ? expired_age_ns : 0));
+    }
+    CHECK(waydisplay::client_audio_playback_late_drops(playback) == late_drops + 2);
+    CHECK(waydisplay::client_audio_playback_discontinuities(playback) == discontinuities);
+    CHECK(waydisplay::client_audio_playback_clock_status(playback).queued_ms > 0);
 
     waydisplay::client_audio_playback_reset(playback);
     CHECK(!waydisplay::client_audio_playback_is_configured(playback));

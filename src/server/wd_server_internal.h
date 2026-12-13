@@ -27,6 +27,7 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
 #include "waydisplay/wd_protocol.h"
+#include "video_gpu_capture_policy.h"
 #include "wd_bandwidth_plan.h"
 #include "wd_compositor_capture.h"
 #include "wd_frame_pacing.h"
@@ -325,6 +326,7 @@ struct wd_stats {
     uint64_t video_publish_copy_ns;
     uint64_t video_worker_queue_samples;
     uint64_t video_worker_queue_ns;
+    uint64_t video_frames_encoded;
     uint64_t video_frame_attempts;
     uint64_t video_frames_tx;
     uint64_t video_keyframe_attempts;
@@ -336,6 +338,7 @@ struct wd_stats {
     uint64_t video_gpu_export_success;
     uint64_t video_gpu_export_failed;
     uint64_t video_gpu_frame_ineligible;
+    uint64_t video_gpu_capture_eligibility[WD_GPU_CAPTURE_ELIGIBILITY_COUNT];
     uint64_t video_gpu_unavailable_frames;
     uint64_t video_gpu_backoff_frames;
     uint64_t video_gpu_encode_attempts;
@@ -615,6 +618,7 @@ struct wd_stats_log_state {
     uint8_t             prev_planned_recovery_source_mode;
     uint64_t            prev_tile_recovery_framebuffer_generation;
     bool                prev_tile_recovery_live_damage_deferred;
+    uint64_t            prev_mode_changes;
     enum wd_stream_mode prev_stream_mode;
 };
 
@@ -622,6 +626,8 @@ struct wd_stream_policy {
     uint16_t requested_session_fps;
     uint16_t adaptive_capture_fps;
 
+    uint64_t            mode_changes;
+    uint64_t            owner_changes;
     enum wd_stream_mode stream_mode;
     uint8_t             video_mode;
     uint8_t             video_min_dirty_percent;
@@ -637,6 +643,8 @@ struct wd_stream_policy {
     uint16_t            video_failure_resume_fps;
     uint64_t            video_decode_ewma_ns;
     uint16_t            video_decode_safe_fps;
+    uint64_t            capture_service_ewma_ns;
+    uint32_t            capture_service_samples;
     uint64_t            video_encode_ewma_ns;
     uint32_t            video_encode_pacing_samples;
     uint32_t            video_recovery_attempts;
@@ -940,6 +948,7 @@ static inline bool wd_net_video_ready(const struct wd_net_state* net) {
 }
 
 struct wd_server {
+    bool performance_trace;
     struct wl_display*    display;
     struct wl_event_loop* event_loop;
 
@@ -1059,6 +1068,7 @@ struct wd_server {
     struct wl_listener request_set_primary_selection;
 
     struct wl_event_source* frame_timer;
+    uint64_t                frame_timer_deadline_ns;
     int                     input_wakeup_fd;
     struct wl_event_source* input_wakeup_source;
 
@@ -1089,11 +1099,14 @@ struct wd_server {
     uint32_t* framebuffer_shadow_xrgb8888;
     bool      framebuffer_shadow_valid;
     /* Compositor-thread capture metadata copied into the frame-worker mailbox.
-     * False means the last rendered frame exists only in captured_video_frame
+     * False means the last rendered frame exists only in captured_frame
      * and must not satisfy a tile-recovery/full-refresh request. */
     bool            framebuffer_refreshed_by_render;
+    bool            framebuffer_needs_full_readback;
+    bool            linear_readback_pending;
+    uint64_t        linear_readback_retry_ns;
     uint64_t        framebuffer_generation;
-    struct wd_frame       captured_video_frame;
+    struct wd_frame       captured_frame;
     struct wd_gpu_capture gpu_capture;
 
     const char*               socket_name;

@@ -56,7 +56,7 @@ static bool wd_vaapi_render_node_path_is_valid(const char* path) {
 typedef bool (*wd_vaapi_device_predicate)(const AVBufferRef* device, void* userdata);
 
 static int wd_vaapi_open_matching_device(AVBufferRef** out_device, char* selected_path, size_t selected_path_size,
-                                         wd_vaapi_device_predicate predicate, void* userdata) {
+                                         const char* preferred_path, wd_vaapi_device_predicate predicate, void* userdata) {
     if (!out_device)
     {
         return AVERROR(EINVAL);
@@ -68,7 +68,28 @@ static int wd_vaapi_open_matching_device(AVBufferRef** out_device, char* selecte
         selected_path[0] = '\0';
     }
 
-    int    last_error = AVERROR(ENODEV);
+    int last_error = AVERROR(ENODEV);
+    if (wd_vaapi_render_node_path_is_valid(preferred_path))
+    {
+        AVBufferRef* device = NULL;
+        const int rc = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, preferred_path, NULL, 0);
+        if (rc >= 0 && (!predicate || predicate(device, userdata)))
+        {
+            *out_device = device;
+            if (selected_path && selected_path_size != 0)
+            {
+                (void)snprintf(selected_path, selected_path_size, "%s", preferred_path);
+            }
+            return 0;
+        }
+        last_error = rc < 0 ? rc : AVERROR(ENOTSUP);
+        av_buffer_unref(&device);
+    }
+    else
+    {
+        preferred_path = NULL;
+    }
+
     glob_t matches;
     memset(&matches, 0, sizeof(matches));
     const int glob_result = glob("/dev/dri/renderD*", 0, NULL, &matches);
@@ -77,7 +98,7 @@ static int wd_vaapi_open_matching_device(AVBufferRef** out_device, char* selecte
         for (size_t index = 0; index < matches.gl_pathc; ++index)
         {
             const char* candidate = matches.gl_pathv[index];
-            if (!wd_vaapi_render_node_path_is_valid(candidate))
+            if (!wd_vaapi_render_node_path_is_valid(candidate) || (preferred_path && strcmp(candidate, preferred_path) == 0))
             {
                 continue;
             }

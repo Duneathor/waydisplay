@@ -63,12 +63,22 @@ static struct wd_selection_delivery* local_selection_delivery(struct wd_server* 
 static void mark_local_selection_unknown(struct wd_server* server, bool primary) {
     if (server)
     {
+        pthread_mutex_lock(&server->net.lock);
         wd_selection_delivery_mark_unknown(local_selection_delivery(server, primary));
+        pthread_mutex_unlock(&server->net.lock);
     }
 }
 
 static void store_local_selection(struct wd_server* server, bool primary, uint8_t* text, uint32_t text_size) {
-    if (!server || !wd_selection_delivery_set_owned(local_selection_delivery(server, primary), text, text_size))
+    if (!server)
+    {
+        free(text);
+        return;
+    }
+    pthread_mutex_lock(&server->net.lock);
+    const bool stored = wd_selection_delivery_set_owned(local_selection_delivery(server, primary), text, text_size);
+    pthread_mutex_unlock(&server->net.lock);
+    if (!stored)
     {
         return;
     }
@@ -1162,8 +1172,6 @@ void wd_clipboard_drain_and_apply(struct wd_server* server) {
     server->net.clipboard_request_pending = false;
     server->net.primary_request_pending   = false;
 
-    pthread_mutex_unlock(&server->net.lock);
-
     if (clipboard_requested)
     {
         wd_selection_delivery_request(&server->local_clipboard);
@@ -1172,6 +1180,8 @@ void wd_clipboard_drain_and_apply(struct wd_server* server) {
     {
         wd_selection_delivery_request(&server->local_primary);
     }
+
+    pthread_mutex_unlock(&server->net.lock);
 
     if (have_clipboard)
     {

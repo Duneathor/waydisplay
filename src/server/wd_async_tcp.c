@@ -363,7 +363,7 @@ static bool wd_async_tcp_try_start_head(struct wd_async_tcp_sender* sender, stru
 
     if (sender->syscall_fallback)
     {
-        return wd_async_tcp_progress_syscall_fallback(sender);
+        return suppress_completion || wd_async_tcp_progress_syscall_fallback(sender);
     }
 
     if (!wd_async_tcp_submit_message(sender, sender->pending_head))
@@ -629,22 +629,8 @@ bool wd_async_tcp_sender_create(struct wd_async_tcp_sender** out_sender, uint32_
         return false;
     }
 
-    int rc = io_uring_queue_init(entries, &sender->ring, 0);
-    if (rc < 0)
-    {
-        free(sender);
-        return false;
-    }
-    if (!wd_io_uring_require_operations(&sender->ring,
-                                        WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_SENDMSG | WD_IO_URING_OPERATION_ASYNC_CANCEL,
-                                        "server TCP sender"))
-    {
-        WD_UP_EXIT(sender, "wd_async_tcp");
-        free(sender);
-        return false;
-    }
-
-    sender->ring_ready        = true;
+    sender->ring_ready = wd_io_uring_try_init(&sender->ring, entries, WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_SENDMSG | WD_IO_URING_OPERATION_ASYNC_CANCEL, "server TCP sender");
+    sender->syscall_fallback = !sender->ring_ready;
     sender->socket_pin        = (struct wd_socket_pin)WD_SOCKET_PIN_INITIALIZER;
     sender->max_pending_bytes = WD_ASYNC_TCP_DEFAULT_MAX_PENDING_BYTES;
     *out_sender               = sender;
@@ -652,6 +638,10 @@ bool wd_async_tcp_sender_create(struct wd_async_tcp_sender** out_sender, uint32_
 }
 
 void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
+    wd_async_tcp_sender_reap_up_to(sender, UINT32_MAX);
+}
+
+void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t max_completions) {
     if (!sender)
     {
         return;
@@ -694,7 +684,7 @@ void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender) {
     }
 
     struct io_uring_cqe* cqe = NULL;
-    while (WD_UP_PEEK(sender, &cqe) == 0 && cqe)
+    for (uint32_t completed = 0; completed < max_completions && WD_UP_PEEK(sender, &cqe) == 0 && cqe; ++completed)
     {
         void* cqe_data = io_uring_cqe_get_data(cqe);
         if (cqe_data == WD_ASYNC_TCP_CANCEL_CQE)

@@ -194,6 +194,9 @@ inline ImportResult import_any(const Node& node, const Buffer& buffer) {
         return result;
     }
 
+    if (buffer.modifier != DRM_FORMAT_MOD_INVALID && buffer.modifier != DRM_FORMAT_MOD_LINEAR)
+        return result;
+
     result.surface       = VA_INVALID_SURFACE;
     result.legacy_status = import_legacy(node, buffer, &result.surface);
     if (result.legacy_status == VA_STATUS_SUCCESS)

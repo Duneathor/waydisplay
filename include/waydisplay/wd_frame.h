@@ -42,6 +42,8 @@ struct wd_frame {
         struct {
             /* Optional shared reference to a producer's buffer lifetime. */
             struct wd_buffer*         lifetime;
+            /* Owned producer completion sync_file, or -1 for implicit sync. */
+            int                       acquire_fence_fd;
             uint32_t                  plane_count;
             struct wd_frame_drm_plane planes[WD_FRAME_MAX_PLANES];
         } drm;
@@ -63,6 +65,9 @@ bool wd_frame_set_cpu_xrgb8888(struct wd_frame* frame, struct wd_buffer* buffer,
  * retains ownership of the input descriptors. */
 bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t height, uint32_t fourcc, uint64_t pts_usec,
                                 const struct wd_frame_drm_plane* planes, uint32_t plane_count);
+
+/* Wait on a DRM frame's producer fence before consuming its planes. */
+bool wd_frame_wait_acquire(const struct wd_frame* frame, int timeout_ms);
 
 bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source);
 bool wd_frame_valid(const struct wd_frame* frame);

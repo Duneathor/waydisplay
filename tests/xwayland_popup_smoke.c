@@ -109,9 +109,10 @@ static void release(Window win) {
 
 int main(int argc, char** argv) {
     bool check_software = argc == 2 && strcmp(argv[1], "--check-software") == 0;
-    if (argc != 1 && !check_software)
+    bool stress = argc == 2 && strcmp(argv[1], "--stress") == 0;
+    if (argc != 1 && !check_software && !stress)
     {
-        fprintf(stderr, "Usage: %s [--check-software]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--check-software | --stress]\n", argv[0]);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -133,6 +134,24 @@ int main(int argc, char** argv) {
         return dri3 ? 1 : 0;
     }
     root = DefaultRootWindow(display);
+    if (stress)
+    {
+        for (unsigned i = 0; i < 100; ++i)
+        {
+            Window win = make_window(20, 20, 160, 120, "WayDisplay lifecycle", "white", None);
+            XEvent event;
+            do {
+                XWindowEvent(display, win, StructureNotifyMask, &event);
+            } while (event.type != MapNotify);
+            XMoveResizeWindow(display, win, 40, 40, 200, 140);
+            XSetInputFocus(display, win, RevertToPointerRoot, CurrentTime);
+            XDestroyWindow(display, win);
+            XSync(display, False);
+        }
+        puts("PASS 100 map/move/resize/focus/destroy cycles");
+        XCloseDisplay(display);
+        return 0;
+    }
     gc   = XCreateGC(display, root, 0, NULL);
     XSetForeground(display, gc, BlackPixel(display, DefaultScreen(display)));
     owner = make_window(40, 60, 410, 250, "WayDisplay popup owner", "#e7efff", None);

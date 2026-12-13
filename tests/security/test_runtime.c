@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <netinet/tcp.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -321,6 +322,16 @@ static void bind_on_listener(struct wd_secure_admission* a, struct wd_security_s
     }
     WD_TEST_CHECK(bound && wd_security_session_current(server) == server_parent);
     WD_TEST_CHECK(wd_security_session_current_auxiliary(client, channel) == local);
+    if (channel == WD_SECURITY_CHANNEL_AUDIO)
+    {
+        wd_security_handle remote = wd_security_session_current_auxiliary(server, channel);
+        int fd = wd_security_auxiliary_fd(wd_security_session_auxiliary(server, remote));
+        int nodelay = -1;
+        socklen_t size = sizeof(nodelay);
+        WD_TEST_CHECK(getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, &size) == 0);
+        fprintf(stderr, "authenticated server audio TCP_NODELAY=%d\n", nodelay);
+        WD_TEST_CHECK(nodelay == 1);
+    }
     wd_security_auth_pool_get_metrics(wd_security_runtime_auth_pool(a->runtime), &after);
     WD_TEST_CHECK(before.submitted == after.submitted);
 }

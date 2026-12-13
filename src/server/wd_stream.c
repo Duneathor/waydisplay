@@ -279,8 +279,12 @@ void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const 
 
     policy->requested_session_fps       = fps;
     policy->adaptive_capture_fps        = fps;
+    policy->capture_service_ewma_ns     = 0;
+    policy->capture_service_samples     = 0;
     policy->video_encode_ewma_ns        = 0;
     policy->video_encode_pacing_samples = 0;
+    policy->mode_changes                = 0;
+    policy->owner_changes               = 0;
     policy->stream_mode                 = WD_STREAM_MODE_TILES;
     policy->video_mode                  = hello->video_mode <= WD_VIDEO_MODE_FORCE ? hello->video_mode : WD_VIDEO_MODE_AUTO;
     policy->video_min_dirty_percent =
@@ -534,6 +538,11 @@ void wd_stream_policy_set_mode_locked(struct wd_stream_policy* policy, enum wd_s
         wd_stream_mode_uses_video_frames(old_mode) ? WD_BANDWIDTH_MODE_VIDEO : WD_BANDWIDTH_MODE_TILES;
     const enum wd_bandwidth_mode new_bandwidth_mode =
         wd_stream_mode_uses_video_frames(mode) ? WD_BANDWIDTH_MODE_VIDEO : WD_BANDWIDTH_MODE_TILES;
+    ++policy->mode_changes;
+    if (wd_stream_mode_video_owns_display(old_mode) != wd_stream_mode_video_owns_display(mode))
+    {
+        ++policy->owner_changes;
+    }
     policy->stream_mode = mode;
     if (old_bandwidth_mode != new_bandwidth_mode)
     {
@@ -944,6 +953,10 @@ uint16_t wd_stream_policy_capture_pacing_fps_locked(const struct wd_stream_polic
         fps = WD_STREAM_FPS_MIN;
     }
 
+    if (policy)
+    {
+        fps = wd_video_encode_pacing_cap(fps, policy->capture_service_ewma_ns, policy->capture_service_samples);
+    }
     return wd_cap_periodic_capture_fps(fps, output_refresh_hz);
 }
 
@@ -2222,6 +2235,11 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         delivery->input_sequence                 = input_sequence;
         delivery->input_inject_ns                = input_inject_ns;
         net->input_correlation_inflight_sequence = input_sequence;
+        if (server->performance_trace)
+        {
+            wd_log_status("perf-tile-input: sequence=%llu injected_ns=%llu enqueue_ns=%llu",
+                          (unsigned long long)input_sequence, (unsigned long long)input_inject_ns, (unsigned long long)wd_now_ns());
+        }
     }
     const uint64_t udp_send_start_ns  = wd_now_ns();
     uint16_t       packets_sent       = 0;

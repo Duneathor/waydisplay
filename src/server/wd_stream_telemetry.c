@@ -115,6 +115,7 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     dst->video_publish_copy_ns += src->video_publish_copy_ns;
     dst->video_worker_queue_samples += src->video_worker_queue_samples;
     dst->video_worker_queue_ns += src->video_worker_queue_ns;
+    dst->video_frames_encoded += src->video_frames_encoded;
     dst->video_frame_attempts += src->video_frame_attempts;
     dst->video_frames_tx += src->video_frames_tx;
     dst->video_keyframe_attempts += src->video_keyframe_attempts;
@@ -126,6 +127,10 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     dst->video_gpu_export_success += src->video_gpu_export_success;
     dst->video_gpu_export_failed += src->video_gpu_export_failed;
     dst->video_gpu_frame_ineligible += src->video_gpu_frame_ineligible;
+    for (size_t i = 0; i < WD_GPU_CAPTURE_ELIGIBILITY_COUNT; ++i)
+    {
+        dst->video_gpu_capture_eligibility[i] += src->video_gpu_capture_eligibility[i];
+    }
     dst->video_gpu_unavailable_frames += src->video_gpu_unavailable_frames;
     dst->video_gpu_backoff_frames += src->video_gpu_backoff_frames;
     dst->video_gpu_encode_attempts += src->video_gpu_encode_attempts;
@@ -489,6 +494,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     uint16_t            capture_pacing_fps      = wd_stream_policy_capture_pacing_fps_locked(&net->stream_policy, compositor_refresh_hz);
     uint16_t            client_present_cap_fps  = requested_session_fps != 0 ? requested_session_fps : WD_DEFAULT_SESSION_FPS;
     bool                client_render_visible   = net->stream_policy.client_render_visible;
+    const uint64_t      mode_changes = net->stream_policy.mode_changes;
+    const uint64_t      owner_changes = net->stream_policy.owner_changes;
     enum wd_stream_mode stream_mode             = net->stream_policy.stream_mode;
     uint16_t            tile_width              = server->tile_width;
     uint16_t            tile_height             = server->tile_height;
@@ -558,13 +565,13 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         stats_log->prev_planned_recovery_source_mode != planned_recovery_source_mode ||
         stats_log->prev_tile_recovery_framebuffer_generation != tile_recovery_framebuffer_generation ||
         stats_log->prev_tile_recovery_live_damage_deferred != tile_recovery_live_damage_deferred ||
-        stats_log->prev_stream_mode != stream_mode;
+        stats_log->prev_mode_changes != mode_changes || stats_log->prev_stream_mode != stream_mode;
 
     if (state_changed)
     {
         WD_LOG_STATS(
             "state: requested_session_fps=%u adaptive_capture_fps=%u capture_pacing_fps=%u compositor_refresh_hz=%u "
-            "client_present_cap_fps=%u client_visible=%s stream_mode=%s owner=%s fresh_udp_tiles=%s tile_repair=%s video_mode=%s "
+            "client_present_cap_fps=%u client_visible=%s stream_mode=%s owner=%s session_mode_changes=%llu session_owner_changes=%llu fresh_udp_tiles=%s tile_repair=%s video_mode=%s "
             "video_bitrate_kib_per_sec=%u video_min_dirty_pct=%u video_enter_seconds=%u video_exit_dirty_pct=%u video_exit_seconds=%u "
             "video_decode_ewma_ms=%.2f video_decode_safe_fps=%u planned_resize_resume=%s resume_from=%s "
             "recovery_framebuffer_generation=%llu recovery_damage_deferred=%s "
@@ -576,7 +583,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             "selection_channel=%s video_negotiated=%s video_channel=%s video_encoder=%s",
             (unsigned)requested_session_fps, (unsigned)adaptive_capture_fps, (unsigned)capture_pacing_fps, (unsigned)compositor_refresh_hz,
             (unsigned)client_present_cap_fps, client_render_visible ? "yes" : "no", wd_stream_mode_name(stream_mode),
-            wd_stream_mode_owner_name(stream_mode), wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled",
+            wd_stream_mode_owner_name(stream_mode), (unsigned long long)mode_changes, (unsigned long long)owner_changes,
+            wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled",
             wd_stream_mode_video_owns_display(stream_mode) ? "paused" : "enabled", wd_video_mode_name(video_mode),
             (unsigned)video_bitrate_kib, (unsigned)video_min_dirty_percent, (unsigned)video_enter_seconds,
             (unsigned)video_exit_dirty_percent, (unsigned)video_exit_seconds, (double)video_decode_ewma_ns / 1000000.0,
@@ -630,14 +638,20 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         stats_log->prev_planned_recovery_source_mode         = planned_recovery_source_mode;
         stats_log->prev_tile_recovery_framebuffer_generation = tile_recovery_framebuffer_generation;
         stats_log->prev_tile_recovery_live_damage_deferred   = tile_recovery_live_damage_deferred;
+        stats_log->prev_mode_changes = mode_changes;
         stats_log->prev_stream_mode                          = stream_mode;
     }
 
+    if (s.video_tile_detection_skipped && !s.stream_mode_frame_samples)
+    {
+        WD_LOG_STATS("stream-mode/interval: coverage_samples=0 coverage_source=unavailable tile_prediction=unavailable "
+                     "video_frames_without_tile_diff=%llu", (unsigned long long)s.video_tile_detection_skipped);
+    }
     bool stream_mode_activity = s.stream_mode_full_refresh_samples != 0 || s.stream_mode_bootstrap_suppressed_samples != 0 ||
                                 (s.stream_mode_frame_samples != 0 &&
                                  (s.stream_mode_dirty_coverage_per_mille_sum != 0 || s.stream_mode_pending_coverage_per_mille_sum != 0 ||
                                   s.stream_mode_budget_pressure_frames != 0 || adaptive_capture_fps < requested_session_fps));
-    if (stream_mode_activity)
+    if (stream_mode_activity && (s.stream_mode_frame_samples || !s.video_tile_detection_skipped))
     {
         const double   total_tiles              = server->total_tiles != 0 ? (double)server->total_tiles : 1.0;
         const uint64_t sample_count             = s.stream_mode_frame_samples != 0 ? s.stream_mode_frame_samples : 1ull;
@@ -658,19 +672,27 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             tile_fresh_kib_per_second != 0 ? (double)predicted_fresh_bytes_per_second * 100.0 / ((double)tile_fresh_kib_per_second * 1024.0)
                                            : 0.0;
 
+        char prediction[128] = "tile_prediction=unavailable";
+        if (s.video_tile_detection_skipped == 0 && s.stream_mode_frame_samples && s.tile_choice_covered_base_tiles &&
+            s.tile_choice_chosen_wire_sum && tile_fresh_kib_per_second)
+        {
+            snprintf(prediction, sizeof(prediction), "predicted_fresh_kib=%.1f predicted_fresh_budget_pct=%.1f",
+                     (double)predicted_fresh_bytes_per_second / 1024.0, predicted_fresh_budget_pct);
+        }
+
         WD_LOG_STATS(
-            "stream-mode/interval: capture_samples=%llu changed_samples=%llu full_refresh_samples=%llu bootstrap_suppressed=%llu "
+            "stream-mode/interval: coverage_samples=%llu changed_content_samples=%llu full_refresh_samples=%llu bootstrap_suppressed=%llu "
             "dirty_avg_pct=%.1f dirty_peak_pct=%.1f pending_avg_pct=%.1f pending_peak_pct=%.1f budget_pressure_frames=%llu "
             "full_refresh_budget_pressure_frames=%llu budget_pressure_pct=%.1f video_mode=%s video_min_dirty_pct=%u video_enter_seconds=%u "
             "video_exit_dirty_pct=%u video_exit_seconds=%u est_tile_full_refresh_mib=%.2f est_full_refreshes_per_sec=%.1f "
-            "predicted_fresh_kib=%.1f predicted_fresh_budget_pct=%.1f",
+            "coverage_source=%s %s",
             (unsigned long long)s.stream_mode_frame_samples, (unsigned long long)s.stream_mode_changed_frame_samples,
             (unsigned long long)s.stream_mode_full_refresh_samples, (unsigned long long)s.stream_mode_bootstrap_suppressed_samples,
             dirty_avg_pct, dirty_peak_pct, pending_avg_pct, pending_peak_pct, (unsigned long long)s.stream_mode_budget_pressure_frames,
             (unsigned long long)s.stream_mode_full_refresh_budget_pressure_frames, budget_pressure_pct, wd_video_mode_name(video_mode),
             (unsigned)video_min_dirty_percent, (unsigned)video_enter_seconds, (unsigned)video_exit_dirty_percent,
-            (unsigned)video_exit_seconds, estimated_full_frame_mib, estimated_budget_fps, (double)predicted_fresh_bytes_per_second / 1024.0,
-            predicted_fresh_budget_pct);
+            (unsigned)video_exit_seconds, estimated_full_frame_mib, estimated_budget_fps,
+            s.stream_mode_frame_samples == 0 ? "unavailable" : (s.video_tile_detection_skipped ? "includes_scene_estimate" : "tile_diff"), prediction);
     }
 
     bool video_activity =
@@ -821,9 +843,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                      "capture_pacing_fps=%u configured_target_kib_per_sec=%u "
                      "decode_input_drops=%llu present_queue_replaced=%llu capture_down=%llu capture_up=%llu",
                      (double)video_observation_elapsed_ns / 1000000000.0,
-                     wd_video_rate_per_sec(s.server_render_readback_samples, video_observation_elapsed_ns),
+                     wd_video_rate_per_sec(s.server_render_readback_samples - s.server_render_idle_results - s.server_render_failed_results, video_observation_elapsed_ns),
                      wd_video_rate_per_sec(s.video_frames_published, video_observation_elapsed_ns),
-                     wd_video_rate_per_sec(s.video_frame_attempts, video_observation_elapsed_ns),
+                     wd_video_rate_per_sec(s.video_frames_encoded, video_observation_elapsed_ns),
                      wd_video_rate_per_sec(s.video_frames_tx, video_observation_elapsed_ns),
                      wd_video_payload_mbit_per_sec(s.video_tcp_bytes_tx, video_observation_elapsed_ns),
                      wd_video_rate_per_sec(s.client_video_data_frames_rx, video_observation_elapsed_ns),
@@ -856,9 +878,17 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         {
             WD_LOG_STATS(
                 "video-gpu/interval: capture_attempts=%llu export_ok=%llu export_failed=%llu ineligible=%llu "
+                "eligible=%llu invalid=%llu dimensions=%llu planes=%llu format=%llu stride=%llu fence_export=%llu "
                 "import_unavailable=%llu backoff_frames=%llu encode_attempts=%llu encode_ok=%llu encode_failed=%llu zero_copy_pct=%.1f",
                 (unsigned long long)s.video_gpu_capture_attempts, (unsigned long long)s.video_gpu_export_success,
                 (unsigned long long)s.video_gpu_export_failed, (unsigned long long)s.video_gpu_frame_ineligible,
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_ELIGIBLE],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_INVALID_FRAME],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_DIMENSIONS],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_PLANES],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_FORMAT],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_STRIDE],
+                (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_FENCE],
                 (unsigned long long)s.video_gpu_unavailable_frames, (unsigned long long)s.video_gpu_backoff_frames,
                 (unsigned long long)s.video_gpu_encode_attempts, (unsigned long long)s.video_gpu_encode_success,
                 (unsigned long long)s.video_gpu_encode_failed,

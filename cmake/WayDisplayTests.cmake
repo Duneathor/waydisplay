@@ -1159,6 +1159,16 @@ if(WAYDISPLAY_BUILD_TESTS)
 
 
     waydisplay_add_test(
+        NAME waydisplay.udp_receive_fallback
+        TARGET waydisplay_test_udp_receive_fallback
+        SOURCES tests/test_udp_receive_fallback.cpp src/client/client_async_udp.cpp
+        LIBRARIES waydisplay_common
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "network;io_uring;client"
+    )
+    target_link_options(waydisplay_test_udp_receive_fallback PRIVATE -Wl,--wrap=io_uring_queue_init)
+
+    waydisplay_add_test(
         NAME waydisplay.client_async_sender_shutdown
         TARGET waydisplay_test_client_async_sender_shutdown
         SOURCES
@@ -1310,6 +1320,15 @@ if(WAYDISPLAY_BUILD_TESTS)
             LIBRARIES waydisplay_wlroots_dependencies
             LABELS "wayland;wlroots;scene"
             TIMEOUT 30
+        )
+
+        waydisplay_add_test(
+            NAME waydisplay.retained_capture
+            TARGET waydisplay_test_retained_capture
+            SOURCES tests/test_retained_capture.c src/server/wd_gpu_capture.c
+            LIBRARIES waydisplay_wlroots_dependencies waydisplay_server_runtime
+            LABELS "wayland;wlroots;readback;lifecycle"
+            TIMEOUT 10
         )
 
         waydisplay_add_test(

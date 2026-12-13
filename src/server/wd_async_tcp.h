@@ -59,6 +59,7 @@ bool wd_async_tcp_sender_ring_active(const struct wd_async_tcp_sender* sender);
 void wd_async_tcp_sender_destroy(struct wd_async_tcp_sender* sender);
 
 void wd_async_tcp_sender_reap(struct wd_async_tcp_sender* sender);
+void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t max_completions);
 
 bool wd_async_tcp_send_message(struct wd_async_tcp_sender* sender, int fd, uint16_t message_type, const void* payload,
                                uint32_t payload_size);

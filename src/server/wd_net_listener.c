@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -97,6 +98,9 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
     }
 
     const int yes = 1;
+    /* Linux TCP sockets inherit NODELAY from the listener, including
+     * connections accepted through authenticated auxiliary admission. */
+    (void)setsockopt(listener->listen_fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
     if (setsockopt(listener->listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_REUSEADDR, errno, failed_stage, error_code);

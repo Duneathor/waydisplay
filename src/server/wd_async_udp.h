@@ -35,6 +35,7 @@ void wd_async_udp_sender_destroy(struct wd_async_udp_sender* sender);
 void wd_async_udp_sender_abort(struct wd_async_udp_sender* sender);
 
 void wd_async_udp_sender_reap(struct wd_async_udp_sender* sender);
+void wd_async_udp_sender_reap_up_to(struct wd_async_udp_sender* sender, uint32_t max_completions);
 bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender);
 bool wd_async_udp_sender_drain(struct wd_async_udp_sender* sender);
 

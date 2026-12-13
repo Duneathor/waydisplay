@@ -14,7 +14,65 @@
         }                                                                                                                                  \
     } while (0)
 
+/* Exercise every damage mask on a clipped 3 by 3 tile grid. Keep the previous
+ * published frame and poison unread scratch pixels on each capture. */
+static int check_frame_sequence(void) {
+    enum { width = 11, height = 9, tile_size = 4 };
+    uint32_t reference[height][width] = {0};
+    uint32_t live[height][width] = {0};
+    uint32_t scratch[height][width];
+    for (unsigned mask = 1; mask < 512; ++mask)
+    {
+        bool damage[9];
+        unsigned dirty = 0;
+        for (unsigned tile = 0; tile < 9; ++tile)
+        {
+            damage[tile] = (mask & (1u << tile)) != 0;
+            dirty += damage[tile];
+        }
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                if (damage[(y / tile_size) * 3 + x / tile_size])
+                {
+                    reference[y][x] = mask * 1000 + y * width + x;
+                }
+            }
+        }
+
+        struct wd_readback_region regions[9];
+        bool full = false;
+        size_t count = wd_readback_plan_regions(false, damage, dirty, 9, 3, tile_size, tile_size, width, height, regions,
+                                                mask % 2 ? 1 : 9, &full);
+        CHECK(count != 0);
+        memset(scratch, 0xff, sizeof(scratch));
+        for (size_t i = 0; i < count; ++i)
+        {
+            const struct wd_readback_region r = regions[i];
+            for (int y = r.y; y < r.y + r.height; ++y)
+            {
+                memcpy(&scratch[y][r.x], &reference[y][r.x], r.width * sizeof(uint32_t));
+            }
+        }
+        wd_readback_publish_regions(&live[0][0], &scratch[0][0], width, regions, count);
+        CHECK(memcmp(reference, live, sizeof(live)) == 0);
+    }
+    return 0;
+}
+
 int main(void) {
+    CHECK(check_frame_sequence() == 0);
+    /* Guard the readback work budget independently of renderer speed. */
+    bool desktop_damage[120 * 64] = {false};
+    desktop_damage[0] = desktop_damage[120 * 64 - 1] = true;
+    struct wd_readback_region desktop_regions[8];
+    bool desktop_full = false;
+    const size_t planned = wd_readback_plan_regions(false, desktop_damage, 2, 120 * 64, 120, 16, 16, 1920, 1022,
+                                                    desktop_regions, 8, &desktop_full);
+    CHECK(!desktop_full && planned == 2);
+    CHECK(desktop_regions[0].width * desktop_regions[0].height +
+          desktop_regions[1].width * desktop_regions[1].height == 16 * (16 + 14));
     struct wd_readback_region regions[8];
     bool                      full = false;
     bool                      damage[16];
@@ -78,6 +136,19 @@ int main(void) {
     CHECK(full);
     CHECK(wd_readback_plan_regions(false, damage, 1, 16, 4, 64, 64, 0, 256, regions, 8, &full) == 0);
     CHECK(full);
+
+    /* Only damaged pixels exist in scratch. Compare with a full reference frame. */
+    uint32_t live[15] = {0}, scratch[15], reference[15] = {0};
+    for (unsigned i = 0; i < 15; ++i)
+        scratch[i] = i + 1;
+    const struct wd_readback_region sparse[] = {{1, 0, 2, 2}, {4, 2, 1, 1}};
+    reference[1] = 2;
+    reference[2] = 3;
+    reference[6] = 7;
+    reference[7] = 8;
+    reference[14] = 15;
+    wd_readback_publish_regions(live, scratch, 5, sparse, 2);
+    CHECK(memcmp(reference, live, sizeof(live)) == 0);
 
     return 0;
 }

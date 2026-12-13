@@ -369,7 +369,7 @@ static bool open_vaapi_decode_device(uint32_t codec, AVBufferRef** out_device, c
     {
         return false;
     }
-    return wd_vaapi_open_matching_device(out_device, selected_device, selected_size, vaapi_device_matches_decode_codec, &codec) >= 0;
+    return wd_vaapi_open_matching_device(out_device, selected_device, selected_size, nullptr, vaapi_device_matches_decode_codec, &codec) >= 0;
 }
 
 static uint32_t supported_vaapi_decoder_codecs(ClientVideoDecoder* decoder) {

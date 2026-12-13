@@ -11,6 +11,20 @@ static uint64_t wd_percent_of_u64(uint64_t value, uint32_t percent) {
     return whole * percent + (rem * percent) / 100u;
 }
 
+uint32_t wd_bandwidth_video_target_kib(uint64_t allocation_bytes_per_second, uint32_t requested_kib_per_second) {
+    const uint32_t target = requested_kib_per_second ? requested_kib_per_second : WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND;
+    if (!allocation_bytes_per_second)
+    {
+        return target;
+    }
+    const uint64_t ceiling = allocation_bytes_per_second / 1024u;
+    if (!ceiling)
+    {
+        return 1; /* Encoder configuration is expressed in whole KiB/s. */
+    }
+    return target < ceiling ? target : (uint32_t)ceiling;
+}
+
 uint64_t wd_bandwidth_audio_wire_bytes_per_second(uint32_t bitrate_bits_per_second) {
     if (bitrate_bits_per_second == 0)
     {

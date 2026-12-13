@@ -19,28 +19,8 @@ static bool wd_stream_video_drop_log_sample(uint64_t frame_id) {
 }
 
 uint32_t wd_stream_video_bitrate_kib_locked(const struct wd_stream_policy* policy) {
-    if (policy && policy->video_bitrate_kib_per_second != 0)
-    {
-        return policy->video_bitrate_kib_per_second;
-    }
-
-    if (!policy || policy->video_bytes_per_second == 0)
-    {
-        return WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND;
-    }
-
-    uint64_t kib = policy->video_bytes_per_second / 1024ull;
-    if (kib == 0)
-    {
-        return WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND;
-    }
-
-    if (kib > WD_VIDEO_DERIVED_BITRATE_MAX_KIB_PER_SECOND)
-    {
-        kib = WD_VIDEO_DERIVED_BITRATE_MAX_KIB_PER_SECOND;
-    }
-
-    return (uint32_t)kib;
+    return wd_bandwidth_video_target_kib(policy ? policy->video_bytes_per_second : 0,
+                                         policy ? policy->video_bitrate_kib_per_second : 0);
 }
 
 struct wd_video_worker_job {
@@ -50,6 +30,7 @@ struct wd_video_worker_job {
 
     struct wd_video_encoder_config config;
     uint64_t                       epoch;
+    uint64_t                       input_sequence;
     uint64_t                       source_content_epoch;
     uint64_t                       published_ns;
     uint64_t                       pts_usec;
@@ -242,6 +223,7 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
         return;
     }
 
+    net->stats.video_frames_encoded++;
     if (!wd_stream_video_job_current_locked(server, job))
     {
         wd_video_encoder_packet_release(&packet);
@@ -308,6 +290,11 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     }
 
     net->stats.video_frames_tx++;
+    if (server->performance_trace && job->input_sequence)
+    {
+        wd_log_status("perf-video-input: epoch=%llu frame=%llu sequence=%llu", (unsigned long long)header.content_epoch,
+                      (unsigned long long)header.frame_id, (unsigned long long)job->input_sequence);
+    }
     if ((header.flags & WD_VIDEO_FRAME_KEYFRAME) != 0)
     {
         net->stats.video_keyframes_tx++;
@@ -809,11 +796,15 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     snapshot->pixel_count = 0;
     snapshot->ready       = false;
 
+    /* A newer injection can race publication. Only attribute input that
+     * preceded this capture, including when the mailbox supersedes a job. */
+    worker->pending_job.input_sequence = net->last_input_inject_ns && net->last_input_inject_ns <= snapshot->captured_ns
+                                             ? net->last_input_sequence : 0;
     worker->pending_job.config               = config;
     worker->pending_job.epoch                = net->video_worker_epoch;
     worker->pending_job.source_content_epoch = net->content_epoch;
     worker->pending_job.published_ns         = now_ns;
-    worker->pending_job.pts_usec             = wd_media_ns_to_usec(now_ns, net->media_clock_start_ns);
+    worker->pending_job.pts_usec             = wd_media_ns_to_usec(snapshot->captured_ns, net->media_clock_start_ns);
     worker->pending_job.secure_video         = net->secure_video;
     worker->pending_job.video_tcp_fd         = net->video_tcp_fd;
     worker->pending_job.request_keyframe     = request_keyframe;

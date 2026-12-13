@@ -2,13 +2,7 @@
 
 #include <stdint.h>
 
-/* Capture-only pacing for slow *software AV1*.  Preserve the negotiated
- * encoder framerate/codec context and the tiles path.  Ignore the first
- * few interframes and all keyframes so startup/intra cost does not force
- * a long-lived low-FPS mode. The encoder worker supplies samples under
- * net->lock, and the compositor reads the cap under that same lock. */
-#define WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES   4u
-#define WD_VIDEO_ENCODE_PACING_HEADROOM_PERCENT 85u
+#include "waydisplay/wd_config.h"
 
 static inline uint64_t wd_video_encode_pacing_ewma(uint64_t previous_ns, uint64_t sample_ns) {
     if (sample_ns == 0)

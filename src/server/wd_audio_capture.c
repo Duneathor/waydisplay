@@ -42,6 +42,11 @@ static pthread_once_t wd_audio_pipewire_init_once = PTHREAD_ONCE_INIT;
 
 static void wd_audio_pipewire_init(void) {
     pw_init(NULL, NULL);
+    /* The PipeWire runtime is process-wide, shared by all capture instances. */
+    if (atexit(pw_deinit) != 0)
+    {
+        WD_LOG_WARN("could not register PipeWire shutdown");
+    }
 }
 
 static void wd_audio_capture_process(void* userdata) {

@@ -47,6 +47,11 @@ int main(void) {
     CHECK(pipe(pipefd) == 0);
     struct wd_frame_drm_plane plane = {.fd = pipefd[0], .stride = 256, .offset = 32, .modifier = 0x1122334455667788ull};
     CHECK(wd_frame_set_drm_prime_dup(&frame, 64, 32, 0x34325258u, 1234, &plane, 1));
+    CHECK(wd_frame_wait_acquire(&frame, 0));
+    int fence[2];
+    CHECK(pipe(fence) == 0);
+    frame.data.drm.acquire_fence_fd = fence[0];
+    CHECK(!wd_frame_wait_acquire(&frame, 0));
     unsigned int releases = 0;
     frame.data.drm.lifetime = wd_buffer_wrap(NULL, 0, record_release, &releases);
     CHECK(frame.data.drm.lifetime != NULL);
@@ -60,6 +65,13 @@ int main(void) {
     wd_frame_reset(&frame);
     CHECK(wd_frame_valid(&clone));
     CHECK(releases == 0);
+    CHECK(clone.data.drm.acquire_fence_fd != fence[0]);
+    CHECK(fcntl(fence[0], F_GETFD) == -1);
+    CHECK((fcntl(clone.data.drm.acquire_fence_fd, F_GETFD) & FD_CLOEXEC) != 0);
+    CHECK(!wd_frame_wait_acquire(&clone, 0));
+    CHECK(write(fence[1], "x", 1) == 1);
+    CHECK(wd_frame_wait_acquire(&clone, 0));
+    close(fence[1]);
     CHECK((fcntl(clone.data.drm.planes[0].fd, F_GETFD) & FD_CLOEXEC) != 0);
     wd_frame_reset(&clone);
 

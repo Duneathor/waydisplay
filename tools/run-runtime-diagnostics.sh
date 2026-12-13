@@ -26,7 +26,14 @@ for diagnostic in memcheck sanitizers; do
         fi
         for profile in ${WAYDISPLAY_DIAGNOSTIC_PROFILES:-plaintext}; do
             case $profile in plaintext|required) ;; *) echo "Invalid profile: $profile" >&2; exit 2;; esac
-            python3 "$runner" "--$profile" "$build" --diagnostics "$diagnostic" \
+            extra=()
+            if [[ $profile == required ]]; then
+                extra+=(--provision-security)
+            fi
+            if [[ ${WAYDISPLAY_DIAGNOSTIC_INTERACTIVE:-0} == 1 ]]; then
+                extra+=(--interactive --reconnect --audio)
+            fi
+            python3 "$runner" "${extra[@]}" "--$profile" "$build" --diagnostics "$diagnostic" \
                 --workload "$normal/waydisplay_perf_live_workload" \
                 --out "$out/$diagnostic-$scenario-$profile" \
                 --repeats 1 --display-size 640x480 --session-fps 15 --warmup 2 --duration 15 \

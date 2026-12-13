@@ -42,6 +42,8 @@ struct wd_video_encoder_packet {
 };
 
 bool wd_video_encoder_create(struct wd_video_encoder** out_encoder, const char* video_encoder_backend);
+/* Set the renderer preference before publishing the encoder to workers. */
+void wd_video_encoder_set_render_node(struct wd_video_encoder* encoder, const char* render_node);
 void wd_video_encoder_destroy(struct wd_video_encoder* encoder);
 void wd_video_encoder_reset(struct wd_video_encoder* encoder);
 

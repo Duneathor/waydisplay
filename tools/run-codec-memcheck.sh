@@ -10,7 +10,7 @@ for fixture in video_encoder video_codec_roundtrip; do
         printf '\n=== Memcheck: %s %s ===\n' "$fixture" "$codec" >&2
         rc=0
         valgrind --tool=memcheck --track-origins=yes --num-callers=30 \
-            --vex-guest-max-insns=16 --vex-iropt-level=0 \
+            --vex-guest-max-insns=16 \
             --error-exitcode=99 "$binary" "$codec" || rc=$?
         if [[ $rc != 0 && $rc != 77 ]]; then
             status=1

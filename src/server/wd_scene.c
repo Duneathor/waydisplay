@@ -242,6 +242,8 @@ static void view_set_activated(struct wd_view* view, bool activated) {
 #if WAYDISPLAY_ENABLE_XWAYLAND
     if (view->xwayland_surface)
     {
+        WD_LOG_DEBUG("Xwayland lifecycle event=focus window=0x%08x (%u) activated=%d",
+                     view->xwayland_surface->window_id, view->xwayland_surface->window_id, activated);
         wlr_xwayland_surface_activate(view->xwayland_surface, activated);
     }
 #endif
@@ -831,8 +833,6 @@ static void surface_commit_tracker_handle_commit(struct wl_listener* listener, v
         return;
     }
 
-    wd_server_mark_view_dirty(state->view);
-
     /*
      * Child/subsurface trees can appear after the toplevel has already been
      * created. Refresh the tracked set from any commit we do observe so the
@@ -1036,7 +1036,6 @@ static void view_handle_commit(struct wl_listener* listener, void* data) {
 
     struct wd_view* view = wl_container_of(listener, view, commit);
 
-    wd_server_mark_view_dirty(view);
     view_track_surface_commits(view);
     view_apply_fractional_scale(view);
 

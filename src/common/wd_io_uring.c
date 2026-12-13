@@ -3,6 +3,7 @@
 #include "waydisplay/wd_log.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 struct wd_io_uring_operation {
     uint32_t    mask;
@@ -52,4 +53,20 @@ bool wd_io_uring_require_operations(struct io_uring* ring, uint32_t required_ope
 
     io_uring_free_probe(probe);
     return supported;
+}
+
+bool wd_io_uring_try_init(struct io_uring* ring, unsigned entries, uint32_t operations, const char* owner) {
+    const int rc = io_uring_queue_init(entries, ring, 0);
+    if (rc < 0)
+    {
+        WD_LOG_WARN("%s: io_uring setup failed (%s); using nonblocking sockets", owner, strerror(-rc));
+        return false;
+    }
+    if (!wd_io_uring_require_operations(ring, operations, owner))
+    {
+        io_uring_queue_exit(ring);
+        WD_LOG_WARN("%s: io_uring probe failed; using nonblocking sockets", owner);
+        return false;
+    }
+    return true;
 }

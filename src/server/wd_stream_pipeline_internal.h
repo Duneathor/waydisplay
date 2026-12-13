@@ -38,6 +38,7 @@ struct wd_stream_video_snapshot {
     size_t          pixel_capacity;
     size_t          pixel_count;
     uint64_t        copy_ns;
+    uint64_t        captured_ns;
     bool            ready;
     struct wd_frame gpu_frame;
 };
@@ -45,7 +46,7 @@ struct wd_stream_video_snapshot {
 bool        wd_stream_frame_worker_init(struct wd_server* server);
 void        wd_stream_frame_worker_destroy(struct wd_server* server);
 bool        wd_stream_frame_worker_idle(struct wd_server* server);
-bool        wd_stream_frame_worker_submit(struct wd_server* server);
+bool        wd_stream_frame_worker_submit(struct wd_server* server, uint64_t captured_ns);
 void        wd_stream_frame_worker_request_service(struct wd_server* server);
 bool        wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_damage_view* damage, bool force_full_refresh,
                                     bool cpu_framebuffer_refreshed, bool* changed_tiles, uint32_t changed_capacity,

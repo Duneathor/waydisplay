@@ -89,6 +89,10 @@ class LiveRunnerTest(unittest.TestCase):
             live_runner.check_diagnostic_exit(args, endpoint)
         report.write_text("==42== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)\n")
         live_runner.check_diagnostic_exit(args, endpoint)
+        report.write_text("==43== ERROR SUMMARY: 0 errors from 0 contexts\n"
+                          "==42== ERROR SUMMARY: 1 errors from 1 contexts\n")
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_diagnostic_exit(args, endpoint)
         report.write_text("==42== ERROR SUMMARY: 1 errors from 1 contexts\n")
         with self.assertRaises(live_runner.RunFailure):
             live_runner.check_diagnostic_exit(args, endpoint)
@@ -101,6 +105,7 @@ class LiveRunnerTest(unittest.TestCase):
             argv = endpoint.call_args.args[0]
             self.assertEqual(argv[-2:], ["viewer", "127.0.0.1"])
             self.assertIn("--vex-guest-max-insns=16", argv)
+            self.assertNotIn("--vex-iropt-level=0", argv)
             self.assertIn("--error-exitcode=99", argv)
             self.assertIn("--keep-debuginfo=yes", argv)
             self.assertIn(f"--log-file={log.with_suffix('.memcheck.log')}", argv)
@@ -139,6 +144,9 @@ class LiveRunnerTest(unittest.TestCase):
             "perf-input: sequence=3 offered_ns=15000000 queued=0\n"
             "perf-input: sequence=4 offered_ns=19000000 queued=1\n"
             "perf-input: sequence=5 offered_ns=20000000 queued=1\n"
+            "perf-tile-receive: sequence=1 received_ns=10500000\n"
+            "perf-tile-receive: sequence=1 received_ns=10600000\n"
+            "perf-tile-receive: sequence=5 received_ns=21000000\n"
             "perf-present: sequence=1 presented_ns=11000000\n"
             "perf-present: sequence=1 presented_ns=13000000\n"
             "perf-present: sequence=2 presented_ns=17000001\n"
@@ -149,8 +157,59 @@ class LiveRunnerTest(unittest.TestCase):
         self.assertEqual(metrics["inputs_offered"], 4)
         self.assertEqual(metrics["inputs_rejected"], 1)
         self.assertEqual(metrics["inputs_without_correlation"], 1)
+        self.assertEqual(metrics["inputs_presented_late"], 1)
+        self.assertEqual(metrics["inputs_received_on_tiles"], 1)
+        self.assertEqual(metrics["input_tile_receive_p50_ms"], .5)
         self.assertEqual(metrics["input_p50_ms"], 1)
         self.assertEqual(metrics["input_p99_ms"], 5)
+
+    def test_resize_requires_acknowledged_tiles_and_new_video_epoch(self):
+        frames = [(100, 4), (300, 6)]
+        tiles = [(200, 5, 70)]
+        ack = b"perf-recovery: expected=5 presented=5 reports=1"
+        self.assertEqual(live_runner.video_resize_recovery_ms(tiles, frames, ack), .0001)
+        for bad_tiles, bad_frames, bad_ack in (
+            (tiles, frames, b"perf-recovery: expected=5 presented=3"),
+            ([(200, 0, 0)], frames, ack),
+            (tiles, frames[1:], ack),
+            (tiles, [(100, 4), (300, 4)], ack),
+        ):
+            with self.assertRaises(live_runner.RunFailure):
+                live_runner.video_resize_recovery_ms(bad_tiles, bad_frames, bad_ack)
+
+    def test_video_epoch_match_audio_and_interval_boundaries(self):
+        server = self.directory / "server.log"
+        client = self.directory / "client.log"
+        server.write_text("perf-video-input: epoch=3 frame=1 sequence=9\n"
+                          "perf-video-input: epoch=4 frame=1 sequence=10\n"
+                          "[time] WayDisplay [stats]: video-cadence/interval: encoded_fps=12.5\n")
+        client.write_text("perf-input: sequence=9 offered_ns=100 queued=1\n"
+                          "perf-input: sequence=10 offered_ns=200 queued=1\n"
+                          "perf-video-frame: presented_ns=300 epoch=4 frame=1\n"
+                          "perf-frame: presented_ns=300 size=800x600\n"
+                          "perf-audio: queued_ns=600 playhead=1 signal=1\n"
+                          "perf-audio: queued_ns=700 playhead=2 signal=0\n"
+                          "perf-audio: queued_ns=800 playhead=3 signal=1\n"
+                          "perf-frame: presented_ns=1000000100 size=800x600\n")
+        metrics = live_runner.current_metrics(client, 100, 1000000100, 500, server)
+        self.assertEqual(metrics["inputs_correlated"], 1)
+        self.assertEqual(metrics["input_p50_ms"], .0001)
+        self.assertTrue(metrics["audio_playhead_advanced"])
+        self.assertFalse(live_runner.current_metrics(client, 100, 800, 500)["audio_playhead_advanced"])
+        live_runner.write_intervals(self.directory, client, server, 100, 1000000101, 0, server.stat().st_size)
+        data = json.loads((self.directory / "intervals.json").read_text())
+        self.assertEqual([row["remote"] for row in data["client_windows"]], [1, 1])
+        self.assertEqual(data["client_windows"][0]["audio_signal"], 2)
+        self.assertEqual(data["server_reports"][0]["fields"]["encoded_fps"], "12.5")
+
+    def test_comparison_requires_matched_workload_and_uses_successes(self):
+        baseline = {"profiles": {"required": {}}, "options": {"duration": 5}, "runs": [
+            {"profile": "required", "status": "passed", "remote_present_fps": 10},
+            {"profile": "required", "status": "failed", "remote_present_fps": 100}]}
+        current = dict(baseline, runs=[{"profile": "required", "status": "passed", "remote_present_fps": 15}])
+        self.assertEqual(live_runner.compare_results(current, baseline)[0]["delta"], 5)
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.compare_results(dict(current, options={"duration": 6}), baseline)
 
     def test_premature_endpoint_exit_retains_failure(self):
         self.binary("waydisplay-server", SERVER)

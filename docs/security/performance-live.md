@@ -12,7 +12,7 @@ cmake --build bench-secure --target waydisplay_server_wlroots waydisplay_client_
   waydisplay_security_tool waydisplay_perf_live_workload
 ```
 
-Use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
+For automated loopback tests, pass `--provision-security`. The runner creates a temporary configuration per required run, pins the local identity using the security tool, and supplies a random password through a pipe. It removes the configuration when the endpoints stop. For an existing identity, use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
 
 ## Run a five-second check
 
@@ -37,7 +37,23 @@ python3 tools/performance/live_runner.py \
 
 The runner alternates the order and prompts once per required session. This workload uses tiles with audio disabled. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
 
-For a video test, add `--video-mode force --video-codec h265` and check the logs for successful encode and decode. For an audio test, add `--audio` and use an audio-producing workload. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
+For a video test, add `--video-mode force --video-codec h265`. The runner checks codec negotiation and requires decoded video presentation within the measurement window. For audio, add `--audio` with a working PipeWire session manager and a playback device. The supplied workload plays a 500 Hz tone. The client must queue non-silent PCM while its playback clock advances. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
+
+## Interactive sessions
+
+Use a dedicated X11 viewer display with xdotool installed. The driver selects the viewer by PID and title, focuses it, moves the pointer, presses Space repeatedly and resizes the window. Run on a display with room to grow by 64 by 32 pixels.
+
+```sh
+python3 tools/performance/live_runner.py \
+  --required bench-secure --provision-security --interactive --reconnect --audio \
+  --video-mode force --video-codec h264 --software-video --compositor-renderer pixman \
+  --workload bench-secure/waydisplay_perf_live_workload --display-size 800x600 \
+  --duration 30 --warmup 5 --repeats 1 --out results/interactive
+```
+
+Reconnect restarts the viewer against the same server and workload before measurement. The interactive check requires remote key and pointer events, a correlated presentation, a new remote size and clean shutdown. Forced video must present before and after resize. The server must also receive the recovery tile epoch from the viewer. Returning to video after a recovery timeout fails this check. For another viewer backend, supply `--input-driver PATH`. The driver receives the viewer PID through `WAYDISPLAY_CLIENT_PID`. Custom interactive workloads must emit `perf-workload-key` and `perf-workload-pointer` when they receive events.
+
+The runtime diagnostics script accepts `WAYDISPLAY_DIAGNOSTIC_INTERACTIVE=1` and `WAYDISPLAY_DIAGNOSTIC_PROFILES=required`. Build the security tool in both endpoint builds. Run native measurements separately from Memcheck and sanitizers. Diagnostic failures and endpoint exit codes are retained in the manifest. Use Memcheck with its default VEX optimization level. Disabling VEX optimization produced spurious undefined-value reports in the full-process test. Any nonzero error summary in an endpoint log fails validation, even if another process in the log reports zero.
 
 ## Read the results
 
@@ -45,3 +61,13 @@ For a video test, add `--video-mode force --video-codec h265` and check the logs
 - `remote_present_fps` counts remote frame presentations. Input percentiles use matched inputs through successful SDL presentation. Blank percentiles mean there were no matched samples. These timings do not measure physical display scanout.
 - Periodic UDP and render counters need complete 60-second log intervals. Use at least `--duration 130` with the default warmup to collect those counters. Process CPU and final memory samples are separate.
 - These runs measure loopback. Use two hosts for physical network measurements. [Component benchmarks](benchmarks.md)
+
+Each run writes `intervals.json` with monotonic client windows and separately timestamped server reports. Video inputs are matched by content epoch and frame ID using the latest injection preceding capture. The sample records elapsed time to a successfully presented frame. Multiple inputs can precede one capture. The built-in driver spaces pointer movement, key press and release so each can reach a different capture. The server still tags only the latest injection. A late presentation is counted in both `inputs_presented_late` and `inputs_without_correlation` and is excluded from input percentiles. Read the counts of rejected and unmatched events alongside the percentiles.
+
+Supply `--baseline results/previous/manifest.json` to generate `comparison.json`. It reports the median of each run-level metric by profile, sample counts and the current median minus the baseline median. Use matching workload paths and hashes, timing, CPU affinity, drivers and media options. Only successful runs contribute. Compare the recorded builds and endpoint logs before attributing a change to code.
+
+For tile sessions, `inputs_received_on_tiles` counts distinct offered inputs whose tagged first fragment reached the viewer. The `input_tile_receive_*_ms` percentiles use the viewer's monotonic clock at both ends. A packet arriving does not establish presentation. The viewer can replace a pending tile with a newer generation before uploading it. Only exact matches on successful presentation count toward the smoke test. For forced interactive video, `video_resize_recovery_ms` measures the gap from the first resized presentation to video in a newer epoch after recovery tiles were shown. It excludes the window resize debounce.
+
+### Reproducing dependency diagnostics
+
+Keep the installed-library results alongside any comparison with alternate libraries. On Debian 13, the software Vulkan client with Mesa 25.0.7 triggered a zero-size reallocation report in Lavapipe. A separate run using Mesa 26.1.6 and one Lavapipe worker was clean. The isolated AV1 encoder reported invalid writes inside FFmpeg 7.1.5 during codec setup. Repeat with 7.1.6. For HEVC, compare the distribution x265 4.1 library with the same release built with `-DENABLE_ASSEMBLY=OFF` in a separate directory. Verify the resolved paths printed by `tools/run-codec-memcheck.sh`. The scalar build isolates assembly-specific reports and must not be used to claim that the optimized library passed. These are test environment choices. Production codec and renderer selection are unchanged.

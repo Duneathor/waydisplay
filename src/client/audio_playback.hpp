@@ -14,13 +14,14 @@ struct ClientAudioClockStatus {
     uint64_t output_rebases  = 0;
 };
 
-bool        client_audio_playback_create(ClientAudioPlayback** out_playback);
+bool        client_audio_playback_create(ClientAudioPlayback** out_playback, bool performance_trace = false);
 void        client_audio_playback_destroy(ClientAudioPlayback* playback);
 bool        client_audio_playback_available();
 const char* client_audio_playback_backend_name();
 
 bool    client_audio_playback_configure(ClientAudioPlayback* playback, const wd_audio_config_payload& config, uint16_t target_latency_ms);
-bool    client_audio_playback_handle_packet(ClientAudioPlayback* playback, const uint8_t* payload, uint32_t payload_size);
+bool    client_audio_playback_handle_packet(ClientAudioPlayback* playback, const uint8_t* payload, uint32_t payload_size,
+                                         uint64_t queue_age_ns);
 void    client_audio_playback_reset(ClientAudioPlayback* playback);
 bool    client_audio_playback_is_configured(ClientAudioPlayback* playback);
 bool    client_audio_playback_is_playing(ClientAudioPlayback* playback);

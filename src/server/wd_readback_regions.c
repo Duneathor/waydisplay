@@ -1,6 +1,7 @@
 #include "wd_readback_regions.h"
 
 #include <limits.h>
+#include <string.h>
 
 static void set_full_region(int max_width, int max_height, struct wd_readback_region* regions, bool* out_full_readback) {
     regions[0]         = (struct wd_readback_region){.x = 0, .y = 0, .width = max_width, .height = max_height};
@@ -125,4 +126,17 @@ size_t wd_readback_plan_regions(bool full_damage, const bool* damage_tiles, uint
     *out_full_readback =
         region_count == 1 && regions[0].x == 0 && regions[0].y == 0 && regions[0].width == max_width && regions[0].height == max_height;
     return region_count;
+}
+
+void wd_readback_publish_regions(uint32_t* destination, const uint32_t* scratch, size_t stride_pixels,
+                                 const struct wd_readback_region* regions, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+    {
+        const struct wd_readback_region* r = &regions[i];
+        for (int y = r->y; y < r->y + r->height; ++y)
+        {
+            const size_t offset = (size_t)y * stride_pixels + r->x;
+            memcpy(destination + offset, scratch + offset, (size_t)r->width * sizeof(*scratch));
+        }
+    }
 }

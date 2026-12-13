@@ -35,6 +35,13 @@ int main() {
     CHECK(video.audio_reserved_bytes_per_second < video.audio_cap_bytes_per_second);
     CHECK(wd_bandwidth_plan_media_bytes(&video, WD_BANDWIDTH_MODE_VIDEO) == video.video_bytes_per_second);
 
+    CHECK(wd_bandwidth_video_target_kib(video.video_bytes_per_second, 0) == WD_VIDEO_DEFAULT_BITRATE_KIB_PER_SECOND);
+    CHECK(wd_bandwidth_video_target_kib(video.video_bytes_per_second, 2000) == 2000);
+    CHECK(wd_bandwidth_video_target_kib(3200ull * 1024, 8192) == 3200);
+    CHECK(wd_bandwidth_video_target_kib(0, 3500) == 3500);
+    CHECK(wd_bandwidth_video_target_kib(UINT64_MAX, UINT32_MAX) == UINT32_MAX);
+    CHECK(wd_bandwidth_video_target_kib(1023, 0) == 1);
+
     const auto tiles = wd_bandwidth_plan_build(link, WD_BANDWIDTH_MODE_TILES, true, 128000u);
     CHECK(wd_bandwidth_plan_is_valid(&tiles, WD_BANDWIDTH_MODE_TILES));
     CHECK(tiles.fresh_tile_bytes_per_second == pct(link, 70u));

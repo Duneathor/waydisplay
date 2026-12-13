@@ -10,7 +10,10 @@
 
 #include <drm_fourcc.h>
 #include <string.h>
+#include <xf86drm.h>
+#include <wlr/render/drm_syncobj.h>
 #include <wlr/render/pixman.h>
+#include <wlr/render/swapchain.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_damage_ring.h>
 
@@ -92,6 +95,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     if (server)
     {
         server->framebuffer_refreshed_by_render = false;
+        server->linear_readback_pending = false;
     }
     if (!server || !server->scene_output || !server->output || !server->renderer || !server->framebuffer_xrgb8888 ||
         !server->framebuffer_readback_xrgb8888)
@@ -99,7 +103,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         return WD_RENDER_RESULT_ERROR;
     }
 
-    wd_frame_reset(&server->captured_video_frame);
+    wd_frame_reset(&server->captured_frame);
     wd_gpu_capture_reap(&server->gpu_capture);
 
     struct wlr_output_state state;
@@ -108,6 +112,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     enum wd_render_result result            = WD_RENDER_RESULT_ERROR;
     bool                  built_state       = false;
     bool                  cpu_capture_ready = false;
+    size_t                partial_regions = 0;
 
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS
     const bool capture_profile = wd_log_would_log(WD_LOG_LEVEL_STATS);
@@ -160,22 +165,32 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         server->net.stats.video_gpu_capture_attempts++;
         pthread_mutex_unlock(&server->net.lock);
 
-        if (wd_gpu_capture_export_wlr_buffer(&server->gpu_capture, state.buffer, 0, &server->captured_video_frame))
+        if (wd_gpu_capture_export_wlr_buffer(&server->gpu_capture, state.buffer, 0, &server->captured_frame))
         {
+            enum wd_video_gpu_capture_eligibility eligibility =
+                wd_video_gpu_capture_frame_eligibility(&server->captured_frame, server->display_width, server->display_height);
+            if (eligibility == WD_GPU_CAPTURE_ELIGIBLE && state.wait_timeline)
+            {
+                server->captured_frame.data.drm.acquire_fence_fd =
+                    wlr_drm_syncobj_timeline_export_sync_file(state.wait_timeline, state.wait_point);
+                if (server->captured_frame.data.drm.acquire_fence_fd < 0)
+                {
+                    eligibility = WD_GPU_CAPTURE_FENCE;
+                }
+            }
             pthread_mutex_lock(&server->net.lock);
             server->net.stats.video_gpu_export_success++;
+            server->net.stats.video_gpu_capture_eligibility[eligibility]++;
+            server->net.stats.video_gpu_frame_ineligible += eligibility != WD_GPU_CAPTURE_ELIGIBLE;
             pthread_mutex_unlock(&server->net.lock);
 
-            if (wd_video_gpu_capture_frame_eligible(&server->captured_video_frame, server->display_width, server->display_height))
+            if (eligibility == WD_GPU_CAPTURE_ELIGIBLE)
             {
                 result = WD_RENDER_RESULT_FRAME;
                 goto commit_only;
             }
 
-            pthread_mutex_lock(&server->net.lock);
-            server->net.stats.video_gpu_frame_ineligible++;
-            pthread_mutex_unlock(&server->net.lock);
-            wd_frame_reset(&server->captured_video_frame);
+            wd_frame_reset(&server->captured_frame);
         }
         else
         {
@@ -186,6 +201,16 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
                 wd_video_gpu_capture_backoff_after_failure(server->net.video_gpu_capture_backoff_until_ns, failure_ns);
             pthread_mutex_unlock(&server->net.lock);
         }
+    }
+
+    /* Only map our swapchain storage. A direct-scanout client's shm pool
+     * can be resized or truncated independently of our worker. */
+    if (wlr_renderer_is_pixman(server->renderer) && !state.wait_timeline && server->output->swapchain &&
+        wlr_swapchain_has_buffer(server->output->swapchain, state.buffer) &&
+        wd_gpu_capture_map_shm(&server->gpu_capture, state.buffer, &server->captured_frame))
+    {
+        result = WD_RENDER_RESULT_FRAME;
+        goto commit_only;
     }
 
     int read_width = state.buffer->width < (int)server->display_width ? state.buffer->width : (int)server->display_width;
@@ -211,7 +236,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     struct wd_readback_region read_regions[WD_SERVER_READBACK_REGION_CAPACITY];
     bool                      full_readback = true;
     const size_t              read_region_count =
-        wd_readback_plan_regions(server->damage_all_tiles, server->damage_tiles, server->damage_tile_count, server->total_base_tiles,
+        wd_readback_plan_regions(server->framebuffer_needs_full_readback || server->damage_all_tiles, server->damage_tiles, server->damage_tile_count, server->total_base_tiles,
                                  server->base_tiles_x, server->base_tile_width, server->base_tile_height, read_width, read_height,
                                  read_regions, WD_SERVER_READBACK_REGION_CAPACITY, &full_readback);
     if (read_region_count == 0)
@@ -219,8 +244,29 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         goto commit_only;
     }
 
+    /* Keep sparse damage on the region path. A complete, linear render
+     * buffer can be read by the worker without a graphics context. */
+    if (full_readback && !wlr_renderer_is_pixman(server->renderer) && server->output->swapchain &&
+        wlr_swapchain_has_buffer(server->output->swapchain, state.buffer) && wd_now_ns() >= server->linear_readback_retry_ns &&
+        wd_gpu_capture_retain_linear(&server->gpu_capture, &state, &server->captured_frame))
+    {
+        server->linear_readback_pending = true;
+        result = WD_RENDER_RESULT_FRAME;
+        goto commit_only;
+    }
+
+    /* Texture and data-pointer reads have no explicit wait parameter. Only
+     * synchronous fallback takes this path. An unsignalled point must never
+     * publish pixels, including when sync_file export was unavailable. */
+    if (state.wait_timeline &&
+        drmSyncobjTimelineWait(state.wait_timeline->drm_fd, &state.wait_timeline->handle, &state.wait_point, 1,
+                               wd_now_ns() + WD_CAPTURE_FENCE_TIMEOUT_MS * WD_NSEC_PER_MSEC,
+                               DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL) != 0)
+    {
+        goto out;
+    }
+
     uint32_t* const readback = server->framebuffer_readback_xrgb8888;
-    memcpy(readback, server->framebuffer_xrgb8888, server->framebuffer_bytes);
     if (full_readback && (full_read_width < (int)server->display_width || full_read_height < (int)server->display_height))
     {
         wd_readback_clear_pixels(readback, server->framebuffer_bytes / sizeof(*readback));
@@ -339,6 +385,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
     }
 
     wlr_texture_destroy(texture);
+    partial_regions = full_readback ? 0 : read_region_count;
     cpu_capture_ready = true;
     result            = WD_RENDER_RESULT_FRAME;
 
@@ -357,10 +404,24 @@ commit_only:
 
             result = WD_RENDER_RESULT_ERROR;
         }
-        else if (cpu_capture_ready)
+        else if (result == WD_RENDER_RESULT_FRAME)
         {
-            memcpy(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888, server->framebuffer_bytes);
-            server->framebuffer_refreshed_by_render = true;
+            /* The CPU framebuffer misses all damage from GPU-only frames.
+             * Refresh it completely on the first return to CPU capture. */
+            server->framebuffer_needs_full_readback = server->captured_frame.storage == WD_FRAME_STORAGE_DRM_PRIME;
+            if (cpu_capture_ready)
+            {
+                if (partial_regions)
+                {
+                    wd_readback_publish_regions(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888,
+                                                server->display_width, read_regions, partial_regions);
+                }
+                else
+                {
+                    memcpy(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888, server->framebuffer_bytes);
+                }
+                server->framebuffer_refreshed_by_render = true;
+            }
         }
     }
 
@@ -369,7 +430,7 @@ out:
      * commits it. A failed capture or commit must invalidate that history. */
     if (result == WD_RENDER_RESULT_ERROR)
     {
-        wd_frame_reset(&server->captured_video_frame);
+        wd_frame_reset(&server->captured_frame);
         wlr_damage_ring_add_whole(&server->scene_output->damage_ring);
         wlr_output_schedule_frame(server->output);
     }

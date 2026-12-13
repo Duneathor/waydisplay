@@ -1399,6 +1399,9 @@ bool video_payload_to_packet(ClientState& state, wd_buffer* owner, uint32_t payl
     if (validation != WD_CLIENT_VIDEO_PACKET_VALID)
     {
         state.stats.video_invalid_frames_rx.fetch_add(1, std::memory_order_relaxed);
+        if (state.stream_config.performance_trace)
+            wd_log_status("perf-video-reject: validation=%d epoch=%llu frame=%llu", (int)validation,
+                          (unsigned long long)packet.header.content_epoch, (unsigned long long)packet.header.frame_id);
         if (validation == WD_CLIENT_VIDEO_PACKET_INVALID_GEOMETRY)
         {
             reset_video_decoder(state, "video frame geometry mismatch");
@@ -1499,6 +1502,9 @@ void handle_video_frame(ClientState& state, wd_buffer* owner, uint32_t payload_s
     const ClientContentEpochDecision content_decision = client_accept_content_epoch(state, packet.header.content_epoch, content_owner);
     if (content_decision == ClientContentEpochDecision::Stale)
     {
+        if (state.stream_config.performance_trace)
+            wd_log_status("perf-video-reject: stale_epoch=%llu frame=%llu", (unsigned long long)packet.header.content_epoch,
+                          (unsigned long long)packet.header.frame_id);
         state.stats.video_stale_frames_dropped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
@@ -1691,7 +1697,8 @@ void handle_video_frame(ClientState& state, wd_buffer* owner, uint32_t payload_s
      * available for upload. */
 }
 
-bool process_audio_message(ClientState& state, uint16_t message_type, const uint8_t* payload, uint32_t payload_size) {
+bool process_audio_message(ClientState& state, uint16_t message_type, const uint8_t* payload, uint32_t payload_size,
+                           uint64_t queue_age_ns) {
     state.stats.audio_messages_rx.fetch_add(1, std::memory_order_relaxed);
     state.stats.audio_bytes_rx.fetch_add(payload_size, std::memory_order_relaxed);
 
@@ -1720,7 +1727,7 @@ bool process_audio_message(ClientState& state, uint16_t message_type, const uint
         const uint64_t before_discontinuities = client_audio_playback_discontinuities(state.session.audio_playback);
         const uint64_t before_late_drops      = client_audio_playback_late_drops(state.session.audio_playback);
         const uint64_t before_underflows      = client_audio_playback_underflows(state.session.audio_playback);
-        ok                                    = client_audio_playback_handle_packet(state.session.audio_playback, payload, payload_size);
+        ok                                    = client_audio_playback_handle_packet(state.session.audio_playback, payload, payload_size, queue_age_ns);
         const uint64_t after_discontinuities  = client_audio_playback_discontinuities(state.session.audio_playback);
         const uint64_t after_late_drops       = client_audio_playback_late_drops(state.session.audio_playback);
         const uint64_t after_underflows       = client_audio_playback_underflows(state.session.audio_playback);
@@ -1885,6 +1892,7 @@ bool enqueue_video_message(ClientState& state, wd_tcp_message& message) {
 }
 
 bool enqueue_audio_message(ClientState& state, wd_tcp_message& message) {
+    const uint64_t queued_ns = wd_now_ns();
     std::lock_guard<std::mutex> lock(state.session.media_queue_mutex);
     if (!state.session.media_workers_running.load(std::memory_order_acquire))
     {
@@ -1907,7 +1915,7 @@ bool enqueue_audio_message(ClientState& state, wd_tcp_message& message) {
     {
         return false;
     }
-    state.session.audio_decode_queue.push_back(ClientMediaPacket{message.message_type, buffer, payload_size, false});
+    state.session.audio_decode_queue.push_back(ClientMediaPacket{message.message_type, buffer, payload_size, false, queued_ns});
     state.session.audio_decode_ready.notify_one();
     return true;
 }
@@ -2257,7 +2265,9 @@ void client_audio_decode_worker_main(ClientState* state) {
     ClientMediaPacket packet{};
     while (pop_media_packet(*state, state->session.audio_decode_queue, state->session.audio_decode_ready, packet))
     {
-        const bool ok = process_audio_message(*state, packet.message_type, wd_buffer_const_data(packet.buffer), packet.payload_size);
+        const uint64_t queue_age_ns = wd_media_delta_ns(wd_now_ns(), packet.queued_ns);
+        const bool ok = process_audio_message(*state, packet.message_type, wd_buffer_const_data(packet.buffer), packet.payload_size,
+                                              queue_age_ns);
         release_media_packet(packet);
         if (!ok)
         {
@@ -2978,7 +2988,7 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
 
     if (!state.stream_config.disable_audio && client_audio_playback_available())
     {
-        if (!client_audio_playback_create(&state.session.audio_playback))
+        if (!client_audio_playback_create(&state.session.audio_playback, state.stream_config.performance_trace))
         {
             WD_LOG_WARN("failed to create audio playback state");
         }

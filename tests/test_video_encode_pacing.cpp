@@ -25,5 +25,12 @@ int main() {
     WD_TEST_CHECK(wd_video_encode_pacing_ewma(UINT64_C(40000000), UINT64_C(80000000)) == UINT64_C(50000000));
     WD_TEST_CHECK(wd_video_encode_pacing_ewma(UINT64_MAX - 1, UINT64_MAX) <= UINT64_MAX);
     WD_TEST_CHECK(wd_video_encode_pacing_ewma(1234, 0) == 1234);
+    uint64_t service_ns = 80000000;
+    WD_TEST_CHECK(wd_video_encode_pacing_cap(60, service_ns, 4) == 10);
+    for (unsigned frame = 0; frame < 12; ++frame)
+    {
+        service_ns = wd_video_encode_pacing_ewma(service_ns, 10000000);
+    }
+    WD_TEST_CHECK(wd_video_encode_pacing_cap(60, service_ns, 4) == 60);
     return 0;
 }

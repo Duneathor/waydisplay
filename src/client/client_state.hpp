@@ -517,6 +517,9 @@ struct ClientState {
     wd_server_config_payload config{};
     uint64_t                 media_clock_id              = 0;
     uint64_t                 media_clock_local_origin_ns = 0;
+    // Presentation-thread state for a continuous early-video run.
+    uint64_t                 audio_video_hold_epoch = 0;
+    bool                     audio_video_hold_bypassed = false;
 
     std::vector<uint32_t> framebuffer;
     std::vector<uint64_t> received_generation;

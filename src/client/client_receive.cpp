@@ -265,7 +265,12 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
     }
 
     const uint64_t packet_rx_ns = wd_now_ns();
-    const uint64_t prev_rx_ns   = state.stats.last_udp_packet_rx_ns.exchange(packet_rx_ns, std::memory_order_relaxed);
+    if (state.stream_config.performance_trace && udp_header.input_sequence)
+    {
+        wd_log_status("perf-tile-receive: sequence=%llu received_ns=%llu", (unsigned long long)udp_header.input_sequence,
+                      (unsigned long long)packet_rx_ns);
+    }
+    const uint64_t prev_rx_ns = state.stats.last_udp_packet_rx_ns.exchange(packet_rx_ns, std::memory_order_relaxed);
     if (prev_rx_ns != 0 && packet_rx_ns >= prev_rx_ns)
     {
         const uint64_t interarrival_ns = packet_rx_ns - prev_rx_ns;

@@ -164,6 +164,50 @@ static enum wd_async_udp_send_status fill_payload(void* user_data, uint8_t* outp
     return WD_ASYNC_UDP_SEND_QUEUED;
 }
 
+static bool test_fallback_burst(void) {
+    struct wd_async_udp_sender* sender = NULL;
+    CHECK(wd_async_udp_sender_create(&sender, 8));
+    if (wd_async_udp_sender_ring_active(sender))
+    {
+        wd_async_udp_sender_destroy(sender);
+        return true;
+    }
+
+    int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    CHECK(tx >= 0);
+    int                     rx = -1;
+    struct sockaddr_in      destination;
+    struct completion_probe sent = {0};
+    CHECK(configure_receiver(&rx, &destination));
+    for (uint8_t i = 0; i < 40; ++i)
+    {
+        CHECK(wd_async_udp_send_packet_generated(sender, tx, &destination, 4, fill_payload, &i, complete, &sent) ==
+              WD_ASYNC_UDP_SEND_QUEUED);
+        if (i == 15)
+        {
+            CHECK(wd_async_udp_sender_flush(sender));
+        }
+    }
+    CHECK(wd_async_udp_sender_flush(sender));
+    wd_async_udp_sender_reap_up_to(sender, 0);
+    CHECK(sent.calls == 0);
+    wd_async_udp_sender_reap_up_to(sender, 3);
+    CHECK(sent.calls == 3 && sent.success);
+    for (uint8_t i = 0; i < 40; ++i)
+    {
+        uint8_t packet[4];
+        CHECK(recv(rx, packet, sizeof(packet), 0) == 4);
+        CHECK(packet[0] == i);
+    }
+    wd_async_udp_sender_reap(sender);
+    CHECK(sent.calls == 40 && sent.success);
+    CHECK(wd_async_udp_sender_pending_bytes(sender) == 0);
+    wd_async_udp_sender_destroy(sender);
+    close(tx);
+    close(rx);
+    return true;
+}
+
 static bool test_generated_payload_and_abort(void) {
     struct wd_async_udp_sender* sender = NULL;
     CHECK(wd_async_udp_sender_create(&sender, 8));
@@ -208,7 +252,8 @@ int main(void) {
     }
     wd_async_udp_sender_destroy(probe);
 
-    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner() || !test_generated_payload_and_abort())
+    if (!test_owned_udp_slice() || !test_invalid_slice_keeps_caller_owner() || !test_generated_payload_and_abort() ||
+        !test_fallback_burst())
     {
         return 1;
     }

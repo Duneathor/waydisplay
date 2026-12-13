@@ -720,21 +720,8 @@ ClientAsyncTcpSender* client_async_tcp_sender_create(uint32_t entries, uint64_t 
         return nullptr;
     }
 
-    const int rc = io_uring_queue_init(entries, &sender->ring, 0);
-    if (rc < 0)
-    {
-        delete sender;
-        return nullptr;
-    }
-    if (!wd_io_uring_require_operations(&sender->ring, WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_ASYNC_CANCEL,
-                                        "client TCP sender"))
-    {
-        WD_UP_EXIT(sender, "client_async_tcp");
-        delete sender;
-        return nullptr;
-    }
-
-    sender->ring_ready        = true;
+    sender->ring_ready = wd_io_uring_try_init(&sender->ring, entries, WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_ASYNC_CANCEL, "client TCP sender");
+    sender->syscall_fallback = !sender->ring_ready;
     sender->max_pending_bytes = max_pending_bytes != 0 ? max_pending_bytes : WD_CLIENT_ASYNC_TCP_DEFAULT_PENDING_BYTES;
     return sender;
 }

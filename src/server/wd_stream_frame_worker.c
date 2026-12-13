@@ -1,6 +1,9 @@
 #include "waydisplay/wd_time.h"
+#include "wd_readback_pixels.h"
+#include "video_gpu_capture_runtime_policy.h"
 #include "wd_server_compositor.h"
 #include "wd_server_net.h"
+#include "wd_server_input.h"
 #include "wd_stream_pipeline_internal.h"
 
 #include <pthread.h>
@@ -21,7 +24,7 @@ struct wd_stream_frame_worker {
     bool*                           changed_tiles;
     uint32_t                        damage_capacity;
     struct wd_stream_video_snapshot video_snapshot;
-    struct wd_frame                 captured_video_frame;
+    struct wd_frame                 captured_frame;
     bool                            cpu_framebuffer_refreshed;
     bool                            damage_all_tiles;
     uint32_t                        damage_tile_count;
@@ -52,6 +55,74 @@ static bool worker_resize_damage_snapshot(struct wd_stream_frame_worker* worker,
     worker->changed_tiles   = resized_changed;
     worker->damage_capacity = tile_count;
     return true;
+}
+
+static uint64_t wd_stream_clamp_summary_interval(uint64_t value, uint64_t min_value, uint64_t max_value) {
+    if (value < min_value)
+    {
+        return min_value;
+    }
+    if (value > max_value)
+    {
+        return max_value;
+    }
+    return value;
+}
+
+static uint64_t wd_stream_delta_summary_interval_locked(struct wd_server* server) {
+    struct wd_net_state* net = &server->net;
+    bool active = net->retransmit_queue_count != 0 || net->stats.retx_req_rx != 0 || net->stats.retx_req_stale_generation != 0 ||
+                  net->stats.retx_req_upgraded_generation != 0 || net->stats.retx_tiles_superseded_by_fresh != 0 ||
+                  net->stats.client_partial_tiles_timed_out != 0 || net->stats.client_retx_requests_tx != 0;
+
+    uint64_t interval_ns = active ? net->active_summary_interval_ns : net->clean_summary_interval_ns;
+    if (interval_ns == 0)
+    {
+        interval_ns = active ? WD_LINK_ACTIVE_SUMMARY_INTERVAL_DEFAULT_NS : WD_LINK_CLEAN_SUMMARY_INTERVAL_DEFAULT_NS;
+    }
+
+    if (active)
+    {
+        uint64_t stale_or_superseded = net->stats.retx_req_stale_generation + net->stats.retx_tiles_superseded_by_fresh;
+        uint64_t repair_activity     = stale_or_superseded + net->stats.retx_tiles_req + net->stats.retx_req_ignored_live;
+        if (stale_or_superseded >= WD_SERVER_STALE_REPAIR_MIN_SAMPLES && repair_activity != 0 &&
+            stale_or_superseded * 100ull >= repair_activity * (uint64_t)WD_LINK_STALE_REPAIR_BACKOFF_PERCENT)
+        {
+            interval_ns *= WD_LINK_STALE_REPAIR_BACKOFF_MULTIPLIER;
+            interval_ns = wd_stream_clamp_summary_interval(interval_ns, WD_LINK_ACTIVE_SUMMARY_INTERVAL_MIN_NS, WD_LINK_ACTIVE_SUMMARY_INTERVAL_MAX_NS);
+            net->stats.tcp_summary_repair_backoff++;
+        }
+    }
+
+    net->stats.tcp_summary_budget_interval_ns = interval_ns;
+    return interval_ns;
+}
+
+static void wd_stream_service_control(struct wd_server* server) {
+    struct wd_net_state* net = &server->net;
+    pthread_mutex_lock(&net->lock);
+    wd_clipboard_send_pending_locked(server);
+    (void)wd_cursor_flush_pending_locked(server);
+    const uint64_t now_ns = wd_now_ns();
+
+    if (server->last_summary_ns == 0 || now_ns - server->last_summary_ns >= WD_GENERATION_SUMMARY_FULL_SANITY_INTERVAL_NS)
+    {
+        if (wd_stream_send_generation_summary_locked(server))
+        {
+            server->last_summary_ns       = now_ns;
+            server->last_delta_summary_ns = now_ns;
+        }
+    }
+    else
+    {
+        const uint64_t interval = wd_stream_delta_summary_interval_locked(server);
+        if ((server->last_delta_summary_ns == 0 || now_ns - server->last_delta_summary_ns >= interval) &&
+            net->summary_dirty_count != 0 && wd_stream_send_pending_generation_summary_locked(server))
+        {
+            server->last_delta_summary_ns = now_ns;
+        }
+    }
+    pthread_mutex_unlock(&net->lock);
 }
 
 static void* stream_frame_worker_main(void* data) {
@@ -91,7 +162,42 @@ static void* stream_frame_worker_main(void* data) {
             struct wd_stream_frame_analysis analysis;
             memset(&analysis, 0, sizeof(analysis));
             const bool force_full_refresh = wd_stream_frame_force_full_refresh(worker->server);
-            if (wd_stream_analyze_frame(worker->server, &damage, force_full_refresh, worker->cpu_framebuffer_refreshed,
+            bool capture_ok = true;
+            if (worker->captured_frame.storage == WD_FRAME_STORAGE_CPU_XRGB8888)
+            {
+                struct wd_frame* frame = &worker->captured_frame;
+                capture_ok = wd_readback_copy_pixels(worker->server->framebuffer_xrgb8888, worker->server->framebuffer_bytes,
+                                                     worker->server->display_width, worker->server->display_height,
+                                                     wd_frame_cpu_data(frame), frame->data.cpu.stride_bytes, frame->width, frame->height,
+                                                     WD_READBACK_RGB8888);
+                worker->cpu_framebuffer_refreshed = capture_ok;
+                wd_frame_reset(frame);
+                if (!capture_ok)
+                {
+                    wd_server_request_full_refresh(worker->server);
+                }
+            }
+            else if (worker->server->linear_readback_pending)
+            {
+                struct wd_server* server = worker->server;
+                capture_ok = wd_gpu_capture_read_linear(&worker->captured_frame, server->framebuffer_readback_xrgb8888,
+                                                        server->framebuffer_bytes, server->display_width, server->display_height);
+                wd_frame_reset(&worker->captured_frame);
+                if (capture_ok)
+                {
+                    uint32_t* previous = server->framebuffer_xrgb8888;
+                    server->framebuffer_xrgb8888 = server->framebuffer_readback_xrgb8888;
+                    server->framebuffer_readback_xrgb8888 = previous;
+                    server->framebuffer_needs_full_readback = false;
+                    worker->cpu_framebuffer_refreshed = true;
+                }
+                else
+                {
+                    server->linear_readback_retry_ns = wd_video_gpu_capture_backoff_deadline(wd_now_ns());
+                    wd_server_request_full_refresh(server);
+                }
+            }
+            if (capture_ok && wd_stream_analyze_frame(worker->server, &damage, force_full_refresh, worker->cpu_framebuffer_refreshed,
                                         worker->changed_tiles, worker->damage_capacity, &analysis))
             {
                 worker->video_snapshot.ready   = false;
@@ -99,10 +205,10 @@ static void* stream_frame_worker_main(void* data) {
                 wd_frame_reset(&worker->video_snapshot.gpu_frame);
                 if (wd_stream_video_snapshot_needed(worker->server))
                 {
-                    if (wd_frame_valid(&worker->captured_video_frame))
+                    if (wd_frame_valid(&worker->captured_frame))
                     {
-                        worker->video_snapshot.gpu_frame = worker->captured_video_frame;
-                        wd_frame_init(&worker->captured_video_frame);
+                        worker->video_snapshot.gpu_frame = worker->captured_frame;
+                        wd_frame_init(&worker->captured_frame);
                         worker->video_snapshot.ready = true;
                     }
                     else
@@ -138,12 +244,14 @@ static void* stream_frame_worker_main(void* data) {
             }
             /* A GPU-only mailbox item is useful only for this render. Do not
              * retain duplicated plane FDs after a rejected tile handoff. */
-            wd_frame_reset(&worker->captured_video_frame);
+            wd_frame_reset(&worker->captured_frame);
         }
         else
         {
             (void)wd_stream_process_queued_work(worker->server);
         }
+
+        wd_stream_service_control(worker->server);
 
         pthread_mutex_lock(&worker->lock);
         worker->active = false;
@@ -227,7 +335,7 @@ void wd_stream_frame_worker_destroy(struct wd_server* server) {
     }
 
     wd_frame_reset(&worker->video_snapshot.gpu_frame);
-    wd_frame_reset(&worker->captured_video_frame);
+    wd_frame_reset(&worker->captured_frame);
     free(worker->video_snapshot.pixels);
     free(worker->changed_tiles);
     free(worker->damage_tiles);
@@ -249,7 +357,7 @@ bool wd_stream_frame_worker_idle(struct wd_server* server) {
     return idle;
 }
 
-bool wd_stream_frame_worker_submit(struct wd_server* server) {
+bool wd_stream_frame_worker_submit(struct wd_server* server, uint64_t captured_ns) {
     if (!server || !server->stream_frame_worker)
     {
         return false;
@@ -269,10 +377,11 @@ bool wd_stream_frame_worker_submit(struct wd_server* server) {
     }
     worker->damage_all_tiles  = server->damage_all_tiles;
     worker->damage_tile_count = server->damage_tile_count;
-    wd_frame_reset(&worker->captured_video_frame);
-    worker->captured_video_frame = server->captured_video_frame;
-    wd_frame_init(&server->captured_video_frame);
-    worker->cpu_framebuffer_refreshed = server->framebuffer_refreshed_by_render;
+    wd_frame_reset(&worker->captured_frame);
+    worker->captured_frame = server->captured_frame;
+    wd_frame_init(&server->captured_frame);
+    worker->video_snapshot.captured_ns = captured_ns;
+    worker->cpu_framebuffer_refreshed  = server->framebuffer_refreshed_by_render;
     worker->frame_pending             = true;
     worker->service_pending           = false;
 

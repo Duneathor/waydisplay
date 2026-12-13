@@ -12,6 +12,9 @@ import platform
 import re
 import shlex
 import signal
+import secrets
+import statistics
+import tempfile
 import subprocess
 import sys
 import time
@@ -36,12 +39,15 @@ def file_hash(path):
 
 
 class Endpoint:
-    def __init__(self, argv, log, *, env=None, own_group=False):
+    def __init__(self, argv, log, *, env=None, own_group=False, password=None):
         self.log = log
         self.own_group = own_group
         with log.open("wb") as output:
-            self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
+            self.process = subprocess.Popen(argv, stdin=subprocess.PIPE if password else subprocess.DEVNULL, stdout=output,
                                             stderr=subprocess.STDOUT, env=env, start_new_session=own_group)
+        if password:
+            with self.process.stdin as pipe:
+                pipe.write(password)
         self.offset = 0
         self.pending = b""
         self.workload_pid = None
@@ -87,11 +93,11 @@ class Endpoint:
             self.process.wait()
 
 
-def diagnostic_endpoint(args, argv, log, *, env=None, own_group=False):
+def diagnostic_endpoint(args, argv, log, *, env=None, own_group=False, password=None):
     env = dict(os.environ if env is None else env)
     if args.diagnostics == "memcheck":
         argv = ["valgrind", "--tool=memcheck", "--track-origins=yes", "--num-callers=30",
-                "--vex-guest-max-insns=16", "--vex-iropt-level=0", "--error-exitcode=99",
+                "--vex-guest-max-insns=16", "--error-exitcode=99",
                 "--keep-debuginfo=yes", "--leak-check=full", "--errors-for-leak-kinds=definite,indirect",
                 "--trace-children=no", f"--log-file={log.with_suffix('.memcheck.log').resolve()}", *argv]
     elif args.diagnostics == "sanitizers":
@@ -99,7 +105,7 @@ def diagnostic_endpoint(args, argv, log, *, env=None, own_group=False):
                    UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1")
         # Preserve load addresses for libraries that dlclose removes before LSan runs.
         env.update(LD_DEBUG="files", LD_DEBUG_OUTPUT=str(log.with_suffix(".loader").resolve()))
-    return Endpoint(argv, log, env=env, own_group=own_group)
+    return Endpoint(argv, log, env=env, own_group=own_group, password=password)
 
 
 def check_diagnostic_exit(args, endpoint):
@@ -107,7 +113,10 @@ def check_diagnostic_exit(args, endpoint):
         raise endpoint.failure(f"diagnostic shutdown returned {endpoint.process.returncode}")
     if args.diagnostics == "memcheck":
         report = endpoint.log.with_suffix('.memcheck.log')
-        if not report.is_file() or not re.search(r"ERROR SUMMARY: 0 errors from 0 contexts", report.read_text(errors="replace")):
+        # Forked children can write summaries into the endpoint log as well.
+        text = report.read_text(errors="replace") if report.is_file() else ""
+        summaries = re.findall(r"ERROR SUMMARY: ([0-9,]+) errors from ([0-9,]+) contexts", text)
+        if not summaries or any(pair != ("0", "0") for pair in summaries):
             raise RunFailure(f"missing or non-clean Memcheck summary: {report}")
     elif re.search(r"AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:", endpoint.log.read_text(errors="replace")):
         raise endpoint.failure("sanitizer report detected")
@@ -147,31 +156,76 @@ def wait_until(probe, seconds, label):
         time.sleep(min(remaining, 0.05))
 
 
-def current_metrics(path, start_ns, end_ns, input_timeout_ns):
+def video_resize_recovery_ms(resized, video_frames, workload_events):
+    """Require a presented tile epoch acknowledged by the server before new video."""
+    first_resize = resized[0][0]
+    if not any(t < first_resize for t, _ in video_frames):
+        raise RunFailure("no video presentation before resize")
+    acknowledged = {int(expected) for expected, presented in
+                    re.findall(rb"perf-recovery: expected=(\d+) presented=(\d+)", workload_events)
+                    if 0 < int(expected) <= int(presented)}
+    tile = next(((t, epoch) for t, epoch, count in resized if count and epoch in acknowledged), None)
+    if not tile:
+        raise RunFailure("no acknowledgement of the resize recovery epoch")
+    for t, epoch in video_frames:
+        if t > tile[0] and epoch > tile[1]:
+            return (t - first_resize) / 1e6
+    raise RunFailure("video did not resume after resize")
+
+
+def current_metrics(path, start_ns, end_ns, input_timeout_ns, server_log=None):
+    video_inputs = {}
+    if server_log:
+        with server_log.open(errors="replace") as stream:
+            for line in stream:
+                match = re.search(r"perf-video-input: epoch=(\d+) frame=(\d+) sequence=(\d+)", line)
+                if match:
+                    video_inputs[match[1], match[2]] = int(match[3])
     offered = {}
+    received = {}
     presented = {}
     frames = 0
+    frame_times = []
+    playheads = []
     with path.open(errors="replace") as stream:
         for line in stream:
             if match := FRAME.search(line):
-                frames += start_ns <= int(match[1]) < end_ns
+                if start_ns <= int(match[1]) < end_ns:
+                    frames += 1
+                    frame_times.append(int(match[1]))
+            elif match := re.search(r"perf-audio: queued_ns=(\d+) playhead=(\d+) signal=1", line):
+                if start_ns <= int(match[1]) < end_ns:
+                    playheads.append(int(match[2]))
             elif match := INPUT.search(line):
                 sequence, timestamp, queued = map(int, match.groups())
                 if start_ns <= timestamp < end_ns:
                     offered[sequence] = (timestamp, queued)
+            elif match := re.search(r"perf-video-frame: presented_ns=(\d+) epoch=(\d+) frame=(\d+)", line):
+                sequence = video_inputs.get((match[2], match[3]))
+                if sequence:
+                    presented.setdefault(sequence, int(match[1]))
+            elif match := re.search(r"perf-tile-receive: sequence=(\d+) received_ns=(\d+)", line):
+                received.setdefault(int(match[1]), int(match[2]))
             elif match := PRESENT.search(line):
                 sequence, timestamp = map(int, match.groups())
                 presented.setdefault(sequence, timestamp)
     latencies = []
+    tile_receipts = []
     queue_rejected = 0
+    late = 0
     for sequence, (offered_ns, queued) in offered.items():
         if not queued:
             queue_rejected += 1
             continue
+        if sequence in received and received[sequence] >= offered_ns:
+            tile_receipts.append((received[sequence] - offered_ns) / 1e6)
         presented_ns = presented.get(sequence)
+        if presented_ns is not None and presented_ns - offered_ns > input_timeout_ns:
+            late += 1
         if presented_ns is not None and 0 <= presented_ns - offered_ns <= input_timeout_ns:
             latencies.append((presented_ns - offered_ns) / 1e6)
     latencies.sort()
+    tile_receipts.sort()
     metrics = {
         "trace_status": "available",
         "remote_presents": frames,
@@ -179,9 +233,16 @@ def current_metrics(path, start_ns, end_ns, input_timeout_ns):
         "inputs_offered": len(offered),
         "inputs_rejected": queue_rejected,
         "inputs_correlated": len(latencies),
+        "inputs_received_on_tiles": len(tile_receipts),
+        "inputs_presented_late": late,
         "inputs_without_correlation": len(offered) - queue_rejected - len(latencies),
     }
+    intervals = sorted((b - a) / 1e6 for a, b in zip(frame_times, frame_times[1:]))
+    metrics["audio_signal_packets"] = len(playheads)
+    metrics["audio_playhead_advanced"] = any(b > a for a, b in zip(playheads, playheads[1:]))
     for key, quantile in (("p50", .5), ("p95", .95), ("p99", .99), ("p999", .999)):
+        metrics[f"frame_interval_{key}_ms"] = intervals[math.ceil(len(intervals) * quantile) - 1] if intervals else None
+        metrics[f"input_tile_receive_{key}_ms"] = tile_receipts[math.ceil(len(tile_receipts) * quantile) - 1] if tile_receipts else None
         metrics[f"input_{key}_ms"] = latencies[math.ceil(len(latencies) * quantile) - 1] if latencies else None
     return metrics
 
@@ -213,11 +274,80 @@ def interval_metrics(path, start_offset, end_offset):
     return totals
 
 
+def write_intervals(directory, client, server, start_ns, end_ns, server_start, server_end):
+    """Keep local monotonic presentation windows and independent endpoint observations."""
+    windows = {}
+    for left in range(start_ns, end_ns, 10**9):
+        windows[left] = dict(start_ns=left, end_ns=min(left + 10**9, end_ns), remote=0, video=0, audio_signal=0)
+    with client.open(errors="replace") as stream:
+        for line in stream:
+            event = re.search(r"perf-(frame|video-frame|audio): (?:presented|queued)_ns=(\d+)", line)
+            if not event:
+                continue
+            timestamp = int(event[2])
+            if not start_ns <= timestamp < end_ns:
+                continue
+            key = {"frame": "remote", "video-frame": "video", "audio": "audio_signal"}[event[1]]
+            if key != "audio_signal" or "signal=1" in line:
+                windows[start_ns + (timestamp - start_ns) // 10**9 * 10**9][key] += 1
+    observations = []
+    with server.open("rb") as stream:
+        stream.seek(server_start)
+        for line in stream.read(server_end - server_start).decode(errors="replace").splitlines():
+            if match := re.search(r"^\[([^]]+)\].*? ([\w-]+)/interval: (.+)", line):
+                fields = dict(re.findall(r"(\w+)=([^ ]+)", match[3]))
+                observations.append(dict(log_time=match[1], group=match[2], fields=fields))
+    (directory / "intervals.json").write_text(json.dumps(
+        {"client_windows": list(windows.values()), "server_reports": observations}, indent=2) + "\n")
+
+
+def compare_results(current, baseline):
+    for key in ("workload", "cpu_model", "cpu_affinity", "input_driver_sha256"):
+        if current.get(key) != baseline.get(key):
+            raise RunFailure(f"comparison mismatch in {key}")
+    for key in ("scenario", "duration", "warmup", "input_timeout", "display_size", "session_fps", "video_mode", "video_codec",
+                "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "diagnostics"):
+        if current["options"].get(key) != baseline["options"].get(key):
+            raise RunFailure(f"comparison mismatch in {key}")
+    rows = []
+    for profile in current["profiles"]:
+        groups = [[r for r in report["runs"] if r["profile"] == profile and r["status"] == "passed"]
+                  for report in (baseline, current)]
+        if not all(groups):
+            raise RunFailure(f"missing successful {profile} runs for comparison")
+        for key in ("remote_present_fps", "frame_interval_p99_ms", "input_p99_ms", "server_cpu_percent",
+                    "client_cpu_percent", "video_presents", "video_resize_recovery_ms", "audio_signal_packets"):
+            samples = [[r[key] for r in group if r.get(key) is not None] for group in groups]
+            if all(samples):
+                before, after = map(statistics.median, samples)
+                rows.append(dict(profile=profile, metric=key, baseline_median=before, current_median=after,
+                                 delta=after - before, baseline_runs=len(samples[0]), current_runs=len(samples[1])))
+    return rows
+
+
 def run_profile(args, spec, profile, directory, run):
+    with tempfile.TemporaryDirectory(prefix="waydisplay-") as config:
+        env = os.environ.copy()
+        password = None
+        if profile == "required" and args.provision_security:
+            env["XDG_CONFIG_HOME"] = config
+            tool = executable(args.required / "waydisplay-security")
+            password = secrets.token_hex(24).encode()
+            subprocess.run([tool, "init"], env=env, check=True, stdout=subprocess.DEVNULL)
+            pin = subprocess.check_output([tool, "fingerprint"], env=env, text=True).strip()
+            subprocess.run([tool, "trust", f"127.0.0.1:{args.tcp_port}", pin], env=env, check=True)
+            subprocess.run([tool, "set-password", "--password-fd", "0"], env=env, input=password, check=True)
+        measure_session(args, spec, profile, directory, run, env, password)
+
+
+def measure_session(args, spec, profile, directory, run, env, password):
     server = client = driver = None
+    clients = []
     workload_ready = False
     try:
-        server = diagnostic_endpoint(args, spec["server"], directory / "server.log", own_group=True)
+        server_env = dict(env, WAYDISPLAY_PERF_TRACE="1")
+        server_env["WAYDISPLAY_PERF_TONE"] = "1" if args.audio else "0"
+        server = diagnostic_endpoint(args, spec["server"], directory / "server.log", env=server_env, own_group=True)
 
         def server_ready():
             nonlocal workload_ready
@@ -226,10 +356,16 @@ def run_profile(args, spec, profile, directory, run):
             return ready
 
         wait_until(server_ready, args.startup_timeout, "compositor readiness")
-        if profile == "required":
-            print("Enter the provisioned password at the SDL client's terminal prompt.", flush=True)
-        env = dict(os.environ, WAYDISPLAY_PERF_TRACE="1")
-        client = diagnostic_endpoint(args, spec["client"], directory / "client.log", env=env)
+
+        def launch_client(name):
+            if profile == "required" and not password:
+                print("Enter the provisioned password at the SDL client's terminal prompt.", flush=True)
+            endpoint = diagnostic_endpoint(args, spec["client"], directory / name,
+                                           env=dict(env, WAYDISPLAY_PERF_TRACE="1"), password=password)
+            clients.append(endpoint)
+            return endpoint
+
+        client = launch_client("client.log")
 
         def client_ready():
             nonlocal workload_ready
@@ -239,6 +375,14 @@ def run_profile(args, spec, profile, directory, run):
             return workload_ready and any(FRAME.search(line) for line in client.lines())
 
         wait_until(client_ready, args.startup_timeout, "workload and first remote presentation")
+
+        if args.reconnect:
+            client.stop(args.shutdown_timeout)
+            if client.process.returncode:
+                raise client.failure("initial client failed to stop cleanly")
+            client = launch_client("reconnected.log")
+            wait_until(client_ready, args.startup_timeout, "first presentation after reconnect")
+            run["reconnected"] = True
 
         def check_live():
             observe_server(server)
@@ -259,13 +403,16 @@ def run_profile(args, spec, profile, directory, run):
         if server.workload_pid is not None:
             processes["workload"] = server.workload_pid
         before = {name: process_stats(pid) for name, pid in processes.items()}
+        server_start = server.log.stat().st_size
         start_offset = client.log.stat().st_size
         start_ns = time.monotonic_ns()
         end_ns = start_ns + round(args.duration * 1e9)
         timeout_ns = round(args.input_timeout * 1e9)
         if args.input_driver:
-            driver = Endpoint([str(args.input_driver), str(args.duration)], directory / "input.log", own_group=True)
+            driver = Endpoint([str(args.input_driver), str(args.duration)], directory / "input.log", own_group=True,
+                              env=dict(os.environ, WAYDISPLAY_CLIENT_PID=str(client.process.pid)))
         hold_until(end_ns)
+        server_end = server.log.stat().st_size
         end_offset = client.log.stat().st_size
         after = {name: process_stats(pid) for name, pid in processes.items()}
         elapsed = (time.monotonic_ns() - start_ns) / 1e9
@@ -274,30 +421,68 @@ def run_profile(args, spec, profile, directory, run):
         for name, sample in after.items():
             run[f"{name}_cpu_percent"] = 100 * (sample["ticks"] - before[name]["ticks"]) / tick_rate / elapsed
             run[f"{name}_rss_bytes_end"] = sample["rss_bytes"]
+        write_intervals(directory, client.log, server.log, start_ns, end_ns, server_start, server_end)
         run.update(interval_metrics(client.log, start_offset, end_offset))
         hold_until(end_ns + timeout_ns)
-        run.update(current_metrics(client.log, start_ns, end_ns, timeout_ns))
+        run.update(current_metrics(client.log, start_ns, end_ns, timeout_ns, server.log))
         if args.scenario == "motion" and run["remote_presents"] == 0:
             raise RunFailure(f"no remote frames were presented during the motion run. See {client.log}")
-        if args.require_video:
-            video_frames = re.findall(r"perf-video-frame: presented_ns=(\d+)", client.log.read_text(errors="replace"))
-            run["video_presents"] = sum(start_ns <= int(t) < end_ns for t in video_frames)
+        if args.video_mode == "force":
+            if args.video_codec != "auto" and f"video stream negotiation: enabled codec={args.video_codec} " not in client.log.read_text(errors="replace"):
+                raise client.failure("requested video codec was not negotiated")
+            video_frames = [(int(t), int(epoch)) for t, epoch in re.findall(
+                r"perf-video-frame: presented_ns=(\d+) epoch=(\d+)", client.log.read_text(errors="replace"))
+                if start_ns <= int(t) < end_ns]
+            run["video_presents"] = len(video_frames)
             if not run["video_presents"]:
                 raise client.failure("no decoded video frame presented during the measurement")
-        run["status"] = "passed"
+        if args.audio and not run["audio_playhead_advanced"]:
+            raise client.failure("no advancing playback with non-silent decoded audio")
+        if args.interactive:
+            with server.log.open("rb") as stream:
+                stream.seek(server_start)
+                workload_events = stream.read(server_end - server_start)
+            for kind in ("key", "pointer"):
+                count = workload_events.count(f"perf-workload-{kind}".encode())
+                run[f"workload_{kind}_events"] = count
+                if not count:
+                    raise server.failure(f"workload received no {kind} events")
+            if not run["inputs_correlated"]:
+                raise client.failure("no correlated input presentation")
+            if driver.process.poll() != 0:
+                raise driver.failure("interaction sequence did not complete")
+            lines = client.log.read_text(errors="replace").splitlines()
+            resized = [(int(m[1]), int(m[3]), int(m[4])) for line in lines
+                       if (m := re.search(r"perf-frame: presented_ns=(\d+) size=(\d+x\d+) epoch=(\d+) tiles=(\d+)", line))
+                       and start_ns <= int(m[1]) < end_ns and m[2] != args.display_size]
+            if not resized:
+                raise client.failure("no remote frame at resized dimensions")
+            if args.video_mode == "force":
+                run["video_resize_recovery_ms"] = video_resize_recovery_ms(resized, video_frames, workload_events)
+            run["resized_presents"] = len(resized)
     finally:
         for endpoint in (driver, client, server):
             if endpoint:
                 endpoint.stop(args.shutdown_timeout)
-    if args.diagnostics != "off":
-        failures = []
-        for endpoint in (client, server):
-            try:
-                check_diagnostic_exit(args, endpoint)
-            except RunFailure as exc:
-                failures.append(f"{endpoint.log.stem}: {exc}")
-        if failures:
-            raise RunFailure("\n".join(failures))
+        endpoints = clients + ([server] if server else [])
+        run["exit_codes"] = {e.log.stem: e.process.returncode for e in endpoints}
+        if args.diagnostics != "off":
+            failures = []
+            for endpoint in endpoints:
+                try:
+                    check_diagnostic_exit(args, endpoint)
+                except RunFailure as exc:
+                    failures.append(f"{endpoint.log.stem}: {exc}")
+            run["diagnostic_failures"] = failures
+            if failures and sys.exc_info()[0] is None:
+                raise RunFailure("\n".join(failures))
+
+    if args.interactive or args.reconnect or args.provision_security or args.audio or args.diagnostics != "off":
+        if any(run["exit_codes"].values()) or "server stopped" not in server.log.read_text(errors="replace"):
+            raise RunFailure("unclean endpoint shutdown")
+        if server.workload_pid and Path(f"/proc/{server.workload_pid}").exists():
+            raise RunFailure("workload still present after shutdown")
+    run["status"] = "passed"
 
 
 def options():
@@ -307,6 +492,7 @@ def options():
     parser.add_argument("--workload", required=True, type=Path, metavar="EXECUTABLE")
     parser.add_argument("--scenario", choices=("motion", "input"), default="motion")
     parser.add_argument("--input-driver", type=Path, help="Optional executable receiving measurement seconds as its single argument")
+    parser.add_argument("--baseline", type=Path, help="Matched live runner manifest.json")
     parser.add_argument("--out", required=True, type=Path, metavar="NEW_DIRECTORY")
     parser.add_argument("--warmup", type=float, default=5)
     parser.add_argument("--duration", type=float, default=30)
@@ -319,7 +505,10 @@ def options():
     parser.add_argument("--session-fps", type=int, default=60)
     parser.add_argument("--video-mode", choices=("off", "auto", "force"), default="off")
     parser.add_argument("--video-codec", choices=("auto", "h264", "h265", "av1"), default="h265")
-    parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--audio", action="store_true", help="Generate a tone and require non-silent SDL playback")
+    parser.add_argument("--provision-security", action="store_true", help="Use disposable loopback credentials")
+    parser.add_argument("--reconnect", action="store_true")
+    parser.add_argument("--interactive", action="store_true", help="Drive the X11 viewer with xdotool and verify resize and input")
     parser.add_argument("--diagnostics", choices=("off", "memcheck", "sanitizers"), default="off")
     parser.add_argument("--shutdown-timeout", type=float, default=5)
     parser.add_argument("--compositor-renderer", choices=("auto", "pixman", "gles2", "vulkan"))
@@ -330,7 +519,11 @@ def options():
         parser.error("--require-video requires --video-mode force")
     if not any(getattr(args, profile) for profile in PROFILES):
         parser.error("choose --plaintext or --required")
-    if args.required:
+    if args.interactive and not args.input_driver:
+        args.input_driver = Path(__file__).with_name("interactive.py")
+    if args.provision_security and not args.required:
+        parser.error("--provision-security requires --required")
+    if args.required and not args.provision_security:
         try:
             with open("/dev/tty"):
                 pass
@@ -356,6 +549,7 @@ def profiles(args):
     workload = executable(args.workload)
     if args.input_driver:
         args.input_driver = executable(args.input_driver)
+    workload_args = [str(workload), args.scenario]
     result = {}
     for profile in PROFILES:
         build = getattr(args, profile)
@@ -364,7 +558,7 @@ def profiles(args):
         server_path = executable(build / "waydisplay-server")
         client_path = executable(build / "waydisplay-client")
         # The compositor starts commands via a shell. Replace it so the recorded PID belongs to the workload.
-        command = "exec " + shlex.join([str(workload), args.scenario])
+        command = "exec " + shlex.join(workload_args)
         server = [str(server_path), "-v", "--listen-ipv4", "127.0.0.1", "--tcp-port", str(args.tcp_port),
                   "--display-size", args.display_size, "--launch-command", command]
         client = [str(client_path), "127.0.0.1", str(args.tcp_port), str(args.udp_port), "-v",
@@ -383,6 +577,8 @@ def profiles(args):
         policy = "required" if profile == "required" else "off"
         server.extend(("--security", policy))
         client.extend(("--security", policy))
+        if profile == "required" and args.provision_security:
+            client.extend(("--password-fd", "0"))
         cache = build / "CMakeCache.txt"
         options = {}
         if cache.is_file():
@@ -396,7 +592,7 @@ def profiles(args):
                 raise RunFailure(f"{build}: expected WAYDISPLAY_ENABLE_SANITIZERS={expected}")
         result[profile] = {"server": server, "client": client, "server_sha256": file_hash(server_path),
                            "client_sha256": file_hash(client_path), "cmake": options}
-    return result, {"argv": [str(workload), args.scenario], "sha256": file_hash(workload)}
+    return result, {"argv": workload_args, "sha256": file_hash(workload)}
 
 
 def save_results(directory, manifest):
@@ -436,13 +632,16 @@ def main():
                 save_results(args.out, manifest)
                 try:
                     run_profile(args, specs[profile], profile, directory, run)
-                except (OSError, RunFailure, KeyboardInterrupt) as exc:
+                except (OSError, RunFailure, subprocess.SubprocessError, KeyboardInterrupt) as exc:
                     run.update(status="interrupted" if isinstance(exc, KeyboardInterrupt) else "failed",
                                error=str(exc))
                     raise
                 finally:
                     save_results(args.out, manifest)
-    except (OSError, RunFailure, ValueError) as exc:
+        if args.baseline:
+            rows = compare_results(manifest, json.loads(args.baseline.read_text()))
+            (args.out / "comparison.json").write_text(json.dumps(rows, indent=2) + "\n")
+    except (OSError, RunFailure, subprocess.SubprocessError, ValueError, KeyError) as exc:
         print(f"Live benchmark failed. {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

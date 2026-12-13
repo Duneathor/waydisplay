@@ -376,7 +376,7 @@ struct wd_client_hello_payload {
     /* Seconds the auto video criteria must remain stable. 0 means default. */
     uint16_t video_enter_seconds;
 
-    /* Target video encoder bitrate in KiB/s. 0 means derive from link budget. */
+    /* Target video encoder bitrate in KiB/s. 0 selects the server default. The active video allocation limits the target. */
     uint32_t video_bitrate_kib_per_second;
 
     /* Dirty coverage threshold for auto video-mode exit. 0 means default. */

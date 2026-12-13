@@ -1560,6 +1560,13 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
                 return VideoTextureUploadResult::Failed;
             }
 
+            if (queued->epoch != state.audio_video_hold_epoch)
+            {
+                state.audio_video_hold_epoch = queued->epoch;
+                state.audio_video_hold_bypassed = false;
+                update_audio_video_hold_duration(state, false);
+            }
+
             uint64_t   audio_playhead_samples  = 0;
             uint32_t   audio_startup_hold_ms   = 0;
             bool       audio_startup_timed_out = false;
@@ -1578,17 +1585,25 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
                 const struct wd_client_audio_video_sync_plan sync =
                     wd_client_audio_video_sync_plan_compute(queued->pts_usec, audio_playhead_samples, WD_AUDIO_SAMPLE_RATE_DEFAULT);
                 state.stats.audio_video_delta_samples.store(sync.delta_samples, std::memory_order_relaxed);
-                if (sync.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD)
+                if (sync.decision == WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD && !state.audio_video_hold_bypassed)
                 {
                     const uint32_t hold_ms = update_audio_video_hold_duration(state, true);
-                    state.stats.audio_video_sync_holds.fetch_add(1, std::memory_order_relaxed);
-                    if (hold_ms <= WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS)
+                    if (hold_ms < WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS)
                     {
-                        present_info.retry_after_ms = sync.retry_after_ms;
+                        state.stats.audio_video_sync_holds.fetch_add(1, std::memory_order_relaxed);
+                        present_info.retry_after_ms = std::min<uint32_t>(sync.retry_after_ms,
+                                                                         WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS - hold_ms);
                         return VideoTextureUploadResult::Held;
                     }
-                    WD_LOG_WARN("audio/video sync hold exceeded %u ms; temporarily presenting video without audio clock",
+                    /* A continuous early-video run gets one bounded wait.
+                     * Resume audio-clock pacing when the timelines meet. */
+                    state.audio_video_hold_bypassed = true;
+                    WD_LOG_WARN("audio/video sync hold reached %u ms; temporarily presenting video without audio clock",
                                 WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS);
+                }
+                else if (sync.decision != WD_CLIENT_AUDIO_VIDEO_SYNC_HOLD)
+                {
+                    state.audio_video_hold_bypassed = false;
                     update_audio_video_hold_duration(state, false);
                 }
                 /* A frame can be late because encoding/transport are slow,
@@ -1614,9 +1629,10 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
                  * master clock until playback has rebuffered. */
                 const uint32_t hold_ms = update_audio_video_hold_duration(state, true);
                 state.stats.audio_video_sync_holds.fetch_add(1, std::memory_order_relaxed);
-                if (hold_ms <= WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS)
+                if (hold_ms < WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS)
                 {
-                    present_info.retry_after_ms = WD_CLIENT_FRAME_DELAY_MS;
+                    present_info.retry_after_ms = std::min<uint32_t>(WD_CLIENT_FRAME_DELAY_MS,
+                                                                     WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS - hold_ms);
                     return VideoTextureUploadResult::Held;
                 }
                 update_audio_video_hold_duration(state, false);
@@ -2200,7 +2216,10 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     {
         state.stats.sdl_remote_frames.fetch_add(1, std::memory_order_relaxed);
         if (state.stream_config.performance_trace)
-            wd_log_status("perf-frame: presented_ns=%llu", static_cast<unsigned long long>(present_ns));
+            wd_log_status("perf-frame: presented_ns=%llu size=%ux%u epoch=%llu tiles=%llu",
+                          static_cast<unsigned long long>(present_ns), (unsigned)state.config.width, (unsigned)state.config.height,
+                          (unsigned long long)(video_present.valid ? video_present.content_epoch : tile_telemetry.content_epoch),
+                          (unsigned long long)tile_telemetry.tile_count);
         if (!video_present.valid)
         {
             state.stats.tile_frames_presented.fetch_add(1, std::memory_order_relaxed);
@@ -2219,7 +2238,8 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     if (video_present.valid)
     {
         if (state.stream_config.performance_trace)
-            wd_log_status("perf-video-frame: presented_ns=%llu", static_cast<unsigned long long>(present_ns));
+            wd_log_status("perf-video-frame: presented_ns=%llu epoch=%llu frame=%llu", static_cast<unsigned long long>(present_ns),
+                          static_cast<unsigned long long>(video_present.content_epoch), static_cast<unsigned long long>(video_present.frame_id));
         uint64_t present_audio_playhead = 0;
         if (client_audio_playback_playhead_samples(state.session.audio_playback, &present_audio_playhead))
         {
@@ -2622,10 +2642,6 @@ int run_sdl_viewer(ClientState& state) {
                         {
                             uploaded_ownership   = wd_client_stream_ownership_snapshot(&state.stream_ownership);
                             upload_has_ownership = true;
-                            std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
-                            collect_base_tile_ids_for_rects(state.config, direct_tile_rects, dirty_tile_ids);
-                            claim_pending_tile_generations(state.pending_present_generation, state.presented_generation, dirty_tile_ids,
-                                                           tile_generation_updates);
                         }
                     }
 
@@ -2679,8 +2695,15 @@ int run_sdl_viewer(ClientState& state) {
                         upload_has_ownership = true;
                     }
 
-                    if (upload_full || source_dirty_rect_count != 0)
+                    // Each claim consumes pending generations and replaces the output.
+                    // Claim once for the entire presentation, including direct uploads.
+                    if (direct_tile_updated || upload_full || source_dirty_rect_count != 0)
                     {
+                        if (!upload_full)
+                        {
+                            direct_tile_rects.insert(direct_tile_rects.end(), dirty_rects.begin(), dirty_rects.end());
+                            collect_base_tile_ids_for_rects(state.config, direct_tile_rects, dirty_tile_ids);
+                        }
                         std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
                         if (upload_full)
                         {
@@ -2689,7 +2712,6 @@ int run_sdl_viewer(ClientState& state) {
                         }
                         else
                         {
-                            collect_base_tile_ids_for_rects(state.config, dirty_rects, dirty_tile_ids);
                             claim_pending_tile_generations(state.pending_present_generation, state.presented_generation, dirty_tile_ids,
                                                            tile_generation_updates);
                         }

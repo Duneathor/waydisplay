@@ -4,18 +4,22 @@
 #include <string.h>
 
 int main(int argc, char** argv) {
+    const char* requested = SDL_getenv("WAYDISPLAY_PERF_TONE");
+    const bool tone = requested && strcmp(requested, "1") == 0;
     if (argc != 2 || (strcmp(argv[1], "motion") != 0 && strcmp(argv[1], "input") != 0)) {
         fprintf(stderr, "Usage: %s motion|input\n", argv[0]);
         return 2;
     }
     const bool motion = strcmp(argv[1], "motion") == 0;
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | (tone ? SDL_INIT_AUDIO : 0))) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
     SDL_Window* window = SDL_CreateWindow("WayDisplay benchmark", 960, 540, SDL_WINDOW_FULLSCREEN);
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER) : NULL;
-    bool running = renderer != NULL;
+    const SDL_AudioSpec spec = {SDL_AUDIO_F32, 1, 48000};
+    SDL_AudioStream* audio = tone ? SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL) : NULL;
+    bool running = renderer != NULL && (!tone || (audio && SDL_ResumeAudioStreamDevice(audio)));
     bool success = running;
     bool dirty = true;
     bool toggle = false;
@@ -27,12 +31,26 @@ int main(int argc, char** argv) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) running = false;
+            if (event.type == SDL_EVENT_MOUSE_MOTION)
+                fprintf(stderr, "perf-workload-pointer\n");
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_SPACE && !event.key.repeat) {
+                fprintf(stderr, "perf-workload-key\n");
                 toggle = !toggle;
                 dirty = true;
             }
         }
         if (!running) break;
+        if (tone && SDL_GetAudioStreamQueued(audio) < (int)(sizeof(float) * 1920))
+        {
+            float samples[960];
+            for (unsigned i = 0; i < 960; ++i)
+                samples[i] = 0.15f * SDL_sinf((float)i * 2.0f * SDL_PI_F / 96.0f);
+            if (!SDL_PutAudioStreamData(audio, samples, sizeof(samples)))
+            {
+                success = false;
+                break;
+            }
+        }
         const Uint64 step = (SDL_GetTicksNS() - origin) / step_ns;
         if (dirty || (motion && step != previous_step)) {
             int width, height;
@@ -66,6 +84,7 @@ int main(int argc, char** argv) {
         SDL_Delay(motion ? 1 : 8);
     }
     if (!success) fprintf(stderr, "perf-workload-error: %s\n", SDL_GetError());
+    if (audio) SDL_DestroyAudioStream(audio);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <future>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -200,6 +201,9 @@ void test_stale_async_identity_is_rejected_after_rotation() {
     std::atomic<uint64_t> accepted_b{0};
     constexpr uint64_t    Iterations = 100000;
 
+    std::promise<void> started, rotated;
+    auto first_completion = started.get_future();
+    auto rotation = rotated.get_future();
     std::thread completion([&]() {
         for (uint64_t i = 0; i < Iterations; ++i)
         {
@@ -209,13 +213,20 @@ void test_stale_async_identity_is_rejected_after_rotation() {
             {
                 (work.connection_epoch == 1 ? accepted_a : accepted_b).fetch_add(1, std::memory_order_relaxed);
             }
+            if (i == 0)
+                started.set_value();
+            if (i == Iterations / 2)
+                rotation.wait();
         }
     });
 
+    first_completion.wait();
     current_connection.store(session_b.connection_epoch, std::memory_order_release);
+    rotated.set_value();
     completion.join();
+    CHECK(accepted_a.load(std::memory_order_relaxed) != 0);
     CHECK(accepted_b.load(std::memory_order_relaxed) != 0);
-    /* Depending on scheduling, A may complete before rotation. It must never
+    /* A completes before rotation. It must never
      * be accepted once a B snapshot has been observed; exact identity equality
      * is the gate that enforces that property. */
     const wd_stream_epoch_identity current{current_connection.load(std::memory_order_acquire), 1, 1, 1};

@@ -186,7 +186,7 @@ ClientAsyncUdpReceiver* create_client_udp_receiver(ClientState& state, const wd_
     else
     {
         state.stats.udp_async_receiver_generations.fetch_add(1, std::memory_order_relaxed);
-        WD_LOG_INFO("UDP io_uring receive enabled entries=%u buffer=%zu", WD_CLIENT_UDP_RX_RING_ENTRIES, packet_bytes);
+        WD_LOG_INFO("UDP receive enabled buffer=%zu", packet_bytes);
     }
     return receiver;
 }

@@ -18,6 +18,9 @@ enum wd_io_uring_operation_mask {
         WD_IO_URING_OPERATION_ASYNC_CANCEL | WD_IO_URING_OPERATION_RECVMSG,
 };
 
+/* Returns false with no live ring when the socket owner should use syscalls. */
+bool wd_io_uring_try_init(struct io_uring* ring, unsigned entries, uint32_t operations, const char* owner);
+
 bool wd_io_uring_require_operations(struct io_uring* ring, uint32_t required_operations, const char* owner);
 
 #ifdef __cplusplus

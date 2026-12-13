@@ -427,28 +427,19 @@ ClientAsyncUdpReceiver* create_receiver(int fd, uint32_t entries, size_t packet_
 
     receiver->fd          = fd;
     receiver->with_source = with_source;
-    receiver->buffers.resize(entries);
-    receiver->prepared.reserve(entries);
+    const uint32_t receive_op = with_source ? WD_IO_URING_OPERATION_RECVMSG : WD_IO_URING_OPERATION_RECV;
+    receiver->ring_ready = wd_io_uring_try_init(&receiver->ring, entries, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL,
+                                                "client UDP receiver");
+    receiver->buffers.resize(receiver->ring_ready ? entries : 1);
     for (Buffer& buffer : receiver->buffers)
     {
         buffer.bytes.resize(packet_size);
     }
-
-    const int rc = io_uring_queue_init(entries, &receiver->ring, 0);
-    if (rc < 0)
+    if (!receiver->ring_ready)
     {
-        delete receiver;
-        return nullptr;
+        return receiver;
     }
-    const uint32_t receive_op = with_source ? WD_IO_URING_OPERATION_RECVMSG : WD_IO_URING_OPERATION_RECV;
-    if (!wd_io_uring_require_operations(&receiver->ring, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL, "client UDP receiver"))
-    {
-        WD_UP_EXIT(receiver, "client_async_udp");
-        delete receiver;
-        return nullptr;
-    }
-
-    receiver->ring_ready = true;
+    receiver->prepared.reserve(entries);
 
     if (!set_blocking(fd))
     {
@@ -527,7 +518,7 @@ bool client_async_udp_receiver_ready(ClientAsyncUdpReceiver* receiver) {
         return false;
     }
     std::lock_guard<std::mutex> lock(receiver->mutex);
-    return receiver->ring_ready && !receiver->fatal;
+    return !receiver->fatal;
 }
 
 int client_async_udp_receiver_poll_fd(ClientAsyncUdpReceiver* receiver) {
@@ -536,7 +527,7 @@ int client_async_udp_receiver_poll_fd(ClientAsyncUdpReceiver* receiver) {
         return -1;
     }
     std::lock_guard<std::mutex> lock(receiver->mutex);
-    return receiver->ring_ready && !receiver->fatal ? receiver->ring.ring_fd : -1;
+    return receiver->fatal ? -1 : (receiver->ring_ready ? receiver->ring.ring_fd : receiver->fd);
 }
 
 namespace {
@@ -550,6 +541,42 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
     if (max_packets == 0)
     {
         max_packets = WD_CLIENT_ASYNC_UDP_DEFAULT_DRAIN_BATCH;
+    }
+
+    if (!receiver->ring_ready)
+    {
+        Buffer& buffer = receiver->buffers.front();
+        std::unique_lock<std::mutex> lock(receiver->mutex);
+        for (uint32_t i = 0; i < max_packets && !receiver->fatal && !buffer.delivering; ++i)
+        {
+            socklen_t length = sizeof(buffer.source);
+            const ssize_t n = recvfrom(receiver->fd, buffer.bytes.data(), buffer.bytes.size(), MSG_DONTWAIT | MSG_TRUNC,
+                                       reinterpret_cast<sockaddr*>(&buffer.source), &length);
+            if (n < 0)
+            {
+                if (!is_transient_receive_error(errno))
+                {
+                    ++receiver->failed;
+                    receiver->fatal = true;
+                }
+                break;
+            }
+            if (n == 0 || static_cast<size_t>(n) > buffer.bytes.size() ||
+                (receiver->with_source && (length != sizeof(buffer.source) || buffer.source.sin_family != AF_INET)))
+                continue;
+            ++receiver->completed;
+            buffer.delivering = true;
+            lock.unlock();
+            const bool ok = handler(buffer, static_cast<size_t>(n));
+            lock.lock();
+            buffer.delivering = false;
+            if (!ok)
+            {
+                ++receiver->failed;
+                receiver->fatal = true;
+            }
+        }
+        return !receiver->fatal;
     }
 
     std::vector<std::pair<Buffer*, int>> completed;

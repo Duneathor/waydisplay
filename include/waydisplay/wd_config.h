@@ -435,13 +435,15 @@ extern "C" {
 #define WD_VIDEO_ENCODER_FORCE_IDR_OPTION        "1"
 #define WD_VIDEO_ENCODER_H264_PRIVATE_PARAMS     "repeat-headers=1:sliced-threads=1"
 #define WD_VIDEO_ENCODER_H265_PRIVATE_PARAMS     "repeat-headers=1:log-level=warning:pools=none:frame-threads=1"
+/* Bound explicit producer waits on a stalled or lost renderer. */
+#define WD_CAPTURE_FENCE_TIMEOUT_MS              100
 #define WD_VIDEO_SCALER_USE_FAST_BILINEAR        1
 #define WD_CLIENT_VIDEO_DECODER_THREADS          1u
 
 /* Client request defaults and top-level stream budgets.
  * FPS and adaptive UDP rate bounds constrain client requests.  Throughput safety
- * reserves link headroom.  Video bitrate 0 in a request means derive from the
- * link; WD_VIDEO_DEFAULT_* is the fallback when a fixed estimate is required.
+ * reserves link headroom.  Video bitrate 0 selects the default encoder target.
+ * The active video allocation bounds the target on constrained links.
  * Hardware-decode values are enum-compatible client policy modes. */
 #define WD_DEFAULT_SESSION_FPS                      60u
 #define WD_MAX_SESSION_FPS                          240u
@@ -475,6 +477,9 @@ extern "C" {
 #define WD_STREAM_MULTIPACKET_LOSS_COOLDOWN_SECONDS          2u
 #define WD_STREAM_TILE_RECOVERY_TIMEOUT_SECONDS              5u
 #define WD_STREAM_VIDEO_RETRY_COOLDOWN_SECONDS               5u
+
+#define WD_VIDEO_ENCODE_PACING_WARMUP_SAMPLES   4u
+#define WD_VIDEO_ENCODE_PACING_HEADROOM_PERCENT 85u
 
 #define WD_STREAM_FPS_MIN                       5u
 #define WD_STREAM_HIDDEN_CLIENT_FPS             5u
@@ -656,6 +661,7 @@ extern "C" {
 #define WD_MIN_WINDOW_WIDTH                           120u
 #define WD_MIN_WINDOW_HEIGHT                          80u
 #define WD_XDG_ACTIVATION_TOKEN_TIMEOUT_MS            10000
+#define WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER 32u
 #define WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS       1u
 #define WD_SERVER_FRAME_SERVICE_MAX_INTERVAL_MS       8u
 #define WD_SERVER_READBACK_REGION_CAPACITY            16u

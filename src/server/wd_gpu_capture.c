@@ -1,12 +1,25 @@
 #include "wd_gpu_capture.h"
 
+#include "wd_readback_pixels.h"
+#include "waydisplay/wd_config.h"
+
+#include <drm_fourcc.h>
+#include <errno.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <wlr/render/drm_syncobj.h>
+#include <wlr/types/wlr_output.h>
 #include <stddef.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <wlr/render/dmabuf.h>
 #include <wlr/types/wlr_buffer.h>
 
 static void gpu_capture_complete(void* data, uint8_t* bytes, size_t size) {
-    (void)bytes;
-    (void)size;
+    if (bytes)
+    {
+        munmap(bytes, size);
+    }
     struct wd_gpu_capture* capture = data;
     atomic_store_explicit(&capture->in_use, false, memory_order_release);
 }
@@ -64,4 +77,127 @@ bool wd_gpu_capture_export_wlr_buffer(struct wd_gpu_capture* capture, struct wlr
     atomic_store_explicit(&capture->in_use, true, memory_order_relaxed);
     out_frame->data.drm.lifetime = lifetime;
     return true;
+}
+
+bool wd_gpu_capture_map_shm(struct wd_gpu_capture* capture, struct wlr_buffer* buffer, struct wd_frame* frame) {
+    struct wlr_shm_attributes shm;
+    if (capture->buffer || !wlr_buffer_get_shm(buffer, &shm) || shm.width <= 0 || shm.height <= 0 ||
+        (shm.format != DRM_FORMAT_XRGB8888 && shm.format != DRM_FORMAT_ARGB8888) ||
+        shm.stride <= 0 || (uint64_t)shm.stride < (uint64_t)shm.width * 4 || shm.offset < 0)
+    {
+        return false;
+    }
+
+    const uint64_t last_row = (uint64_t)(shm.height - 1) * shm.stride + (uint64_t)shm.width * 4;
+    struct stat st;
+    if ((uint64_t)shm.offset > SIZE_MAX || last_row > SIZE_MAX - (size_t)shm.offset ||
+        fstat(shm.fd, &st) < 0 || st.st_size < shm.offset || last_row > (uint64_t)(st.st_size - shm.offset))
+    {
+        return false;
+    }
+
+    const size_t length = (size_t)shm.offset + last_row;
+    void* mapping = mmap(NULL, length, PROT_READ, MAP_SHARED, shm.fd, 0);
+    if (mapping == MAP_FAILED)
+    {
+        return false;
+    }
+
+    struct wd_buffer* storage = wd_buffer_wrap(mapping, length, gpu_capture_complete, capture);
+    if (!storage)
+    {
+        munmap(mapping, length);
+        return false;
+    }
+
+    capture->buffer = wlr_buffer_lock(buffer);
+    atomic_store_explicit(&capture->in_use, true, memory_order_relaxed);
+    const bool ok = wd_frame_set_cpu_xrgb8888(frame, storage, shm.offset, shm.width, shm.height, shm.stride, shm.format, 0);
+    wd_buffer_release(storage);
+    if (!ok)
+    {
+        wd_gpu_capture_reap(capture);
+    }
+    return ok;
+}
+
+bool wd_gpu_capture_retain_linear(struct wd_gpu_capture* capture, struct wlr_output_state* state, struct wd_frame* frame) {
+    struct wlr_dmabuf_attributes attr;
+    if (capture->buffer || !wlr_buffer_get_dmabuf(state->buffer, &attr) || attr.modifier != DRM_FORMAT_MOD_LINEAR ||
+        attr.n_planes != 1 || (attr.format != DRM_FORMAT_XRGB8888 && attr.format != DRM_FORMAT_ARGB8888) ||
+        !wd_gpu_capture_export_wlr_buffer(capture, state->buffer, 0, frame))
+    {
+        return false;
+    }
+
+    /* DMA_BUF_IOCTL_SYNC handles cache coherency, not producer completion.
+     * Snapshot prior writes while we hold the compositor buffer. */
+    if (state->wait_timeline)
+    {
+        frame->data.drm.acquire_fence_fd = wlr_drm_syncobj_timeline_export_sync_file(state->wait_timeline, state->wait_point);
+    }
+    else
+    {
+        struct dma_buf_export_sync_file fence = {.flags = DMA_BUF_SYNC_READ, .fd = -1};
+        if (ioctl(attr.fd[0], DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &fence) == 0)
+        {
+            frame->data.drm.acquire_fence_fd = fence.fd;
+        }
+    }
+    if (frame->data.drm.acquire_fence_fd >= 0)
+    {
+        return true;
+    }
+    wd_frame_reset(frame);
+    wd_gpu_capture_reap(capture);
+    return false;
+}
+
+static bool sync_cpu_read(int fd, uint64_t phase) {
+    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_READ | phase};
+    int rc;
+    do
+    {
+        rc = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+    } while (rc < 0 && errno == EINTR);
+    return rc == 0;
+}
+
+bool wd_gpu_capture_read_linear(const struct wd_frame* frame, uint32_t* scratch, size_t bytes, uint32_t width, uint32_t height) {
+    if (!wd_frame_valid(frame) || frame->storage != WD_FRAME_STORAGE_DRM_PRIME || frame->data.drm.plane_count != 1 ||
+        frame->data.drm.acquire_fence_fd < 0 || (frame->fourcc != DRM_FORMAT_XRGB8888 && frame->fourcc != DRM_FORMAT_ARGB8888))
+    {
+        return false;
+    }
+    const struct wd_frame_drm_plane* plane = &frame->data.drm.planes[0];
+    const uint64_t row_bytes = (uint64_t)frame->width * 4;
+    if (plane->modifier != DRM_FORMAT_MOD_LINEAR || row_bytes > plane->stride)
+    {
+        return false;
+    }
+    const uint64_t length = (uint64_t)(frame->height - 1) * plane->stride + plane->offset + row_bytes;
+    struct stat st;
+    if (length > SIZE_MAX || fstat(plane->fd, &st) < 0 || st.st_size <= 0 || length > (uint64_t)st.st_size ||
+        !wd_frame_wait_acquire(frame, WD_CAPTURE_FENCE_TIMEOUT_MS))
+    {
+        return false;
+    }
+
+    uint8_t* mapping = mmap(NULL, length, PROT_READ, MAP_SHARED, plane->fd, 0);
+    if (mapping == MAP_FAILED)
+    {
+        return false;
+    }
+    bool ok = sync_cpu_read(plane->fd, DMA_BUF_SYNC_START);
+    if (ok)
+    {
+        ok = wd_readback_copy_pixels(scratch, bytes, width, height, mapping + plane->offset, plane->stride, frame->width, frame->height,
+                                     WD_READBACK_RGB8888);
+        if (!sync_cpu_read(plane->fd, DMA_BUF_SYNC_END))
+        {
+            ok = false;
+        }
+    }
+    munmap(mapping, length);
+    return ok;
 }

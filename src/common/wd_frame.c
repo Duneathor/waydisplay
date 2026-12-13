@@ -1,6 +1,10 @@
 #include "waydisplay/wd_frame.h"
 
+#include "waydisplay/wd_time.h"
+
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <limits.h>
 #include <string.h>
 #include <unistd.h>
@@ -35,6 +39,7 @@ void wd_frame_init(struct wd_frame* frame) {
         return;
     }
     memset(frame, 0, sizeof(*frame));
+    frame->data.drm.acquire_fence_fd = -1;
     for (uint32_t i = 0; i < WD_FRAME_MAX_PLANES; ++i)
     {
         frame->data.drm.planes[i].fd = -1;
@@ -60,6 +65,10 @@ void wd_frame_reset(struct wd_frame* frame) {
             {
                 close(frame->data.drm.planes[i].fd);
             }
+        }
+        if (frame->data.drm.acquire_fence_fd >= 0)
+        {
+            close(frame->data.drm.acquire_fence_fd);
         }
         wd_buffer_release(frame->data.drm.lifetime);
     }
@@ -149,6 +158,33 @@ bool wd_frame_set_drm_prime_dup(struct wd_frame* frame, uint32_t width, uint32_t
     return true;
 }
 
+bool wd_frame_wait_acquire(const struct wd_frame* frame, int timeout_ms) {
+    if (!frame || frame->storage != WD_FRAME_STORAGE_DRM_PRIME || timeout_ms < 0)
+    {
+        return false;
+    }
+    struct pollfd fence = {.fd = frame->data.drm.acquire_fence_fd, .events = POLLIN};
+    if (fence.fd < 0)
+    {
+        return true;
+    }
+    const uint64_t deadline = wd_now_ns() + (uint64_t)timeout_ms * WD_NSEC_PER_MSEC;
+    for (;;)
+    {
+        const int result = poll(&fence, 1, timeout_ms);
+        if (result >= 0 || errno != EINTR)
+        {
+            return result > 0 && (fence.revents & (POLLIN | POLLERR | POLLNVAL)) == POLLIN;
+        }
+        const uint64_t now = wd_now_ns();
+        if (now >= deadline)
+        {
+            return false;
+        }
+        timeout_ms = (int)((deadline - now + WD_NSEC_PER_MSEC - 1) / WD_NSEC_PER_MSEC);
+    }
+}
+
 bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source) {
     if (!destination || !source || destination == source || !wd_frame_valid(source))
     {
@@ -167,12 +203,23 @@ bool wd_frame_clone(struct wd_frame* destination, const struct wd_frame* source)
         return false;
     }
 
-    if (!wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc, source->pts_usec,
-                                   source->data.drm.planes, source->data.drm.plane_count))
+    const int fence = wd_frame_dup_cloexec(source->data.drm.acquire_fence_fd);
+    if (source->data.drm.acquire_fence_fd >= 0 && fence < 0)
     {
         wd_buffer_release(lifetime);
         return false;
     }
+    if (!wd_frame_set_drm_prime_dup(destination, source->width, source->height, source->fourcc, source->pts_usec,
+                                   source->data.drm.planes, source->data.drm.plane_count))
+    {
+        if (fence >= 0)
+        {
+            close(fence);
+        }
+        wd_buffer_release(lifetime);
+        return false;
+    }
+    destination->data.drm.acquire_fence_fd = fence;
     destination->data.drm.lifetime = lifetime;
     return true;
 }

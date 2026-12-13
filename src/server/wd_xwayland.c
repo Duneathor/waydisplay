@@ -428,23 +428,6 @@ static void xwayland_mark_scene_dirty(struct wd_view* view) {
     wd_server_mark_scene_dirty(view->server);
 }
 
-static void xwayland_mark_content_dirty(struct wd_view* view) {
-    if (!view || !view->server)
-    {
-        return;
-    }
-
-    /*
-     * Xwayland clients often commit repeatedly while reusing or cycling
-     * equivalent buffers. Treat ordinary content commits as damage to the
-     * Xwayland view bounds instead of forcing a full-output readback/hash pass
-     * every time. This remains conservative for subwindows and redirected X11
-     * drawing inside the window while avoiding redundant work in unrelated
-     * parts of the output.
-     */
-    wd_server_mark_view_dirty(view);
-}
-
 static void xwayland_mark_configure_dirty(struct wd_view* view, int old_x, int old_y) {
     if (!view || !view->server)
     {
@@ -573,7 +556,7 @@ static void handle_xwayland_surface_commit(struct wl_listener* listener, void* d
         }
 #endif
         xwayland_view_update_decoration(view);
-        xwayland_mark_content_dirty(view);
+        /* The wlroots scene tracks surface and decoration damage in output coordinates. */
     }
 }
 

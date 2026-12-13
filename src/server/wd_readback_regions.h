@@ -15,6 +15,10 @@ struct wd_readback_region {
     int height;
 };
 
+/* Publish validated rectangles from the planner; both buffers have the same stride. */
+void wd_readback_publish_regions(uint32_t* destination, const uint32_t* scratch, size_t stride_pixels,
+                                 const struct wd_readback_region* regions, size_t count);
+
 /* Build a small set of coalesced readback rectangles from the base-tile
  * damage grid. If the output capacity is exceeded, the planner falls back to
  * one bounding rectangle so readback cost remains bounded. On invalid

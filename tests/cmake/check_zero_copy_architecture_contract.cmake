@@ -20,7 +20,7 @@ endfunction()
 
 require_source("wd_gpu_capture_export_wlr_buffer" "src/server/wd_readback.c")
 forbid_source("wlr_dmabuf_attributes_finish" "src/server/wd_gpu_capture.c")
-require_source("wd_video_gpu_capture_frame_eligible" "src/server/wd_readback.c")
+require_source("wd_video_gpu_capture_frame_eligibility" "src/server/wd_readback.c")
 require_source("vaCreateSurfaces" "src/server/wd_video_encoder.c")
 require_source("VAProcPipelineParameterBufferType" "src/server/wd_video_encoder.c")
 require_source("wd_video_encoder_encode_frame" "src/server/wd_stream_video.c")
