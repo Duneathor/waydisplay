@@ -573,7 +573,18 @@ static bool wd_server_rotate_selection_tcp_sender(struct wd_server* server) {
 }
 
 static bool wd_net_init_transport(struct wd_net_state* net, enum wd_security_policy policy) {
-    if (policy == WD_SECURITY_POLICY_OFF)
+#if WD_SECURITY_BACKEND_BUILT
+    if (policy == WD_SECURITY_POLICY_LITE)
+    {
+        net->lite = wd_lite_server_create();
+        if (!net->lite)
+        {
+            WD_LOG_ERROR("could not load lite password verifier. Run waydisplay-security set-password");
+            return false;
+        }
+    }
+#endif
+    if (policy == WD_SECURITY_POLICY_OFF || net->lite)
     {
         return wd_server_create_session_tcp_senders(&net->control_tx, &net->selection_tx, &net->video_tx) &&
                wd_async_udp_sender_create(&net->udp_tx, WD_SERVER_UDP_TX_RING_ENTRIES);
@@ -606,6 +617,8 @@ static bool wd_net_init_transport(struct wd_net_state* net, enum wd_security_pol
 }
 static void wd_net_destroy_security(struct wd_net_state* net) {
 #if WD_SECURITY_BACKEND_BUILT
+    wd_lite_destroy(net->lite);
+    net->lite = NULL;
     wd_security_session_registry_destroy(net->secure_registry);
     wd_security_runtime_destroy(net->security);
     wd_close_fd(&net->secure_wake_fd);
@@ -1545,6 +1558,9 @@ static void wd_server_handle_pointer_message(struct wd_server* server, const str
 static bool wd_accept_client_hello(struct wd_server* server, struct wd_initial_admission* initial) {
     struct wd_connection_admission pool;
     wd_admission_init(&pool);
+#if WD_SECURITY_BACKEND_BUILT
+    pool.lite = server->net.lite;
+#endif
     initial->fd = -1;
     while (wd_server_negotiation_should_continue(server) && initial->fd < 0)
     {
@@ -3386,6 +3402,9 @@ void* wd_net_thread_main(void* arg) {
         };
         struct wd_connection_admission pending_aux;
         wd_admission_init(&pending_aux);
+#if WD_SECURITY_BACKEND_BUILT
+        pending_aux.lite = net->lite;
+#endif
         pending_aux.frame_lifetime_ns = wd_tcp_aux_accept_timeout_ns(cfg.link_rtt_ms);
         struct wd_aux_admission aux   = {
             .server           = server,

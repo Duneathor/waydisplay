@@ -1,10 +1,10 @@
 # WayDisplay security protocol v1
 
-This developer reference specifies the authenticated profile. See [Secure connections](runtime-configuration.md) to use it. The application protocol and security profile have independent version numbers.
+The numbered sections specify the full profile. [Lite login](#lite-login) has a separate wire format. See [Secure connections](runtime-configuration.md) to use it. The application protocol and security profile have independent version numbers.
 
 ## 1. Scope and configuration ownership
 
-`--security required` protects every negotiated channel and probe. Each listener uses one policy. Authentication failure never selects plaintext. Arch builds the security backend and generic CMake builds enable it with `WAYDISPLAY_ENABLE_SECURITY=ON`.
+`--security full` protects every negotiated channel and probe. Each listener uses one policy. Authentication failure never selects plaintext. Arch builds the security backend and generic CMake builds enable it with `WAYDISPLAY_ENABLE_SECURITY=ON`.
 
 `include/waydisplay/wd_config.h` owns policy defaults and bounds. `include/waydisplay/wd_protocol.h` owns wire identifiers, layouts, and field sizes. Credentials are stored outside the source and build. The runtime compresses before encryption and verifies authenticity before parsing or decoding protected data.
 
@@ -406,3 +406,15 @@ Use the [automated and live security checks](../testing.md) and [deterministic v
 - [OpenSSL TLS configuration](https://docs.openssl.org/3.5/man3/SSL_CONF_cmd/),
   [exporters](https://docs.openssl.org/3.5/man3/SSL_export_keying_material/),
   [EVP](https://docs.openssl.org/3.5/man3/EVP_EncryptInit/).
+
+## Lite login
+
+Both peers explicitly select `--security lite`. Each TCP connection starts with its normal plaintext hello. The server holds the hello in the existing admission pool until login succeeds. The following records are fixed-length byte strings without message headers.
+
+1. The server sends the eight ASCII bytes `WDLITE01`, its 16-byte verifier salt and a fresh 32-byte random nonce.
+2. The client sends a fresh 32-byte random nonce followed by a 48-byte client proof.
+3. After checking the client proof, the server sends a 48-byte server proof. The client checks it before processing the session.
+
+The authentication key is HMAC-SHA384 keyed by the Argon2id password digest over the eight version bytes. Version 1 uses the local default Argon2id costs from the credential writer. Other costs are rejected. Both proofs use HMAC-SHA384 with the authentication key over the complete first record, client nonce, one ASCII role byte (`C` or `S`), little-endian 16-bit hello message type and exact hello payload, concatenated in that order. Auxiliary connections use the same salt and key with fresh nonces. A failed proof closes that connection.
+
+This exchange is vulnerable to offline password guessing and active relay. It supplies no encryption, ongoing integrity protection or UDP authentication. See [security risks](../../SECURITY.md).

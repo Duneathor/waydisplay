@@ -32,7 +32,7 @@ void usage(const char* argv0) {
                  "  --video-mode <auto|off|force>  Select coarse video-mode policy, default auto\n"
                  "  --video-codec <auto|h264|h265|av1> Select acceptable video codecs, default h265\n"
                  "  --video-decoder <off|auto|vaapi|software> Select decoder backend, default auto\n"
-                 "  --security <off|required>    Plaintext or authenticated transport\n"
+                 "  --security <off|lite|full>    Off, password-only plaintext, or encrypted\n"
                  "  --password-fd <N>            Read the password from an open descriptor\n"
                  "  --help, -h                    Show this help\n\n"
                  "Detailed stream thresholds and codec policy are configured in wd_config.h.\n\n"
@@ -76,9 +76,12 @@ int main(int argc, char** argv) {
     }
 
     wd_log_set_verbose(cli_options.verbose);
-    wd_log_status("client connecting: security=%s", cli_options.security_policy == WD_SECURITY_POLICY_REQUIRED
-                                                        ? "required"
-                                                        : "unauthenticated,unencrypted (trusted network only)");
+    const char* security = "unauthenticated,unencrypted (trusted network only)";
+    if (cli_options.security_policy == WD_SECURITY_POLICY_REQUIRED)
+        security = "full";
+    else if (cli_options.security_policy == WD_SECURITY_POLICY_LITE)
+        security = "lite,password-only,unencrypted";
+    wd_log_status("client connecting: security=%s", security);
 
     waydisplay::ClientStreamConfig stream_config;
     const char*                    performance_trace = std::getenv("WAYDISPLAY_PERF_TRACE");

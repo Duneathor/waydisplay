@@ -3,6 +3,7 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
 
+#include <openssl/types.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -25,6 +26,8 @@ int  wd_security_credential_load(int root, struct wd_security_credential* out);
 /* Blocking, memory-hard operations: call only from administration or a
  * bounded authentication worker, never the active network/compositor thread.
  * Each operation owns its KDF context; backend must outlive all operations. */
+int wd_security_credential_derive(EVP_KDF* argon2id, const struct wd_security_credential* credential,
+                                  const unsigned char* password, size_t length, unsigned char* digest);
 enum wd_security_password_result wd_security_credential_verify(const struct wd_security_backend*    backend,
                                                                const struct wd_security_credential* credential,
                                                                const unsigned char* password, size_t length);

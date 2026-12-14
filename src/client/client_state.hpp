@@ -24,6 +24,8 @@
 #include <thread>
 #include <vector>
 
+struct wd_security_lite;
+
 namespace waydisplay {
 
 struct ClientAsyncTcpSender;
@@ -62,6 +64,7 @@ struct ClientAsyncUdpStatsSeen {
 struct ClientSessionRuntime {
     struct wd_client_session transport = WD_CLIENT_SESSION_INITIALIZER;
     std::atomic<bool>        running{false};
+    wd_security_lite*        lite           = nullptr;
     ClientSecureSession*     secure         = nullptr;
     int                      secure_wake_fd = -1;
 

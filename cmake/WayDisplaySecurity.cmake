@@ -12,6 +12,7 @@ if(WAYDISPLAY_ENABLE_SECURITY)
         src/security/wd_security_storage.c
         src/security/wd_security_identity.c
         src/security/wd_security_credentials.c
+        src/security/wd_security_lite.c
         src/security/wd_security_tls.c
         src/security/wd_security_auth_pool.c
         src/security/wd_security_auth.c

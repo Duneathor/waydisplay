@@ -21,7 +21,7 @@ static void usage(FILE* output) {
           "       waydisplay-security trust-show IPV4:PORT\n"
           "       waydisplay-security trust-replace IPV4:PORT OLD_PIN NEW_PIN\n"
           "Obtain fingerprints through an independent trusted channel.\n"
-          "Checks validate local provisioning. Use --security required on both peers to authenticate.\n", output);
+          "Checks validate local provisioning. Use --security full on both peers to authenticate.\n", output);
 }
 
 /* Reuse the production component constructors without opening sockets or

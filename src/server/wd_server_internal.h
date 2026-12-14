@@ -740,6 +740,7 @@ struct wd_security_control;
 struct wd_security_path;
 
 struct wd_net_state {
+    struct wd_security_lite*             lite;
     struct wd_security_runtime*          security;
     struct wd_security_session_registry* secure_registry;
     struct wd_security_control*          secure_control;

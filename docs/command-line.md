@@ -4,11 +4,11 @@ Open a terminal to run these commands. See [Connect securely](../README.md#conne
 
 ## Addresses and ports
 
-This example uses TCP port 5500 and client UDP port 6500. Replace the example address with the server’s address. Save its verified fingerprint for `192.168.1.50:5500` before connecting in required mode.
+This example uses TCP port 5500 and client UDP port 6500. Replace the example address with the server’s address. Save its verified fingerprint for `192.168.1.50:5500` before connecting in full mode.
 
 ```sh
-waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --security required
-waydisplay-client 192.168.1.50 5500 6500 --security required
+waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --security full
+waydisplay-client 192.168.1.50 5500 6500 --security full
 ```
 
 The server uses TCP port 5000 by default. The client uses UDP port 6000 by default. When setting the client UDP port, give the server TCP port first.
@@ -17,7 +17,8 @@ The server uses TCP port 5000 by default. The client uses UDP port 6000 by defau
 
 | Option | What it does |
 | --- | --- |
-| `--security required` | Use authenticated encryption. Both programs need a security-enabled build. |
+| `--security lite` | Authenticate with a password on both endpoints. Requires the security module. No fingerprint or encryption. |
+| `--security full` | Use authenticated encryption. Both programs need a security-enabled build. |
 | `--security off` | Use plaintext. This is the default and is suitable only for trusted networks. |
 | `-v` or `--verbose` | Show more details. The build sets which log levels are available. |
 | `--help` | Show available options. |
@@ -46,7 +47,7 @@ The server uses TCP port 5000 by default. The client uses UDP port 6000 by defau
 | `--video-decoder software` | Decode video on the CPU. Other choices are `auto`, `vaapi`, and `off`. |
 | `--no-audio` | Turn off remote sound. |
 | `--no-vsync` | Present frames without waiting for the screen’s refresh. |
-| `--password-fd N` | Read a required-mode password from an open file descriptor for automation. |
+| `--password-fd N` | Read the lite or full password from an open file descriptor for automation. |
 
 In automatic video mode, the default dirty-area thresholds are 30% to enter video and 15% to return to tiles. The policy also requires sustained activity and considers available bandwidth. [How streaming works](architecture.md#streaming)
 

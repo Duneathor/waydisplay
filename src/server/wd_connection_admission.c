@@ -25,6 +25,10 @@ static void retire(struct wd_connection_admission* pool, struct wd_pending_conne
     {
         close(entry->fd);
     }
+    wd_tcp_message_release(&entry->hello);
+#if WD_SECURITY_BACKEND_BUILT
+    memset(&entry->exchange, 0, sizeof(entry->exchange));
+#endif
     wd_tcp_reader_destroy(&entry->reader);
     entry->fd = -1;
     --pool->count;
@@ -48,7 +52,12 @@ nfds_t wd_admission_pollfds(const struct wd_connection_admission* pool, int list
     {
         if (pool->entries[i].fd >= 0)
         {
-            pfds[count++] = (struct pollfd){.fd = pool->entries[i].fd, .events = POLLIN};
+            short events = POLLIN;
+#if WD_SECURITY_BACKEND_BUILT
+            if (pool->entries[i].exchange.events)
+                events = pool->entries[i].exchange.events;
+#endif
+            pfds[count++] = (struct pollfd){.fd = pool->entries[i].fd, .events = events};
         }
     }
     return count;
@@ -154,23 +163,37 @@ bool wd_admission_service(struct wd_connection_admission* pool, const struct pol
             retire(pool, entry, false);
             continue;
         }
-        if (!(events & (POLLIN | POLLHUP)))
+        if (!(events & (POLLIN | POLLOUT | POLLHUP)))
         {
             continue;
         }
-        struct wd_tcp_message           message;
-        const enum wd_tcp_reader_status status =
-            wd_tcp_reader_receive(&entry->reader, entry->fd, now_ns, pool->frame_lifetime_ns, pool->frame_lifetime_ns, &message);
-        if (status == WD_TCP_READER_NEED_MORE && !(events & POLLHUP))
+        if (!entry->hello.message_type)
         {
-            continue;
+            const enum wd_tcp_reader_status status =
+                wd_tcp_reader_receive(&entry->reader, entry->fd, now_ns, pool->frame_lifetime_ns, pool->frame_lifetime_ns, &entry->hello);
+            if (status == WD_TCP_READER_NEED_MORE && !(events & POLLHUP))
+                continue;
+            if (status != WD_TCP_READER_MESSAGE || !entry->hello.message_type)
+            {
+                retire(pool, entry, false);
+                continue;
+            }
         }
-        bool transferred = false;
-        if (status == WD_TCP_READER_MESSAGE)
+#if WD_SECURITY_BACKEND_BUILT
+        if (pool->lite)
         {
-            transferred = restore_blocking(entry->fd) && ready(context, entry->fd, &entry->peer, &message);
-            wd_tcp_message_release(&message);
+            int result = wd_lite_step(pool->lite, &entry->exchange, entry->fd, entry->hello.message_type,
+                                      entry->hello.payload, entry->hello.payload_size);
+            if (!result && !(events & POLLHUP))
+                continue;
+            if (result != 1)
+            {
+                retire(pool, entry, false);
+                continue;
+            }
         }
+#endif
+        const bool transferred = restore_blocking(entry->fd) && ready(context, entry->fd, &entry->peer, &entry->hello);
         retire(pool, entry, transferred);
     }
     if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL))

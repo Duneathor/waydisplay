@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-PROFILES = ("plaintext", "required")
+PROFILES = ("plaintext", "lite", "full")
 WORKLOAD_READY = "perf-workload-ready"
 FRAME = re.compile(r"perf-frame: presented_ns=(\d+)")
 INPUT = re.compile(r"perf-input: sequence=(\d+) offered_ns=(\d+) queued=([01])")
@@ -247,6 +247,17 @@ def current_metrics(path, start_ns, end_ns, input_timeout_ns, server_log=None):
     return metrics
 
 
+def complete_lines(path, start_offset, end_offset):
+    """The measurement offsets may fall inside an endpoint log write."""
+    with path.open("rb") as stream:
+        if start_offset:
+            stream.seek(start_offset - 1)
+            if stream.read(1) != b"\n":
+                stream.readline(end_offset - start_offset)
+        for raw in stream.read(end_offset - stream.tell()).split(b"\n")[:-1]:
+            yield raw.decode("utf-8", errors="replace")
+
+
 def interval_metrics(path, start_offset, end_offset):
     """Keep common client counters for complete log intervals inside the window."""
     seen = set()
@@ -255,16 +266,7 @@ def interval_metrics(path, start_offset, end_offset):
         "udp_packets": re.compile(r"client-udp/interval: pkts=(\d+)"),
         "remote_presents": re.compile(r"client-render/interval: .*?\bremote_frames=(\d+)"),
     }
-    with path.open("rb") as stream:
-        preceding_byte = b"\n"
-        if start_offset:
-            stream.seek(start_offset - 1)
-            preceding_byte = stream.read(1)
-        lines = stream.read(end_offset - start_offset).split(b"\n")
-    # Boundary offsets can fall inside a write made by the client.
-    start_line = 0 if preceding_byte == b"\n" else 1
-    for raw in lines[start_line:-1]:
-        line = raw.decode("utf-8", errors="replace")
+    for line in complete_lines(path, start_offset, end_offset):
         for key, pattern in patterns.items():
             if match := pattern.search(line):
                 if key in seen:
@@ -291,14 +293,44 @@ def write_intervals(directory, client, server, start_ns, end_ns, server_start, s
             if key != "audio_signal" or "signal=1" in line:
                 windows[start_ns + (timestamp - start_ns) // 10**9 * 10**9][key] += 1
     observations = []
-    with server.open("rb") as stream:
-        stream.seek(server_start)
-        for line in stream.read(server_end - server_start).decode(errors="replace").splitlines():
-            if match := re.search(r"^\[([^]]+)\].*? ([\w-]+)/interval: (.+)", line):
-                fields = dict(re.findall(r"(\w+)=([^ ]+)", match[3]))
-                observations.append(dict(log_time=match[1], group=match[2], fields=fields))
+    for line in complete_lines(server, server_start, server_end):
+        if match := re.search(r"^\[([^]]+)\].*? ([\w-]+)/interval: (.+)", line):
+            fields = dict(re.findall(r"(\w+)=([^ ]+)", match[3]))
+            observations.append(dict(log_time=match[1], group=match[2], fields=fields))
     (directory / "intervals.json").write_text(json.dumps(
         {"client_windows": list(windows.values()), "server_reports": observations}, indent=2) + "\n")
+    return observations
+
+
+def gpu_metrics(reports):
+    # Like the client counters, the first report may include warmup.
+    samples = [row["fields"] for row in reports if row["group"] == "video-gpu"][1:]
+    keys = ("capture_attempts", "export_ok", "export_failed", "eligible", "ineligible",
+            "import_unavailable", "backoff_frames", "encode_attempts", "encode_ok", "encode_failed")
+    totals = {"gpu_intervals": len(samples)}
+    for key in keys:
+        if samples and all(row.get(key, "").isdecimal() for row in samples):
+            totals["gpu_" + key] = sum(int(row[key]) for row in samples)
+    return totals
+
+
+def check_gpu_encode(args, run):
+    renderer = run.get("active_renderer")
+    if renderer not in ("gles2", "vulkan") or args.compositor_renderer not in (None, "auto", renderer):
+        raise RunFailure(f"unexpected GPU renderer: {renderer}")
+    if run.get("encoder_policy") != "vaapi":
+        raise RunFailure("server did not select the requested VAAPI policy")
+    if run.get("initial_output") != args.display_size:
+        raise RunFailure("initial server output differs from requested display size")
+    if not run["gpu_intervals"]:
+        run["status"] = "insufficient"
+        raise RunFailure("no complete video-gpu interval. Check STATS logs and GPU support, or extend the run")
+    for field in ("gpu_capture_attempts", "gpu_export_ok", "gpu_eligible", "gpu_encode_attempts", "gpu_encode_ok"):
+        if field not in run:
+            run["status"] = "insufficient"
+            raise RunFailure(f"missing or malformed GPU counter: {field}")
+        if not run[field]:
+            raise RunFailure(f"no measured GPU activity for {field}")
 
 
 def compare_results(current, baseline):
@@ -307,6 +339,8 @@ def compare_results(current, baseline):
     for key in ("workload", "cpu_model", "cpu_affinity", "input_driver_sha256"):
         if current.get(key) != baseline.get(key):
             raise RunFailure(f"comparison mismatch in {key}")
+    if current["options"].get("require_gpu_encode", False) != baseline["options"].get("require_gpu_encode", False):
+        raise RunFailure("comparison mismatch in require_gpu_encode")
     for key in ("scenario", "duration", "warmup", "input_timeout", "display_size", "session_fps", "video_mode", "video_codec",
                 "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "diagnostics"):
         if current["options"].get(key) != baseline["options"].get(key):
@@ -344,13 +378,14 @@ def run_profile(args, spec, profile, directory, run):
     with tempfile.TemporaryDirectory(prefix="waydisplay-") as config:
         env = os.environ.copy()
         password = None
-        if profile == "required" and args.provision_security:
+        if profile != "plaintext" and args.provision_security:
             env["XDG_CONFIG_HOME"] = config
-            tool = executable(args.required / "waydisplay-security")
+            tool = executable(getattr(args, profile) / "waydisplay-security")
             password = secrets.token_hex(24).encode()
-            subprocess.run([tool, "init"], env=env, check=True, stdout=subprocess.DEVNULL)
-            pin = subprocess.check_output([tool, "fingerprint"], env=env, text=True).strip()
-            subprocess.run([tool, "trust", f"127.0.0.1:{args.tcp_port}", pin], env=env, check=True)
+            if profile == "full":
+                subprocess.run([tool, "init"], env=env, check=True, stdout=subprocess.DEVNULL)
+                pin = subprocess.check_output([tool, "fingerprint"], env=env, text=True).strip()
+                subprocess.run([tool, "trust", f"127.0.0.1:{args.tcp_port}", pin], env=env, check=True)
             subprocess.run([tool, "set-password", "--password-fd", "0"], env=env, input=password, check=True)
         measure_session(args, spec, profile, directory, run, env, password)
 
@@ -373,7 +408,7 @@ def measure_session(args, spec, profile, directory, run, env, password):
         wait_until(server_ready, args.startup_timeout, "compositor readiness")
 
         def launch_client(name):
-            if profile == "required" and not password:
+            if profile != "plaintext" and not password:
                 print("Enter the provisioned password at the SDL client's terminal prompt.", flush=True)
             endpoint = diagnostic_endpoint(args, spec["client"], directory / name,
                                            env=dict(env, WAYDISPLAY_PERF_TRACE="1"), password=password)
@@ -436,7 +471,8 @@ def measure_session(args, spec, profile, directory, run, env, password):
         for name, sample in after.items():
             run[f"{name}_cpu_percent"] = 100 * (sample["ticks"] - before[name]["ticks"]) / tick_rate / elapsed
             run[f"{name}_rss_bytes_end"] = sample["rss_bytes"]
-        write_intervals(directory, client.log, server.log, start_ns, end_ns, server_start, server_end)
+        reports = write_intervals(directory, client.log, server.log, start_ns, end_ns, server_start, server_end)
+        run.update(gpu_metrics(reports))
         run.update(interval_metrics(client.log, start_offset, end_offset))
         hold_until(end_ns + timeout_ns)
         run.update(current_metrics(client.log, start_ns, end_ns, timeout_ns, server.log))
@@ -492,7 +528,10 @@ def measure_session(args, spec, profile, directory, run, env, password):
             if failures and sys.exc_info()[0] is None:
                 raise RunFailure("\n".join(failures))
 
-    if any(run["exit_codes"].values()) or "server stopped" not in server.log.read_text(errors="replace"):
+    server_text = server.log.read_text(errors="replace")
+    if ready := re.search(r"server ready: tcp=.*? output=(\d+x\d+) renderer=(\w+) video_encoder_policy=(\w+)", server_text):
+        run.update(initial_output=ready[1], active_renderer=ready[2], encoder_policy=ready[3])
+    if any(run["exit_codes"].values()) or "server stopped" not in server_text:
         raise RunFailure(f"unclean endpoint shutdown {run['exit_codes']}")
     if server.workload_pid and Path(f"/proc/{server.workload_pid}").exists():
         raise RunFailure("workload still present after shutdown")
@@ -502,6 +541,8 @@ def measure_session(args, spec, profile, directory, run, env, password):
             raise RunFailure("no input offered during measurement")
         if not run["remote_presents"] or not run["inputs_correlated"]:
             raise RunFailure("input measurement requires a remote frame and a correlated presentation")
+    if args.require_gpu_encode:
+        check_gpu_encode(args, run)
     run["status"] = "passed"
 
 
@@ -532,23 +573,28 @@ def options():
     parser.add_argument("--diagnostics", choices=("off", "memcheck", "sanitizers"), default="off")
     parser.add_argument("--shutdown-timeout", type=float, default=5)
     parser.add_argument("--compositor-renderer", choices=("auto", "pixman", "gles2", "vulkan"))
-    parser.add_argument("--software-video", action="store_true")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--software-video", action="store_true")
+    backend.add_argument("--require-gpu-encode", action="store_true",
+                         help="Request VAAPI and require DRM PRIME export and encode counters in a complete interval")
     parser.add_argument("--require-video", action="store_true")
     args = parser.parse_args()
+    if args.require_gpu_encode and (args.video_mode != "force" or args.compositor_renderer == "pixman"):
+        parser.error("--require-gpu-encode requires --video-mode force and a GPU compositor")
     if args.require_video and args.video_mode != "force":
         parser.error("--require-video requires --video-mode force")
     if not any(getattr(args, profile) for profile in PROFILES):
-        parser.error("choose --plaintext or --required")
+        parser.error("choose --plaintext, --lite or --full")
     if args.interactive and not args.input_driver:
         args.input_driver = Path(__file__).with_name("interactive.py")
-    if args.provision_security and not args.required:
-        parser.error("--provision-security requires --required")
-    if args.required and not args.provision_security:
+    if args.provision_security and not (args.full or args.lite):
+        parser.error("--provision-security requires --lite or --full")
+    if (args.full or args.lite) and not args.provision_security:
         try:
             with open("/dev/tty"):
                 pass
         except OSError:
-            parser.error("--required needs a controlling terminal for the SDL client's password prompt")
+            parser.error("password login needs a controlling terminal for the SDL client's password prompt")
     durations = (args.warmup, args.duration, args.startup_timeout, args.input_timeout, args.shutdown_timeout)
     if (any(not math.isfinite(s) or s < 0 for s in durations)
             or min(durations[1:]) < 0.001 or args.repeats < 1):
@@ -588,16 +634,18 @@ def profiles(args):
             server.extend(("--compositor-renderer", args.compositor_renderer))
         if args.diagnostics != "off" and args.video_mode == "off":
             server.extend(("--video-encoder", "off"))
+        elif args.require_gpu_encode:
+            server.extend(("--video-encoder", "vaapi"))
         elif args.software_video:
             server.extend(("--video-encoder", "software"))
         if args.software_video:
             client.extend(("--video-decoder", "software"))
         if not args.audio:
             client.append("--no-audio")
-        policy = "required" if profile == "required" else "off"
+        policy = "off" if profile == "plaintext" else profile
         server.extend(("--security", policy))
         client.extend(("--security", policy))
-        if profile == "required" and args.provision_security:
+        if profile != "plaintext" and args.provision_security:
             client.extend(("--password-fd", "0"))
         cache = build / "CMakeCache.txt"
         options = {}

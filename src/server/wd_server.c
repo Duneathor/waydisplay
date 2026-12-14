@@ -2038,7 +2038,7 @@ int wd_server_run(struct wd_server* server) {
                       "renderer=%s video_encoder_policy=%s security=%s",
                       ip ? ip : "unknown", tcp_port, ip ? ip : "unknown", udp_port, server->socket_name, server->display_width,
                       server->display_height, wd_wlroots_renderer_name(server->renderer), server->video_encoder_backend,
-                      server->net.security ? "required" : "unauthenticated,unencrypted");
+                      server->net.security ? "full" : server->net.lite ? "lite,password-only,unencrypted" : "unauthenticated,unencrypted");
         wl_display_run(server->display);
     }
 

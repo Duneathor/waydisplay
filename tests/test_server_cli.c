@@ -256,6 +256,8 @@ static void test_security_policy(void) {
     struct wd_server_cli_options options;
     char                         error[256];
     char*                        off[]      = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("off")};
+    char*                        lite[]     = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("lite")};
+    char*                        full[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("full")};
     char*                        required[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required")};
     char* duplicate[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--security"), MUTABLE_ARG("required"), MUTABLE_ARG("--security"),
                          MUTABLE_ARG("off")};
@@ -263,9 +265,17 @@ static void test_security_policy(void) {
     CHECK(wd_server_cli_parse_args(3, off, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
     CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
 #if WD_SECURITY_BACKEND_BUILT
+    CHECK(wd_server_cli_parse_args(3, lite, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_LITE);
+    CHECK(wd_server_cli_parse_args(3, full, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
     CHECK(wd_server_cli_parse_args(3, required, &options, error, sizeof(error)) == WD_SERVER_CLI_OK);
     CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
 #else
+    CHECK(wd_server_cli_parse_args(3, lite, &options, error, sizeof(error)) == WD_SERVER_CLI_ERROR);
+    CHECK(strstr(error, "built without") != NULL);
+    CHECK(wd_server_cli_parse_args(3, full, &options, error, sizeof(error)) == WD_SERVER_CLI_ERROR);
+    CHECK(strstr(error, "built without") != NULL);
     CHECK(wd_server_cli_parse_args(3, required, &options, error, sizeof(error)) == WD_SERVER_CLI_ERROR);
     CHECK(strstr(error, "built without") != NULL);
 #endif

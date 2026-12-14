@@ -53,6 +53,10 @@ target_link_libraries(waydisplay_server_support PUBLIC
     waydisplay_common
 )
 
+if(WAYDISPLAY_ENABLE_SECURITY)
+    target_link_libraries(waydisplay_server_support PRIVATE waydisplay_security)
+endif()
+
 add_library(waydisplay_server_runtime STATIC
     src/server/wd_bandwidth_plan.c
     src/server/wd_tile_policy.c

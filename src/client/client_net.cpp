@@ -12,6 +12,7 @@
 #include "wd_secure_connect.h"
 #include "wd_secure_control_dispatch.h"
 #include "wd_security_probe.h"
+#include "wd_security_lite.h"
 
 #include <sys/eventfd.h>
 extern "C" {
@@ -645,6 +646,18 @@ bool receive_server_config(ClientState& state) {
         return false;
     }
 
+#if WD_SECURITY_BACKEND_BUILT
+    if (state.session.lite)
+    {
+        const char* error = wd_lite_client_authenticate(state.session.lite, state.session.transport.control_fd, WD_MSG_CLIENT_HELLO,
+                                                       &hello, sizeof(hello), wd_now_ns() + WD_TCP_NEGOTIATION_FRAME_MAX_LIFETIME_NS);
+        if (error)
+        {
+            WD_LOG_ERROR("lite authentication failed: %s", error);
+            return false;
+        }
+    }
+#endif
     wd_tcp_reader negotiation_reader{};
     wd_tcp_reader_init(&negotiation_reader, wd_protocol_channel_max_payload(WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION,
                                                                             WD_PROTOCOL_SERVER_TO_CLIENT));
@@ -3016,6 +3029,18 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     }
     else
     {
+#if WD_SECURITY_BACKEND_BUILT
+        if (stream_config.security_policy == WD_SECURITY_POLICY_LITE)
+        {
+            state.session.lite = wd_lite_client_create(client_password, &state.stream_config.security_password_fd);
+            if (!state.session.lite)
+            {
+                WD_LOG_ERROR("could not read the lite password");
+                client_disconnect(state);
+                return false;
+            }
+        }
+#endif
         if (!open_tcp_socket(state))
         {
             client_disconnect(state);
@@ -3281,6 +3306,8 @@ void client_disconnect(ClientState& state) {
     state.session.audio_playback = nullptr;
 
 #if WD_SECURITY_BACKEND_BUILT
+    wd_lite_destroy(state.session.lite);
+    state.session.lite = nullptr;
     delete state.session.secure;
     state.session.secure = nullptr;
     if (state.session.secure_wake_fd >= 0)

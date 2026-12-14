@@ -12,30 +12,32 @@ cmake --build bench-secure --target waydisplay_server_wlroots waydisplay_client_
   waydisplay_security_tool waydisplay_perf_live_workload
 ```
 
-For automated loopback tests, pass `--provision-security`. The runner creates a temporary configuration per required run, pins the local identity using the security tool, and supplies a random password through a pipe. It removes the configuration when the endpoints stop. For an existing identity, use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
+For password-only runs use `--lite bench-secure --provision-security`. This creates only a temporary password verifier and passes the password by pipe. The diagnostics script accepts `WAYDISPLAY_DIAGNOSTIC_PROFILES=lite` too.
+
+For automated loopback tests, pass `--provision-security`. The runner creates a temporary configuration per full run, pins the local identity using the security tool, and supplies a random password through a pipe. It removes the configuration when the endpoints stop. For an existing identity, use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
 
 ## Run a five-second check
 
 ```sh
 python3 tools/performance/live_runner.py \
-  --required bench-secure --workload bench-secure/waydisplay_perf_live_workload \
-  --warmup 0 --duration 5 --repeats 1 --out results/required-smoke
+  --full bench-secure --workload bench-secure/waydisplay_perf_live_workload \
+  --warmup 0 --duration 5 --repeats 1 --out results/full-smoke
 ```
 
 Enter the WayDisplay password when prompted. The check must authenticate and present a remote frame. If it fails, read the endpoint logs under the result directory. For a retry, give `--out` a new directory name.
 
-## Compare plaintext and required mode
+## Compare plaintext and full mode
 
 Use the same build for both modes to compare their runtime behavior directly.
 
 ```sh
 python3 tools/performance/live_runner.py \
-  --plaintext bench-secure --required bench-secure \
+  --plaintext bench-secure --full bench-secure \
   --workload bench-secure/waydisplay_perf_live_workload \
   --warmup 5 --duration 30 --repeats 3 --out results/motion
 ```
 
-The runner alternates the order and prompts once per required session. This workload uses tiles with audio disabled. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
+The runner alternates the order and prompts once per full session. The runner defaults to `--video-mode off` and disables audio. The standalone viewer defaults to automatic video. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
 
 For a video test, add `--video-mode force --video-codec h265`. The runner checks codec negotiation and requires decoded video presentation within the measurement window. For audio, add `--audio` with a working PipeWire session manager and a playback device. The supplied workload plays a 500 Hz tone. The client must queue non-silent PCM while its playback clock advances. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
 
@@ -45,7 +47,7 @@ Use a dedicated X11 viewer display with xdotool installed. The driver selects th
 
 ```sh
 python3 tools/performance/live_runner.py \
-  --required bench-secure --provision-security --interactive --reconnect --audio \
+  --full bench-secure --provision-security --interactive --reconnect --audio \
   --video-mode force --video-codec h264 --software-video --compositor-renderer pixman \
   --workload bench-secure/waydisplay_perf_live_workload --display-size 800x600 \
   --duration 30 --warmup 5 --repeats 1 --out results/interactive
@@ -53,9 +55,11 @@ python3 tools/performance/live_runner.py \
 
 Reconnect restarts the viewer against the same server and workload before measurement. The interactive check requires remote key and pointer events, a correlated presentation, a new remote size and clean shutdown. Forced video must present before and after resize. The server must also receive the recovery tile epoch from the viewer. Returning to video after a recovery timeout fails this check. For another viewer backend, supply `--input-driver PATH`. The driver receives the viewer PID through `WAYDISPLAY_CLIENT_PID`. Custom interactive workloads must emit `perf-workload-key` and `perf-workload-pointer` when they receive events.
 
-The runtime diagnostics script accepts `WAYDISPLAY_DIAGNOSTIC_INTERACTIVE=1` and `WAYDISPLAY_DIAGNOSTIC_PROFILES=required`. Build the security tool in both endpoint builds. Run native measurements separately from Memcheck and sanitizers. Diagnostic failures and endpoint exit codes are retained in the manifest. Use Memcheck with its default VEX optimization level. Disabling VEX optimization produced spurious undefined-value reports in the full-process test. Any nonzero error summary in an endpoint log fails validation, even if another process in the log reports zero.
+The [runtime diagnostics script](../../tools/run-runtime-diagnostics.sh) accepts `WAYDISPLAY_DIAGNOSTIC_INTERACTIVE=1` and `WAYDISPLAY_DIAGNOSTIC_PROFILES=full`. It provisions disposable credentials automatically for full sessions. Build the security tool in both endpoint builds. When invoking the Python runner directly, pass `--provision-security` for the same behavior. Run native measurements separately from Memcheck and sanitizers. Diagnostic failures and endpoint exit codes are retained in the manifest. Use Memcheck with its default VEX optimization level. Disabling VEX optimization changed the number of undefined-value reports in the full-process test. Record the Valgrind version and options when comparing results. Any nonzero error summary in an endpoint log fails validation, even if another process in the log reports zero.
 
 ## Read the results
+
+For DRM PRIME and VAAPI checks, see [Hardware acceptance](../hardware-acceptance.md). It covers the optional `--require-gpu-encode` check and software controls.
 
 - `results.csv` contains one row per run. `manifest.json` records build hashes, settings and run status. Logs are saved for each run.
 - `remote_present_fps` counts remote frame presentations. Input percentiles use matched inputs through successful SDL presentation. Blank percentiles mean there were no matched samples. These timings do not measure physical display scanout.

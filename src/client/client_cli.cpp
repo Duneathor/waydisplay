@@ -267,7 +267,7 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         {
             if (security_explicit || ++i >= argc || !wd_security_policy_parse(argv[i], &options.security_policy))
             {
-                set_error(error_message, "invalid or repeated --security; expected off or required");
+                set_error(error_message, "invalid or repeated --security; expected off, lite or full");
                 return ClientCliParseResult::Error;
             }
             security_explicit = true;
@@ -373,9 +373,9 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         set_error(error_message, security_error);
         return ClientCliParseResult::Error;
     }
-    if (options.security_password_fd >= 0 && options.security_policy != WD_SECURITY_POLICY_REQUIRED)
+    if (options.security_password_fd >= 0 && options.security_policy == WD_SECURITY_POLICY_OFF)
     {
-        set_error(error_message, "--password-fd requires --security required");
+        set_error(error_message, "--password-fd requires --security lite or full");
         return ClientCliParseResult::Error;
     }
     if (options.server_host.empty())

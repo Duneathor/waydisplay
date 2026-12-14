@@ -132,6 +132,12 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_apply_common_warnings(waydisplay_test_security_udp)
         add_test(NAME waydisplay.security_udp COMMAND waydisplay_test_security_udp)
         set_tests_properties(waydisplay.security_udp PROPERTIES LABELS "unit;security;crypto;udp" TIMEOUT 60)
+        add_executable(waydisplay_test_security_lite tests/security/test_lite.c)
+        target_include_directories(waydisplay_test_security_lite PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/security)
+        target_link_libraries(waydisplay_test_security_lite PRIVATE waydisplay_security waydisplay_common)
+        waydisplay_apply_common_warnings(waydisplay_test_security_lite)
+        add_test(NAME waydisplay.security_lite COMMAND waydisplay_test_security_lite)
+        set_tests_properties(waydisplay.security_lite PROPERTIES LABELS "unit;security;network" TIMEOUT 30)
         add_executable(waydisplay_test_security_credentials
             tests/security/test_credentials.c tools/security/wd_password_input.c)
         target_include_directories(waydisplay_test_security_credentials PRIVATE

@@ -17,7 +17,7 @@ cd packaging/arch
 makepkg -si
 ```
 
-Install on both computers. The Arch package includes the optional security backend, but connections still use plaintext unless you explicitly select `--security required`.
+Install on both computers. The Arch package includes the optional security backend, but connections still use plaintext unless you explicitly select `--security full`.
 
 Other installation methods:
 
@@ -189,7 +189,8 @@ The security module is **not required** for normal WayDisplay operation. Enablin
 | --- | --- |
 | `WAYDISPLAY_ENABLE_SECURITY=OFF` (default manual build) | Plaintext transport only; no OpenSSL security backend |
 | `WAYDISPLAY_ENABLE_SECURITY=ON`, no `--security` option | Plaintext transport (runtime default) |
-| Security-enabled build with `--security required` on **both** peers | Authenticated, encrypted transport |
+| Security-enabled build with `--security lite` on **both** peers | Password login, plaintext traffic, no fingerprint |
+| Security-enabled build with `--security full` on **both** peers | Authenticated, encrypted transport |
 
 To enable the module in a manual build, configure both peers with:
 
@@ -200,7 +201,30 @@ cmake --build --preset release --target waydisplay_server_wlroots waydisplay_cli
 
 Use the installed commands shown below, or the corresponding binaries in `build-release/` if you have not installed them. The Arch package already builds the security module.
 
+### Password-only connection
+
+Use `lite` only on a trusted network. Both peers need the security module. If you already use full mode, skip `set-password` and restart the server with `--security lite`. Both modes read the same password file at server startup.
+
+For a new installation, set a strong, unique password as the server user and start the server.
+
+```sh
+waydisplay-security set-password
+waydisplay-server --security lite
+```
+
+On the client, replace the example address with the server address.
+
+```sh
+waydisplay-client 192.168.1.50 --security lite
+```
+
+Enter the password at the hidden terminal prompt. No identity setup or fingerprint is needed. After changing the password, restart the server. The change applies to both modes.
+
+**Lite leaves the session unencrypted.** Anyone on the network path can read or change traffic and capture login proofs for offline password guessing. See [security risks](SECURITY.md).
+
 ### Connect securely
+
+The encrypted mode is now called `full`. The old spelling `--security required` still selects the same encrypted policy.
 
 **1. Set up the server identity and password.** On the server, run these as the same Linux user who runs `waydisplay-server`:
 
@@ -212,10 +236,10 @@ waydisplay-security fingerprint
 
 Save the printed fingerprint. If an identity already exists, reuse it rather than generating a new one.
 
-**2. Start the server with security required:**
+**2. Start the server with full security:**
 
 ```sh
-waydisplay-server --security required --listen-ipv4 192.168.1.50
+waydisplay-server --security full --listen-ipv4 192.168.1.50
 ```
 
 **3. Trust the verified fingerprint on the client.** Obtain the fingerprint through a separate trusted channel, then replace `PASTE_FINGERPRINT_HERE` with its full value:
@@ -224,25 +248,25 @@ waydisplay-server --security required --listen-ipv4 192.168.1.50
 waydisplay-security trust 192.168.1.50:5000 PASTE_FINGERPRINT_HERE
 ```
 
-**4. Connect with security required:**
+**4. Connect with full security:**
 
 ```sh
-waydisplay-client 192.168.1.50 --security required
+waydisplay-client 192.168.1.50 --security full
 ```
 
-Enter the WayDisplay password when prompted. Both endpoints must explicitly select `required`; a security-disabled build cannot use it and will not silently downgrade to plaintext.
+Enter the WayDisplay password when prompted. Both endpoints must explicitly select `full`; a security-disabled build cannot use it and will not silently downgrade to plaintext.
 
 If you change the server TCP port, use that same port in the server command, client command, and fingerprint trust entry. For example:
 
 ```sh
 # Server
-waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --security required
+waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --security full
 ```
 
 ```sh
 # Client (after verifying the server's fingerprint)
 waydisplay-security trust 192.168.1.50:5500 PASTE_FINGERPRINT_HERE
-waydisplay-client 192.168.1.50 5500 --security required
+waydisplay-client 192.168.1.50 5500 --security full
 ```
 
 To change the WayDisplay password, run `waydisplay-security set-password` on the server, restart the server, and reconnect. The server fingerprint stays the same.

@@ -135,11 +135,11 @@ int wd_security_credential_load(int root, struct wd_security_credential* out) {
     return rc;
 }
 
-static int derive(const struct wd_security_backend* backend, const struct wd_security_credential* c, const unsigned char* password,
-                  size_t length, unsigned char* digest) {
-    if (!backend || !valid_cost(c) || !wd_security_password_valid(password, length))
+int wd_security_credential_derive(EVP_KDF* argon2id, const struct wd_security_credential* c,
+                                  const unsigned char* password, size_t length, unsigned char* digest) {
+    if (!argon2id || !digest || !valid_cost(c) || !wd_security_password_valid(password, length))
         return invalid();
-    EVP_KDF_CTX* ctx = EVP_KDF_CTX_new(backend->argon2id);
+    EVP_KDF_CTX* ctx = EVP_KDF_CTX_new(argon2id);
     if (!ctx)
     {
         errno = EIO;
@@ -172,7 +172,7 @@ enum wd_security_password_result wd_security_credential_verify(const struct wd_s
                                                                const unsigned char* password, size_t length) {
     unsigned char                    actual[WD_SECURITY_ARGON2_HASH_BYTES];
     enum wd_security_password_result result = WD_SECURITY_PASSWORD_ERROR;
-    if (derive(backend, credential, password, length, actual) == 0)
+    if (backend && wd_security_credential_derive(backend->argon2id, credential, password, length, actual) == 0)
     {
         result =
             CRYPTO_memcmp(actual, credential->digest, sizeof(actual)) == 0 ? WD_SECURITY_PASSWORD_MATCH : WD_SECURITY_PASSWORD_MISMATCH;
@@ -230,7 +230,7 @@ int wd_security_credential_set(const struct wd_security_backend* backend, int ro
         errno = EIO;
         goto done;
     }
-    if (derive(backend, &c, password, length, c.digest) < 0)
+    if (wd_security_credential_derive(backend->argon2id, &c, password, length, c.digest) < 0)
         goto done;
     rc = write_credential(root, &c, replace);
 done:

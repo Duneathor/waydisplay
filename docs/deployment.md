@@ -1,6 +1,6 @@
 # Connect two computers
 
-Use two Linux computers on the same private network or connected through a trusted VPN. Start with the [secure connection instructions](../README.md#connect-securely) if both builds support required mode.
+Use two Linux computers on the same private network or connected through a trusted VPN. Start with the [secure connection instructions](../README.md#connect-securely) if both builds support full mode.
 
 ## Find the server address
 
@@ -12,7 +12,7 @@ On the server, open its network settings and look for the IPv4 address of the wi
 - Check the address, port, and security mode on both sides. The default server TCP port is 5000 and the default client UDP port is 6000.
 - If there is a firewall, ask its administrator to allow the client to reach the server’s TCP port and allow UDP between the two hosts. The server chooses its UDP port at startup and prints it on the `server ready` line. A TCP-only tunnel cannot carry tiles.
 - If the server reports a graphics error, try adding `--compositor-renderer pixman` to its command. If the viewer connects but stays blank, try `--video-mode off` on the client to use tile streaming.
-- If startup reports an io_uring permission error, ask the system administrator to check the kernel policy. Run WayDisplay as a normal Linux user.
+- A message ending in `using nonblocking sockets` means that endpoint fell back after io_uring setup or probing failed. Check for `server ready` and a remote frame before diagnosing a connection failure. Run as a normal user. Only the [ring-specific benchmarks](security/benchmarks.md) require a working ring.
 
 For a server without an attached monitor, use an ordinary Linux login session so it has a user runtime directory. The first launched app defaults to Konsole. Pick a different installed app with `--launch-command` if needed.
 

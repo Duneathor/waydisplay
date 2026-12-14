@@ -45,22 +45,32 @@ class LiveRunnerTest(unittest.TestCase):
         path.chmod(0o700)
         return str(path)
 
+    def test_lite_provisions_only_a_password(self):
+        tool = self.binary("waydisplay-security", "#!/bin/sh\nexit 1\n")
+        args = unittest.mock.Mock(lite=self.directory, provision_security=True)
+        with unittest.mock.patch("live_runner.subprocess.run") as run, unittest.mock.patch("live_runner.measure_session") as measure:
+            live_runner.run_profile(args, {}, "lite", self.directory, {})
+        run.assert_called_once()
+        self.assertEqual([str(item) for item in run.call_args.args[0]], [tool, "set-password", "--password-fd", "0"])
+        self.assertTrue(run.call_args.kwargs["input"])
+        self.assertEqual(measure.call_args.args[-1], run.call_args.kwargs["input"])
+
     def test_launch_order_and_result_modes(self):
         self.binary("waydisplay-server", SERVER)
         self.binary("waydisplay-client", CLIENT)
         workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
         out = self.directory / "results"
         with unittest.mock.patch("live_runner.open", unittest.mock.mock_open(), create=True), unittest.mock.patch("sys.argv", [
-            "live_runner", "--plaintext", str(self.directory), "--required", str(self.directory),
+            "live_runner", "--plaintext", str(self.directory), "--full", str(self.directory),
             "--workload", workload, "--out", str(out), "--warmup", "0", "--duration", ".12",
             "--input-timeout", ".01", "--startup-timeout", "3", "--repeats", "2",
         ]):
             self.assertEqual(live_runner.main(), 0)
         manifest = json.loads((out / "manifest.json").read_text())
         self.assertEqual([run["profile"] for run in manifest["runs"]],
-                         ["plaintext", "required", "required", "plaintext"])
+                         ["plaintext", "full", "full", "plaintext"])
         self.assertEqual([run["status"] for run in manifest["runs"]], ["passed"] * 4)
-        for profile, policy in (("plaintext", "off"), ("required", "required")):
+        for profile, policy in (("plaintext", "off"), ("full", "full")):
             for endpoint in ("server", "client"):
                 self.assertEqual(manifest["profiles"][profile][endpoint][-2:], ["--security", policy])
         for run in manifest["runs"]:
@@ -210,25 +220,79 @@ class LiveRunnerTest(unittest.TestCase):
         self.assertEqual(data["client_windows"][0]["audio_signal"], 2)
         self.assertEqual(data["server_reports"][0]["fields"]["encoded_fps"], "12.5")
 
+    def test_gpu_acceptance_uses_complete_intervals(self):
+        server = self.directory / "server.log"
+        client = self.directory / "client.log"
+        client.touch()
+        report = ("[time] WayDisplay [stats]: video-gpu/interval: capture_attempts=7 export_ok=6 eligible=5 "
+                  "encode_attempts=4 encode_ok=3 encode_failed=1 zero_copy_pct=75.0\n")
+        server.write_text(report * 5)
+        reports = live_runner.write_intervals(self.directory, client, server, 0, 100, 1, server.stat().st_size - 1)
+        self.assertEqual(len(reports), 3)
+        args = unittest.mock.Mock(compositor_renderer="gles2", display_size="1920x1022")
+        run = dict(active_renderer="gles2", encoder_policy="vaapi", initial_output=args.display_size)
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_gpu_encode(args, dict(run, **live_runner.gpu_metrics(reports[:1])))
+        reports[0]["fields"]["encode_ok"] = "1000"
+        run.update(live_runner.gpu_metrics(reports))
+        self.assertEqual(run["gpu_intervals"], 2)
+        self.assertEqual(run["gpu_encode_ok"], 6)
+        self.assertEqual(run["gpu_encode_failed"], 2)
+        live_runner.check_gpu_encode(args, run)
+        for key, value in (("active_renderer", "pixman"), ("active_renderer", "vulkan"),
+                           ("encoder_policy", "software"), ("initial_output", "800x600"),
+                           ("gpu_export_ok", 0), ("gpu_eligible", 0), ("gpu_encode_ok", 0)):
+            with self.subTest(key=key), self.assertRaises(live_runner.RunFailure):
+                live_runner.check_gpu_encode(args, {**run, key: value})
+        reports[-1]["fields"]["encode_ok"] = "truncated"
+        incomplete = live_runner.gpu_metrics(reports)
+        with self.assertRaisesRegex(live_runner.RunFailure, "malformed"):
+            live_runner.check_gpu_encode(args, dict(incomplete, active_renderer="gles2", encoder_policy="vaapi",
+                                                    initial_output=args.display_size))
+
+    def test_gpu_request_does_not_accept_policy_alone(self):
+        server = SERVER.replace("tcp=127.0.0.1:5000", "tcp=127.0.0.1:5000 output=1280x720 renderer=gles2 video_encoder_policy=vaapi")
+        self.binary("waydisplay-server", server)
+        self.binary("waydisplay-client", CLIENT +
+                    '        print("video stream negotiation: enabled codec=h265 transport=tcp", flush=True)\n'
+                    '        print(f"perf-video-frame: presented_ns={time.monotonic_ns()} epoch=2 frame=3", flush=True)\n')
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        out = self.directory / "gpu"
+        with unittest.mock.patch("sys.argv", [
+            "live_runner", "--plaintext", str(self.directory), "--workload", workload, "--out", str(out),
+            "--duration", ".12", "--warmup", "0", "--repeats", "1", "--input-timeout", ".01",
+            "--require-gpu-encode", "--video-mode", "force", "--compositor-renderer", "gles2",
+        ]):
+            self.assertEqual(live_runner.main(), 1)
+        report = json.loads((out / "manifest.json").read_text())
+        argv = report["profiles"]["plaintext"]["server"]
+        self.assertEqual(argv[argv.index("--video-encoder") + 1], "vaapi")
+        run = report["runs"][0]
+        self.assertGreater(run["video_presents"], 0)
+        self.assertEqual(run["active_renderer"], "gles2")
+        self.assertEqual(run["status"], "insufficient")
+
     def test_comparison_requires_matched_workload_and_uses_successes(self):
         build = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
                  "CMAKE_C_FLAGS": "", "CMAKE_CXX_FLAGS": "", "CMAKE_C_FLAGS_RELEASE": "-O3",
                  "WAYDISPLAY_ENABLE_SANITIZERS": "OFF", "WAYDISPLAY_INSTRUMENT_IO_URING": "OFF",
                  "WAYDISPLAY_LOG_LEVEL": "STATS", "WAYDISPLAY_ENABLE_AUDIO": "ON"}
-        baseline = {"schema": 2, "profiles": {"required": {"cmake": build}}, "options": {"duration": 5}, "runs": [
-            {"profile": "required", "status": "passed", "remote_present_fps": 10},
-            {"profile": "required", "status": "failed", "remote_present_fps": 100}]}
-        current = dict(baseline, runs=[{"profile": "required", "status": "passed", "remote_present_fps": 15}])
+        baseline = {"schema": 2, "profiles": {"full": {"cmake": build}}, "options": {"duration": 5}, "runs": [
+            {"profile": "full", "status": "passed", "remote_present_fps": 10},
+            {"profile": "full", "status": "failed", "remote_present_fps": 100}]}
+        current = dict(baseline, runs=[{"profile": "full", "status": "passed", "remote_present_fps": 15}])
         self.assertEqual(live_runner.compare_results(current, baseline)[0]["delta"], 5)
         with self.assertRaises(live_runner.RunFailure):
             live_runner.compare_results(dict(current, options={"duration": 6}), baseline)
 
+        with self.assertRaisesRegex(live_runner.RunFailure, "require_gpu_encode"):
+            live_runner.compare_results(dict(current, options={"duration": 5, "require_gpu_encode": True}), baseline)
         for key, value in (("CMAKE_BUILD_TYPE", "Debug"), ("CMAKE_C_COMPILER", "clang"),
                            ("CMAKE_C_FLAGS_RELEASE", "-O1"), ("WAYDISPLAY_ENABLE_SANITIZERS", "ON"),
                            ("WAYDISPLAY_INSTRUMENT_IO_URING", "ON"), ("WAYDISPLAY_ENABLE_AUDIO", "OFF")):
             with self.subTest(setting=key), self.assertRaisesRegex(live_runner.RunFailure, key):
-                live_runner.compare_results(dict(current, profiles={"required": {"cmake": {**build, key: value}}}), baseline)
-        for bad in (dict(baseline, schema=1), dict(baseline, profiles={"required": {}})):
+                live_runner.compare_results(dict(current, profiles={"full": {"cmake": {**build, key: value}}}), baseline)
+        for bad in (dict(baseline, schema=1), dict(baseline, profiles={"full": {}})):
             with self.assertRaises(live_runner.RunFailure):
                 live_runner.compare_results(current, bad)
 

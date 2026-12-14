@@ -201,6 +201,12 @@ static void test_security_policy(void) {
     CHECK(parse({"client", "127.0.0.1", "--security", "off"}, options, error) == ClientCliParseResult::Ok);
     CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
 #if WD_SECURITY_BACKEND_BUILT
+    CHECK(parse({"client", "127.0.0.1", "--security", "lite"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_LITE && options.security_password_fd == -1);
+    CHECK(parse({"client", "127.0.0.1", "--security", "lite", "--password-fd", "3"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.security_password_fd == 3);
+    CHECK(parse({"client", "127.0.0.1", "--security", "full"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
     CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Ok);
     CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
     CHECK(options.security_password_fd == -1);
@@ -209,6 +215,10 @@ static void test_security_policy(void) {
     CHECK(parse({"client", "127.0.0.1", "--password-fd", "3", "--password-fd", "4", "--security", "required"}, options, error) ==
           ClientCliParseResult::Error);
 #else
+    CHECK(parse({"client", "127.0.0.1", "--security", "lite"}, options, error) == ClientCliParseResult::Error);
+    CHECK(error.find("built without") != std::string::npos);
+    CHECK(parse({"client", "127.0.0.1", "--security", "full"}, options, error) == ClientCliParseResult::Error);
+    CHECK(error.find("built without") != std::string::npos);
     CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Error);
     CHECK(error.find("built without") != std::string::npos);
 #endif

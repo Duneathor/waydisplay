@@ -49,7 +49,7 @@ Run Memcheck against an existing non-sanitized test build (all six cases, no
 suppressions, reduced VEX translation blocks):
 
 ```sh
-bash tools/run-codec-memcheck.sh build
+bash tools/run-codec-memcheck.sh build-tests-full
 ```
 
 For an independent GCC ASan/UBSan build, use the Debug profile with
@@ -112,15 +112,21 @@ bash tools/run-runtime-diagnostics.sh packaging/arch/src/build-tests \
   packaging/arch/src/build-sanitizers results/runtime-diagnostics
 ```
 
-Use a fresh output directory for each run. The default profile is plaintext
-on loopback only. To also exercise authenticated TLS/UDP sessions, provision the
-local identity and trust using the README secure setup instructions, then set
-`WAYDISPLAY_DIAGNOSTIC_PROFILES="plaintext required"`; the required sessions
-need a controlling terminal for password entry. Override the ports using
-`WAYDISPLAY_DIAGNOSTIC_TCP_PORT` and `WAYDISPLAY_DIAGNOSTIC_UDP_PORT` (provision
-trust for the selected TCP port). The motion workload has no audio or input
-injection; this is a memory diagnostic smoke matrix, not a latency benchmark or
-complete hardware/audio/input integration test. GPU drivers and third-party
-libraries are not instrumented by the WayDisplay sanitizer build; Memcheck
-still observes their CPU memory accesses. Do not use these timings as release
-performance measurements.
+Use a fresh output directory for each run. The default is plaintext loopback.
+For both security modes, build `waydisplay_security_tool` in both trees and set
+`WAYDISPLAY_DIAGNOSTIC_PROFILES="plaintext full"`. The script passes
+`--provision-security` for full runs. It generates disposable credentials
+and a loopback pin without prompting or changing your normal configuration.
+Use `WAYDISPLAY_DIAGNOSTIC_TCP_PORT` and `WAYDISPLAY_DIAGNOSTIC_UDP_PORT`
+to override the ports. Set `WAYDISPLAY_DIAGNOSTIC_RENDERER=pixman` for a
+software compositor.
+
+The default motion test disables audio and does not drive input. Set
+`WAYDISPLAY_DIAGNOSTIC_INTERACTIVE=1` for audio, reconnect, keyboard, pointer
+and resize checks. Use a dedicated X11 display, xdotool and a working PipeWire
+session as described in [Interactive sessions](docs/security/performance-live.md#interactive-sessions).
+The driver changes focus and sends real input.
+
+The sanitizer build instruments project code. Memcheck also observes CPU
+memory accesses in drivers and codec libraries. Keep diagnostic results
+separate from native performance measurements.

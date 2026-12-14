@@ -8,6 +8,9 @@
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_tcp_connect.h"
 #include "waydisplay/wd_time.h"
+#if WD_SECURITY_BACKEND_BUILT
+#include "wd_security_lite.h"
+#endif
 
 #include <arpa/inet.h>
 #include <cstddef>
@@ -495,7 +498,40 @@ static bool connect_tcp_requests(const ClientState& state, wd_tcp_connect_reques
     {
         return false;
     }
-    const bool ok = wd_tcp_connect_batch(&peer, requests, count, timeout_ns, control_fd, configure_connected_tcp_socket);
+#if WD_SECURITY_BACKEND_BUILT
+    const uint64_t deadline = wd_now_ns() + timeout_ns;
+#endif
+    bool ok = wd_tcp_connect_batch(&peer, requests, count, timeout_ns, control_fd, configure_connected_tcp_socket);
+#if WD_SECURITY_BACKEND_BUILT
+    if (ok && state.session.lite)
+    {
+        // The control hello is sent separately. All auxiliary hellos,
+        // including reconnects, must prove possession before publication.
+        for (size_t i = 0; i < count; ++i)
+        {
+            auto& request = requests[i];
+            if (request.fd >= 0 && request.message_type &&
+                wd_lite_client_authenticate(state.session.lite, request.fd, request.message_type, request.payload,
+                                             request.payload_size, deadline))
+            {
+                request.error = EACCES;
+                ::close(request.fd);
+                request.fd = -1;
+                if (request.required)
+                    ok = false;
+            }
+        }
+        if (!ok)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (requests[i].fd >= 0)
+                    ::close(requests[i].fd);
+                requests[i].fd = -1;
+            }
+        }
+    }
+#endif
     for (size_t i = 0; i < count; ++i)
     {
         if (requests[i].error)

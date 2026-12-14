@@ -6,7 +6,7 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 
 1. Use a working Wayland or X11 desktop for the viewer. Start both peers in the security mode you intend to use.
 2. With `--video-mode off`, check that the remote image appears and changes, keyboard and mouse input work, and text copies in both directions. Resize the window and check that the remote image recovers.
-3. For required mode, verify a valid login and use a disposable profile to check rejection of a missing pin and an incorrect password. Reconnect after stopping and restarting the server.
+3. For full mode, verify a valid login and use a disposable profile to check rejection of a missing pin and an incorrect password. Reconnect after stopping and restarting the server.
 4. For video, allow continuous motion and use `--video-mode force` with `--video-codec h264`, `h265`, or `av1`. Run both programs with `-v` and verify that the logs show the expected encoder, decoder and stream mode. For audio, play a sound inside the remote session and listen for gaps.
 
 ## Automated checks
@@ -47,4 +47,4 @@ cc -std=c11 tests/xwayland_popup_smoke.c -lX11 -o /tmp/waydisplay-xwayland-check
 /tmp/waydisplay-xwayland-check
 ```
 
-The fixture needs Xlib development headers. For performance numbers, use the [benchmark guide](security/performance-live.md).
+The fixture needs Xlib development headers. For performance numbers, use the [benchmark guide](security/performance-live.md) and [hardware acceptance procedure](hardware-acceptance.md).

@@ -25,9 +25,9 @@ for diagnostic in memcheck sanitizers; do
             video=(--video-mode force --video-codec "$scenario" --require-video --software-video)
         fi
         for profile in ${WAYDISPLAY_DIAGNOSTIC_PROFILES:-plaintext}; do
-            case $profile in plaintext|required) ;; *) echo "Invalid profile: $profile" >&2; exit 2;; esac
+            case $profile in plaintext|lite|full) ;; *) echo "Invalid profile: $profile" >&2; exit 2;; esac
             extra=()
-            if [[ $profile == required ]]; then
+            if [[ $profile != plaintext ]]; then
                 extra+=(--provision-security)
             fi
             if [[ ${WAYDISPLAY_DIAGNOSTIC_INTERACTIVE:-0} == 1 ]]; then

@@ -212,7 +212,7 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
         {
             if (security_explicit || ++i >= argc || !wd_security_policy_parse(argv[i], &options->security_policy))
             {
-                wd_server_cli_set_error(error_message, error_message_size, "invalid or repeated --security; expected off or required");
+                wd_server_cli_set_error(error_message, error_message_size, "invalid or repeated --security; expected off, lite or full");
                 return WD_SERVER_CLI_ERROR;
             }
             security_explicit = true;

@@ -3,6 +3,9 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_net.h"
 
+#if WD_SECURITY_BACKEND_BUILT
+#include "../security/wd_security_lite.h"
+#endif
 #include <netinet/in.h>
 #include <poll.h>
 
@@ -13,10 +16,17 @@ struct wd_pending_connection {
     struct sockaddr_in   peer;
     uint64_t             deadline_ns;
     struct wd_tcp_reader reader;
+    struct wd_tcp_message hello;
+#if WD_SECURITY_BACKEND_BUILT
+    struct wd_lite_exchange exchange;
+#endif
 };
 
 struct wd_connection_admission {
     struct wd_pending_connection entries[WD_NET_PENDING_CONNECTIONS];
+#if WD_SECURITY_BACKEND_BUILT
+    struct wd_security_lite* lite;
+#endif
     size_t                       count;
     uint64_t                     accept_retry_ns;
     /* Set before accepting any sockets. Each entry captures an absolute deadline. */

@@ -14,6 +14,7 @@
 enum wd_security_policy {
     WD_SECURITY_POLICY_OFF      = 0,
     WD_SECURITY_POLICY_REQUIRED = 1,
+    WD_SECURITY_POLICY_LITE     = 3,
 };
 
 static inline enum wd_security_policy wd_security_policy_default(void) {
@@ -25,7 +26,9 @@ static inline bool wd_security_policy_parse(const char* value, enum wd_security_
         return false;
     if (strcmp(value, "off") == 0)
         *policy = WD_SECURITY_POLICY_OFF;
-    else if (strcmp(value, "required") == 0)
+    else if (strcmp(value, "lite") == 0)
+        *policy = WD_SECURITY_POLICY_LITE;
+    else if (strcmp(value, "full") == 0 || strcmp(value, "required") == 0)
         *policy = WD_SECURITY_POLICY_REQUIRED;
     else
         return false;
@@ -33,15 +36,17 @@ static inline bool wd_security_policy_parse(const char* value, enum wd_security_
 }
 
 /* Runtime selection remains explicit. A build without the backend cannot
- * accept a required policy. */
+ * accept either password policy. */
 static inline const char* wd_security_policy_startup_error(enum wd_security_policy policy) {
     if (policy == WD_SECURITY_POLICY_OFF)
         return NULL;
-    if (policy != WD_SECURITY_POLICY_REQUIRED)
+    if (policy != WD_SECURITY_POLICY_REQUIRED && policy != WD_SECURITY_POLICY_LITE)
         return "invalid security policy";
 #if WD_SECURITY_BACKEND_BUILT
     return NULL;
 #else
-    return "security=required unavailable: built without WAYDISPLAY_ENABLE_SECURITY; refusing plaintext fallback";
+    if (policy == WD_SECURITY_POLICY_LITE)
+        return "security=lite unavailable: built without WAYDISPLAY_ENABLE_SECURITY; refusing unauthenticated fallback";
+    return "security=full unavailable: built without WAYDISPLAY_ENABLE_SECURITY; refusing plaintext fallback";
 #endif
 }
