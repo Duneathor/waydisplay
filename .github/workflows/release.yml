@@ -1,0 +1,198 @@
+name: WayDisplay release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: waydisplay-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: check
+        name: Check package and tag versions
+        run: |
+          version=$(awk '$1 == "VERSION" { print $2; exit }' CMakeLists.txt)
+          rpm_version=$(awk '$1 == "Version:" { print $2; exit }' packaging/el9/waydisplay.spec)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $version != "$rpm_version" ]]; then
+            echo "::error::CMake and the EL9 spec must use the same X.Y.Z version"
+            exit 1
+          fi
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Expected tag v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ubuntu:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['24.04', '26.04']
+    env:
+      DISTRO: ${{ matrix.distro }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Ubuntu package
+        run: |
+          docker buildx build -f "packaging/ubuntu/Dockerfile.$DISTRO" --target artifacts \
+            --build-arg "WAYDISPLAY_PACKAGE_VERSION=$VERSION" --output type=local,dest=out/deb .
+          mkdir assets
+          cp "out/deb/waydisplay_${VERSION}_amd64.deb" "assets/waydisplay_${VERSION}_ubuntu${DISTRO}_amd64.deb"
+      - name: Install and start packaged programs on clean Ubuntu
+        run: |
+          docker run --rm -v "$PWD/assets:/packages:ro" -e DEBIAN_FRONTEND=noninteractive "ubuntu:$DISTRO" bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends /packages/*.deb
+            waydisplay-client --help
+            waydisplay-server --help
+            waydisplay-security --help
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ubuntu-${{ matrix.distro }}
+          path: assets/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cross-build portable x64 client
+        run: |
+          docker buildx build -f packaging/windows/Dockerfile.mingw --target artifacts \
+            --output type=local,dest=out/windows .
+          cd out/windows
+          sha256sum waydisplay-client.exe SDL3.dll > SHA256SUMS
+          zip -q "../waydisplay-$VERSION-windows-x64.zip" ./*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: out/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-test:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+      - name: Check executable and DLL loading on Windows
+        shell: pwsh
+        run: |
+          Expand-Archive -Path 'waydisplay-*-windows-x64.zip' -DestinationPath client
+          & .\client\waydisplay-client.exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client startup failed' }
+
+  el9:
+    needs: version
+    runs-on: ${{ vars.WAYDISPLAY_NATIVE_RHEL == 'true' && 'waydisplay-rhel9' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    env:
+      NATIVE_RHEL: ${{ vars.WAYDISPLAY_NATIVE_RHEL }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test the EL9 RPM
+        run: |
+          if [[ ${NATIVE_RHEL,,} == true ]]; then
+            podman build -f packaging/rhel/Dockerfile.9.9 --target artifacts --output type=local,dest=out/el9 .
+          else
+            docker buildx build -f packaging/rocky/Dockerfile.9.9 --target artifacts --output type=local,dest=out/el9 .
+          fi
+      - name: Collect application RPM and corresponding sources
+        run: |
+          mkdir assets
+          assets="$PWD/assets"
+          cd out/el9
+          sha256sum -c SHA256SUMS
+          test -s runtime-validation.txt
+          cp RPMS/x86_64/waydisplay-"$VERSION"-*.x86_64.rpm "$assets/"
+          tar -czf "$assets/waydisplay-$VERSION-el9-sources.tar.gz" \
+            SRPMS VENDOR-SRPMS BUILD-INPUTS.tsv SHA256SUMS runtime-validation.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-el9
+          path: assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [version, ubuntu, windows-test, el9]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RPM_BUILD: ${{ vars.WAYDISPLAY_NATIVE_RHEL == 'true' && 'RHEL 9.9' || 'Rocky Linux 9.9' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+      - name: Verify asset set and generate checksums
+        run: |
+          cd assets
+          files=(
+            "waydisplay_${VERSION}_ubuntu24.04_amd64.deb"
+            "waydisplay_${VERSION}_ubuntu26.04_amd64.deb"
+            "waydisplay-$VERSION-windows-x64.zip"
+            "waydisplay-$VERSION-el9-sources.tar.gz"
+            waydisplay-"$VERSION"-*.el9*.x86_64.rpm
+          )
+          [[ ${#files[@]} == 5 && $(find . -mindepth 1 | wc -l) == 5 ]]
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish GitHub Release for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Download the x86-64 package for your system.
+
+          * Ubuntu 24.04 or 26.04 — choose the matching DEB for the client and server.
+          * Windows — extract the ZIP and run waydisplay-client.exe. Client only, unsigned.
+          * RHEL / Rocky 9.9 — use the EL9 RPM built on $RPM_BUILD. Installing it enables unprivileged io_uring system-wide by default. Review the [EL9 instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/packaging/rhel/README.md) first.
+
+          Verify downloads with SHA256SUMS. Connections default to plaintext. Use Full security on both ends for encryption.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "WayDisplay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes assets/*
