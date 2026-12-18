@@ -4,17 +4,21 @@
 #include "waydisplay/wd_time.h"
 #include "wd_security_credentials.h"
 #include "wd_security_memory.h"
+#ifndef _WIN32
 #include "wd_security_storage.h"
 
+#endif
 #include <errno.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/rand.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <unistd.h>
 
+#endif
 struct wd_security_lite {
     bool server;
     unsigned char salt[WD_SECURITY_ARGON2_SALT_BYTES];
@@ -43,6 +47,7 @@ static bool install_key(struct wd_security_lite* lite, const struct wd_security_
            c->lanes == WD_SECURITY_ARGON2_PARALLELISM && mac(c->digest, sizeof(c->digest), version, sizeof(version), lite->key);
 }
 
+#ifndef _WIN32
 struct wd_security_lite* wd_lite_server_create(void) {
     int root = wd_security_storage_open(0);
     if (root < 0)
@@ -61,6 +66,7 @@ struct wd_security_lite* wd_lite_server_create(void) {
     return lite;
 }
 
+#endif
 struct wd_security_lite* wd_lite_client_create(int (*password)(void*, unsigned char*, size_t, size_t*), void* context) {
     struct wd_security_lite* lite = wd_security_secret_alloc(sizeof(*lite));
     if (!lite || !password || password(context, lite->password, WD_SECURITY_PASSWORD_MAX_BYTES, &lite->length) != 0 ||
@@ -106,7 +112,7 @@ static bool proof(const struct wd_security_lite* lite, const struct wd_lite_exch
     return mac(lite->key, sizeof(lite->key), transcript, (size_t)(p - transcript) + size, out);
 }
 
-int wd_lite_step(struct wd_security_lite* lite, struct wd_lite_exchange* x, int fd, uint16_t type,
+int wd_lite_step(struct wd_security_lite* lite, struct wd_lite_exchange* x, wd_lite_socket fd, uint16_t type,
                  const void* hello, size_t size) {
     if (x->stage >= 3)
         return -1;
@@ -125,9 +131,15 @@ int wd_lite_step(struct wd_security_lite* lite, struct wd_lite_exchange* x, int 
         x->events = writing ? POLLOUT : POLLIN;
         unsigned char* data = records[x->stage] + x->offset;
         const size_t remaining = sizes[x->stage] - x->offset;
+#ifdef _WIN32
+        int n = writing ? send(fd, (const char*)data, (int)remaining, 0) : recv(fd, (char*)data, (int)remaining, 0);
+        if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
+            return 0;
+#else
         ssize_t n = writing ? send(fd, data, remaining, MSG_NOSIGNAL | MSG_DONTWAIT) : recv(fd, data, remaining, MSG_DONTWAIT);
         if (n < 0 && (errno == EINTR || errno == EAGAIN))
             return 0;
+#endif
         if (n <= 0)
             return -1;
         x->offset += (size_t)n;
@@ -155,7 +167,8 @@ int wd_lite_step(struct wd_security_lite* lite, struct wd_lite_exchange* x, int 
     return 1;
 }
 
-const char* wd_lite_client_authenticate(struct wd_security_lite* lite, int fd, uint16_t type, const void* hello, size_t size,
+#ifndef _WIN32
+const char* wd_lite_client_authenticate(struct wd_security_lite* lite, wd_lite_socket fd, uint16_t type, const void* hello, size_t size,
                                  uint64_t deadline_ns) {
     struct wd_lite_exchange x = {0};
     while (wd_now_ns() < deadline_ns)
@@ -191,3 +204,4 @@ const char* wd_lite_client_authenticate(struct wd_security_lite* lite, int fd, u
     }
     return "lite authentication deadline expired";
 }
+#endif

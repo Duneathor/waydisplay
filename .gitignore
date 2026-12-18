@@ -45,3 +45,7 @@ __pycache__/
 /client-build/
 /sdl-build/
 /out/rhel9/
+
+# Windows client packages
+/out/windows/
+/out/windows-msvc/

@@ -1,6 +1,6 @@
 # WayDisplay
 
-WayDisplay runs Linux applications on a **server** and displays them in an SDL3 viewer on a **client**. The client sends keyboard and mouse input back to the server. You can run both programs on the same computer or on two Linux computers connected over a network.
+WayDisplay runs Linux applications on a **server** and displays them in an SDL3 viewer on a Linux or Windows **client**. The client sends keyboard and mouse input back to the server. On Linux you can also run both programs on the same computer.
 
 WayDisplay uses a wlroots-based headless compositor, TCP for control, and UDP for display traffic. It supports tile streaming and optional H.264, H.265/HEVC, or AV1 video, with audio when the required dependencies are available.
 
@@ -21,8 +21,10 @@ Install on both computers. The Arch package includes the optional security backe
 
 Other installation methods:
 
+- [Windows x64 client](packaging/windows/README.md)
 - [Ubuntu 24.04 / 26.04 packages](packaging/ubuntu/README.md)
-- [RHEL 9.9 client RPM](packaging/rhel/README.md)
+- [Rocky Linux 9.9 client and server RPM](packaging/rocky/README.md)
+- [RHEL 9.9 client and server RPM](packaging/rhel/README.md)
 - [Build from source](BUILDING.md)
 
 For a manual CMake build, `WAYDISPLAY_ENABLE_SECURITY` defaults to `OFF`. Set it to `ON` only if you want the security backend (which requires OpenSSL 3.5 or newer).

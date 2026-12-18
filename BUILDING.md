@@ -7,8 +7,10 @@ Start in the WayDisplay folder in a terminal. Run the build as your normal user.
 | Platform | Instructions |
 | --- | --- |
 | Arch Linux | [Install the local Arch package](README.md#install). This includes secure mode. |
+| Windows x64 | [Build the software-only client with Docker](packaging/windows/README.md). |
 | Ubuntu 24.04 or 26.04 | [Build and install a Debian package](packaging/ubuntu/README.md). These recipes build plaintext mode. |
-| RHEL 9.9 x86-64 | [Build and install the client RPM](packaging/rhel/README.md). That recipe builds a plaintext client. |
+| Rocky Linux 9.9 x86-64 | [Build and install the client and server RPM](packaging/rocky/README.md). |
+| RHEL 9.9 x86-64 | [Build and install the client and server RPM](packaging/rhel/README.md). |
 | Other Linux distributions | Use the manual build below. |
 
 ## Manual build with secure mode

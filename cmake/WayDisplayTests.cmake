@@ -865,6 +865,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.windows_tiles
+        TARGET waydisplay_test_windows_tiles
+        SOURCES tests/test_windows_tiles.cpp
+        LIBRARIES waydisplay_client_config waydisplay_common
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/windows ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "client;tiles"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.tile_reassembly
         TARGET waydisplay_test_tile_reassembly
         SOURCES tests/test_tile_reassembly.cpp
@@ -1173,7 +1182,9 @@ if(WAYDISPLAY_BUILD_TESTS)
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "network;io_uring;client"
     )
-    target_link_options(waydisplay_test_udp_receive_fallback PRIVATE -Wl,--wrap=io_uring_queue_init)
+    # Keep the linker-only wrapper visible during GCC link-time optimization.
+    target_link_options(waydisplay_test_udp_receive_fallback PRIVATE
+        -Wl,--wrap=io_uring_queue_init -Wl,--undefined=__wrap_io_uring_queue_init)
 
     waydisplay_add_test(
         NAME waydisplay.client_async_sender_shutdown

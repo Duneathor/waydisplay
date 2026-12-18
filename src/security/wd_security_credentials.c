@@ -2,8 +2,10 @@
 #include "wd_security_credentials.h"
 
 #include "wd_security_backend.h"
+#ifndef _WIN32
 #include "wd_security_storage.h"
 
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/core_names.h>
@@ -11,9 +13,11 @@
 #include <openssl/rand.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/file.h>
 #include <unistd.h>
 
+#endif
 #define CREDENTIAL_FILE "credentials.conf"
 #define PHC_PREFIX      "$argon2id$v=19$m="
 /* Standard Base64, without padding, with a canonical tail. */
@@ -40,6 +44,7 @@ static int valid_cost(const struct wd_security_credential* c) {
            c->memory_kib <= WD_SECURITY_ARGON2_MAX_MEMORY_KIB;
 }
 
+#ifndef _WIN32
 static int decimal(const unsigned char** cursor, const unsigned char* end, uint32_t* out) {
     const unsigned char* p = *cursor;
     if (p == end || *p < '1' || *p > '9')
@@ -135,6 +140,7 @@ int wd_security_credential_load(int root, struct wd_security_credential* out) {
     return rc;
 }
 
+#endif
 int wd_security_credential_derive(EVP_KDF* argon2id, const struct wd_security_credential* c,
                                   const unsigned char* password, size_t length, unsigned char* digest) {
     if (!argon2id || !digest || !valid_cost(c) || !wd_security_password_valid(password, length))
@@ -181,6 +187,7 @@ enum wd_security_password_result wd_security_credential_verify(const struct wd_s
     return result;
 }
 
+#ifndef _WIN32
 static int write_credential(int root, const struct wd_security_credential* c, int replace) {
     unsigned char salt[B64_PADDED(sizeof(c->salt)) + 1u];
     unsigned char digest[B64_PADDED(sizeof(c->digest)) + 1u];
@@ -244,3 +251,4 @@ done:
     }
     return rc;
 }
+#endif

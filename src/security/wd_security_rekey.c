@@ -1,6 +1,15 @@
 #include "wd_security_rekey.h"
 
+#ifdef _WIN32
+static uint64_t wd_security_after(uint64_t now, uint64_t duration) {
+    return now > UINT64_MAX - duration ? UINT64_MAX : now + duration;
+}
+static uint64_t wd_security_earlier(uint64_t a, uint64_t b) {
+    return !a || (b && b < a) ? b : a;
+}
+#else
 #include "wd_security_socket.h"
+#endif
 
 #include <errno.h>
 #include <string.h>

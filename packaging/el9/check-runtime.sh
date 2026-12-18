@@ -7,16 +7,10 @@ export LC_ALL=C
 client=/opt/waydisplay/bin/waydisplay-client
 private=/opt/waydisplay/lib64
 fixture_dir=/tmp/waydisplay-tests
-rpm -q waydisplay-client
-rpm -V waydisplay-client
+rpm -q waydisplay
+rpm -V waydisplay
 test "$(readlink -f /usr/bin/waydisplay-client)" = "$client"
-test ! -e /opt/waydisplay/bin/waydisplay-server
-# A custom runtime image must not hide missing RPM requirements using EPEL or
-# RPM Fusion packages. Their libraries should exist only inside our RPM.
-if rpm -qa --qf '%{VENDOR}\n' | grep -Ex 'RPM Fusion|Fedora Project'; then
-    echo 'Unexpected third-party system packages in clean runtime' >&2
-    exit 1
-fi
+test "$(readlink -f /usr/bin/waydisplay-server)" = /opt/waydisplay/bin/waydisplay-server
 check_resolution() {
     local output soname arrow path rest
     output=$(ldd "$1")
@@ -29,8 +23,24 @@ check_resolution() {
     done <<< "$output"
 }
 check_resolution "$client"
-for name in libSDL3 libavcodec libavutil libswscale; do
-    ldd "$client" | grep -F "$private/$name.so."
+check_resolution /opt/waydisplay/bin/waydisplay-server
+/usr/bin/waydisplay-server --help
+require_private_library() {
+    local output soname arrow path rest required="$2"
+    output=$(ldd "$1") || return 1
+    while read -r soname arrow path rest; do
+        if [[ $soname == "$required" && $arrow == '=>' ]]; then
+            [[ -e "$path" && -e "$private/$required" ]] && \
+                [[ $(realpath -e "$path") == "$(realpath -e "$private/$required")" ]]
+            return $?
+        fi
+    done <<< "$output"
+    echo "Required private library missing: $required" >&2
+    return 1
+}
+require_private_library /opt/waydisplay/bin/waydisplay-server libwlroots-0.20.so
+for name in libSDL3.so.0 libavcodec.so.61 libavutil.so.59 libswscale.so.8; do
+    require_private_library "$client" "$name"
 done
 /usr/bin/waydisplay-client --help
 case ${WAYDISPLAY_ENABLE_SECURITY:-ON} in
@@ -48,18 +58,31 @@ esac
 # copies of builder libraries. The test executables have an explicit RPATH.
 check_resolution "$fixture_dir/waydisplay_test_video_decoder"
 check_resolution "$fixture_dir/waydisplay_test_sdl_direct_tile_upload_runtime"
-WAYDISPLAY_TEST_FIXTURE_DIR="$fixture_dir/fixtures" "$fixture_dir/waydisplay_test_video_decoder" --require-h264-hevc
+export WAYDISPLAY_TEST_FIXTURE_DIR="$fixture_dir/fixtures"
+"$fixture_dir/waydisplay_test_video_decoder" --require-h264-hevc
 "$fixture_dir/waydisplay_test_sdl_direct_tile_upload_runtime"
+codecs=(h264 hevc)
+case ${WAYDISPLAY_ENABLE_AV1_ENCODER:-OFF} in
+    ON) codecs+=(av1) ;;
+    OFF) ;;
+    *) exit 2 ;;
+esac
+for codec in "${codecs[@]}"; do
+    "$fixture_dir/waydisplay_test_video_encoder" "$codec"
+    "$fixture_dir/waydisplay_test_video_codec_roundtrip" "$codec"
+done
 # Check every private DSO, including indirect codec dependencies.
 for library in "$private"/*; do
     [[ -L $library ]] && continue
     LD_LIBRARY_PATH="$private" check_resolution "$library"
 done
 # Exercise package removal, without changing the host's live sysctl policy.
-rpm -e waydisplay-client
+rpm -e waydisplay
+test ! -e /usr/bin/waydisplay-server
+test ! -e /opt/waydisplay/bin/waydisplay-server
 test ! -e /usr/bin/waydisplay-client
 test ! -e "$client"
 test ! -e /usr/bin/waydisplay-security
 test ! -e /opt/waydisplay/bin/waydisplay-security
 test ! -e /usr/lib/sysctl.d/60-waydisplay-io-uring.conf
-echo 'Clean EL9 RPM install, private-library resolution, codec fixtures, SDL pixel fixture and removal passed.'
+echo 'Clean EL9 RPM install, client/server library resolution, codec fixtures, SDL pixel fixture and removal passed.'

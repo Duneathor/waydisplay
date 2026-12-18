@@ -13,13 +13,15 @@ extern "C" {
 
 #define WD_PROTOCOL_VERSION 2u
 
-#if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#if defined(_MSC_VER) && defined(_M_X64)
+/* MSVC x64 is little endian and does not define the GNU byte-order macros. */
+#elif !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "WayDisplay protocol version 2 requires a little-endian host"
 #endif
 
 /*
- * Protocol version 2 intentionally supports only little-endian Linux peers.
- * Fixed-width packed C structures are the wire ABI. GCC-compatible packing,
+ * Protocol version 2 requires little-endian peers.
+ * Fixed-width packed C structures are the wire ABI. One-byte packing,
  * the asserted structure sizes below, and little-endian field order are part
  * of the protocol-v2 contract.
  */
@@ -322,8 +324,13 @@ enum wd_cursor_shape {
     WD_CURSOR_SHAPE_COUNT,
 };
 
+#ifdef _MSC_VER
+#define WD_PACKED_BEGIN __pragma(pack(push, 1))
+#define WD_PACKED_END   __pragma(pack(pop))
+#else
 #define WD_PACKED_BEGIN _Pragma("pack(push, 1)")
 #define WD_PACKED_END   _Pragma("pack(pop)")
+#endif
 
 WD_PACKED_BEGIN
 

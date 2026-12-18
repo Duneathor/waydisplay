@@ -2,9 +2,11 @@
 #include "wd_security_identity.h"
 
 #include "waydisplay/wd_config.h"
+#ifndef _WIN32
 #include "wd_security_storage.h"
 
 #include <arpa/inet.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/bn.h>
@@ -15,14 +17,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifndef _WIN32
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 static const char identity_dir[] = "identity";
 static const char key_file[]     = "server-key.pem";
 static const char cert_file[]    = "server-cert.pem";
+#endif
 static const char hex[]          = "0123456789abcdef";
 
 static int invalid(void) {
@@ -148,6 +152,7 @@ int wd_security_verify_peer(X509_STORE_CTX* ctx, void* arg) {
     return 1;
 }
 
+#ifndef _WIN32
 static int add_extension(X509* cert, int nid, const char* value) {
     X509V3_CTX context;
     X509V3_set_ctx(&context, cert, cert, NULL, NULL, 0);
@@ -439,3 +444,4 @@ int wd_security_trust_replace(int root, const char* endpoint, const struct wd_se
     errno = error;
     return rc;
 }
+#endif

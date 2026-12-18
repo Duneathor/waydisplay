@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.24)
+project(WayDisplayWindows LANGUAGES C CXX)
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Select a 64-bit Windows toolchain")
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(FetchContent)
+# Use the same official x64 runtime with either compiler. GNU ld can link
+# directly to a PE DLL, while MSVC uses its matching import library.
+FetchContent_Declare(sdl3
+    URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.2/SDL3-devel-3.4.2-VC.zip
+    URL_HASH SHA256=fd4c60400634df13a86b69432b22b32f23bccd6a2f4c6a34b42b471c65eb4fd2
+    TLS_VERIFY TRUE)
+FetchContent_MakeAvailable(sdl3)
+set(sdl_runtime "${sdl3_SOURCE_DIR}/lib/x64/SDL3.dll")
+add_library(SDL3 SHARED IMPORTED)
+set_target_properties(SDL3 PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include"
+    IMPORTED_LOCATION "${sdl_runtime}"
+    IMPORTED_IMPLIB "${sdl3_SOURCE_DIR}/lib/x64/SDL3.lib")
+if(MINGW)
+    set_property(TARGET SDL3 PROPERTY IMPORTED_IMPLIB "${sdl_runtime}")
+endif()
+
+FetchContent_Declare(zstd
+    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    TLS_VERIFY TRUE
+    SOURCE_SUBDIR build/cmake)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "")
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "")
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "")
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "")
+set(ZSTD_USE_STATIC_RUNTIME ON CACHE BOOL "")
+FetchContent_MakeAvailable(zstd)
+
+get_filename_component(root "../.." ABSOLUTE)
+add_executable(waydisplay-client
+    ${root}/src/windows/client.cpp
+    ${root}/src/client/sdl_input.cpp
+    ${root}/src/client/client_config_validation.cpp
+    ${root}/src/common/wd_protocol_dispatch.c
+    ${root}/src/common/wd_tile.c
+    ${root}/src/common/wd_tile_packet.c
+    ${root}/src/common/wd_zstd.c)
+target_include_directories(waydisplay-client PRIVATE
+    ${root}/include ${root}/src/client ${zstd_SOURCE_DIR}/lib)
+target_compile_features(waydisplay-client PRIVATE c_std_11 cxx_std_20)
+target_compile_definitions(waydisplay-client PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+target_link_libraries(waydisplay-client PRIVATE SDL3 libzstd_static ws2_32)
+if(MINGW)
+    target_link_options(waydisplay-client PRIVATE -static -s)
+endif()
+install(TARGETS waydisplay-client RUNTIME DESTINATION . COMPONENT Client)
+install(FILES ${root}/LICENSE README.md DESTINATION . COMPONENT Client)
+install(FILES ${zstd_SOURCE_DIR}/LICENSE DESTINATION . RENAME Zstandard-LICENSE.txt COMPONENT Client)
+install(FILES "${sdl_runtime}" DESTINATION . COMPONENT Client)
+install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME SDL3-LICENSE.txt COMPONENT Client)
+
+enable_language(RC)
+target_sources(waydisplay-client PRIVATE
+    ${root}/src/windows/launcher.rc
+    ${root}/src/windows/memory.c)
+foreach(module auth backend binding credentials identity kdf lite rekey replay tls udp)
+    target_sources(waydisplay-client PRIVATE ${root}/src/security/wd_security_${module}.c)
+endforeach()
+target_include_directories(waydisplay-client PRIVATE ${root}/src/security ${CRYPTO_ROOT}/include)
+if(MSVC)
+    target_compile_options(waydisplay-client PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/FI${root}/src/windows/compat.h>")
+    target_link_libraries(waydisplay-client PRIVATE ${CRYPTO_ROOT}/libssl.lib ${CRYPTO_ROOT}/libcrypto.lib)
+else()
+    target_compile_options(waydisplay-client PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-include${root}/src/windows/compat.h>")
+    target_link_libraries(waydisplay-client PRIVATE ${CRYPTO_ROOT}/libssl.a ${CRYPTO_ROOT}/libcrypto.a)
+endif()
+target_link_libraries(waydisplay-client PRIVATE ws2_32 crypt32 bcrypt advapi32 user32)
+install(FILES ${CRYPTO_ROOT}/LICENSE.txt DESTINATION . RENAME OpenSSL-LICENSE.txt COMPONENT Client)

@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+FROM debian:bookworm-slim AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    g++-mingw-w64-x86-64-posix cmake ninja-build ca-certificates curl make perl && rm -rf /var/lib/apt/lists/*
+FROM tools AS openssl
+ARG OPENSSL_VERSION=3.5.10
+RUN curl -fsSL --retry 3 https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz -o openssl.tar.gz && \
+    echo "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  openssl.tar.gz" | sha256sum -c - && \
+    tar xzf openssl.tar.gz && cd openssl-$OPENSSL_VERSION && \
+    perl Configure mingw64 --cross-compile-prefix=x86_64-w64-mingw32- no-shared no-tests no-module no-dso no-autoload-config --prefix=C:/openssl --libdir=lib && \
+    make -j4 build_libs && mkdir /crypto && cp -r include libcrypto.a libssl.a LICENSE.txt /crypto/
+FROM tools AS build
+COPY --from=openssl /crypto /crypto
+WORKDIR /src
+COPY . .
+RUN cmake -S packaging/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCRYPTO_ROOT=/crypto -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+    -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ && \
+    cmake --build build --target waydisplay-client --parallel 4 && \
+    cmake --install build --component Client --prefix /export && \
+    x86_64-w64-mingw32-objdump -p /export/waydisplay-client.exe | grep 'DLL Name'
+FROM scratch AS artifacts
+COPY --from=build /export/ /

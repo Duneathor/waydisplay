@@ -1,0 +1,9 @@
+#define ID_CONNECT 101
+#define ID_ADDRESS 102
+#define ID_TCP 103
+#define ID_UDP 104
+#define ID_MODE 105
+#define ID_PASSWORD 106
+#define ID_PIN 107
+#define ID_NOTICE 108
+#define ID_FULLSCREEN 109

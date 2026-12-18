@@ -53,8 +53,10 @@ static void receive_frame(struct wd_security_auth* a, enum wd_security_auth_stat
     a->state  = state;
 }
 static int terminate(struct wd_security_auth* a, int error) {
+#ifndef _WIN32
     if (a->ticket)
         wd_security_auth_pool_cancel(a->pool, a->ticket);
+#endif
     a->ticket = 0;
     clear_frame(a);
     OPENSSL_cleanse(a->sid, sizeof(a->sid));
@@ -95,6 +97,7 @@ static int create(struct wd_security_auth** out, struct wd_security_tls* tls, in
     *out        = a;
     return 0;
 }
+#ifndef _WIN32
 int wd_security_auth_server_create(struct wd_security_auth** out, struct wd_security_tls* tls, struct wd_security_auth_pool* pool,
                                    uint32_t peer, uint64_t now) {
     if (!pool)
@@ -111,6 +114,7 @@ int wd_security_auth_server_create(struct wd_security_auth** out, struct wd_secu
     receive_frame(*out, WD_SECURITY_AUTH_WAIT_REQUEST);
     return 0;
 }
+#endif
 int wd_security_auth_client_create(struct wd_security_auth** out, struct wd_security_tls* tls, const unsigned char* password, size_t length,
                                    uint64_t now) {
     if (!wd_security_password_valid(password, length))
@@ -165,6 +169,7 @@ static int write_frame(struct wd_security_auth* a) {
     a->used += (size_t)n;
     return a->used == a->target ? 1 : 0;
 }
+#ifndef _WIN32
 static void prepare_result(struct wd_security_auth* a, int accepted) {
     a->accepted = accepted;
     frame_header(a, accepted ? WD_SECURITY_MSG_AUTH_OK : WD_SECURITY_MSG_AUTH_FAIL, accepted ? WD_SECURITY_SID_BYTES : 0);
@@ -172,6 +177,7 @@ static void prepare_result(struct wd_security_auth* a, int accepted) {
         memcpy(a->frame + WD_SECURITY_TCP_HEADER_WIRE_SIZE, a->sid, sizeof(a->sid));
     a->state = WD_SECURITY_AUTH_SEND_RESULT;
 }
+#endif
 static int authenticated(struct wd_security_auth* a, uint64_t now) {
     clear_frame(a);
     a->state    = WD_SECURITY_AUTH_AUTHENTICATED;
@@ -224,6 +230,7 @@ int wd_security_auth_step(struct wd_security_auth* a, uint64_t now) {
             memcpy(a->sid, a->frame + WD_SECURITY_TCP_HEADER_WIRE_SIZE, sizeof(a->sid));
             return authenticated(a, now);
         }
+#ifndef _WIN32
         {
             size_t               length   = le_read(a->frame + WD_SECURITY_TCP_HEADER_WIRE_SIZE, 2);
             const unsigned char* password = a->frame + WD_SECURITY_TCP_HEADER_WIRE_SIZE + sizeof(struct wd_security_auth_request_wire);
@@ -250,6 +257,7 @@ int wd_security_auth_step(struct wd_security_auth* a, uint64_t now) {
         prepare_result(a, accepted);
         return 0;
     }
+#endif
     default:
         return terminate(a, -EPROTO);
     }

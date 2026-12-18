@@ -76,7 +76,7 @@ export CFLAGS="%{optflags}" CXXFLAGS="%{optflags}"
 export LDFLAGS="%{?build_ldflags} -Wl,--disable-new-dtags"
 deps="$PWD/.client-deps"
 compositor="$PWD/.compositor-deps"
-bash packaging/rocky/build-compositor.sh "$compositor"
+bash packaging/el9/build-compositor.sh "$compositor"
 export PKG_CONFIG_PATH="$compositor/lib/pkgconfig:$compositor/share/pkgconfig"
 export PATH="$compositor/bin:$PATH"
 export LD_LIBRARY_PATH="$compositor/lib"
@@ -152,7 +152,9 @@ ln -s %{opt_prefix}/bin/waydisplay-client "%{buildroot}%{_bindir}/waydisplay-cli
 ln -s %{opt_prefix}/bin/waydisplay-security "%{buildroot}%{_bindir}/waydisplay-security"
 %endif
 cp SDL3-%{sdl_version}/LICENSE.txt SDL3-LICENSE.txt
-install -D -m 0644 packaging/rhel/waydisplay-io-uring.conf \
+cp packaging/rocky/README.md ROCKY.md
+cp packaging/rhel/README.md RHEL.md
+install -D -m 0644 packaging/el9/waydisplay-io-uring.conf \
     "%{buildroot}%{_prefix}/lib/sysctl.d/60-waydisplay-io-uring.conf"
 
 %check
@@ -261,7 +263,7 @@ fi
 
 %files
 %license LICENSE SDL3-LICENSE.txt ffmpeg-runtime/licenses/ .compositor-deps/licenses/
-%doc README.md BUILDING.md SECURITY.md docs/deployment.md packaging/rocky/README.md compositor-sources/revisions.tsv ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
+%doc README.md BUILDING.md SECURITY.md docs/deployment.md ROCKY.md RHEL.md compositor-sources/revisions.tsv ffmpeg-runtime/packages.tsv ffmpeg-runtime/notices.tsv
 %doc ffmpeg-runtime/package-epochs.tsv ffmpeg-runtime/libraries.sha256
 %if %{with security}
 %doc docs/security/runtime-configuration.md
