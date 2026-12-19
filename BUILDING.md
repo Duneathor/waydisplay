@@ -132,3 +132,7 @@ The driver changes focus and sends real input.
 The sanitizer build instruments project code. Memcheck also observes CPU
 memory accesses in drivers and codec libraries. Keep diagnostic results
 separate from native performance measurements.
+
+## GitHub Releases
+
+[Build, test and publish Ubuntu, Windows and EL9 packages](docs/releases.md).

@@ -78,7 +78,10 @@ jobs:
       - name: Build and test
         run: cmake --build --preset tests-coverage --parallel 2 && ctest --preset tests-coverage
       - name: Report coverage
-        run: gcovr --root . --filter 'src/' --exclude 'tests/' --print-summary --xml-pretty -o build-tests-coverage/coverage.xml
+        # The build-profile test writes a synthetic .gcda outside CMakeFiles.
+        run: >-
+          gcovr --root . --filter 'src/' --exclude 'tests/' --print-summary
+          --xml-pretty -o build-tests-coverage/coverage.xml build-tests-coverage/CMakeFiles
 
   codecs:
     name: Codec and resize round-trip tests
@@ -90,7 +93,7 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y
           cmake gcc g++ make pkg-config libzstd-dev liburing-dev
-          libavcodec-dev libavutil-dev libswscale-dev
+          libavcodec-dev libavutil-dev libswscale-dev libva-dev libdrm-dev
       - name: Configure strict codec tests
         run: cmake --preset tests-codecs
       - name: Build and test
@@ -98,33 +101,36 @@ jobs:
 
   runtime-backends:
     name: Required SDL, wlroots 0.20, codec, and audio build
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:26.04
+      # The process-group test needs orphaned children to be reaped.
+      options: --init
+    env:
+      DEBIAN_FRONTEND: noninteractive
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
       - name: Install runtime dependencies
         run: >-
-          sudo apt-get update && sudo apt-get install -y
-          cmake gcc g++ make pkg-config git meson ninja-build
+          apt-get update && apt-get install -y --no-install-recommends
+          ca-certificates cmake gcc g++ make pkg-config git meson ninja-build
           libzstd-dev liburing-dev libwayland-dev wayland-protocols libxkbcommon-dev
           libpixman-1-dev libdrm-dev libgbm-dev libinput-dev libseat-dev libudev-dev
           libdisplay-info-dev libliftoff-dev liblcms2-dev libavcodec-dev libavutil-dev libswscale-dev
-          libopus-dev libpipewire-0.3-dev
-      - name: Build SDL3
-        run: |
-          git clone --depth 1 --branch release-3.2.0 https://github.com/libsdl-org/SDL.git /tmp/SDL
-          cmake -S /tmp/SDL -B /tmp/SDL/build -DCMAKE_BUILD_TYPE=Release -DSDL_TEST_LIBRARY=OFF
-          cmake --build /tmp/SDL/build --parallel 2
-          sudo cmake --install /tmp/SDL/build
-          pkg-config --modversion sdl3
+          libopus-dev libpipewire-0.3-dev libva-dev libsdl3-dev libegl-dev libgles-dev hwdata
+          libvulkan-dev glslang-tools
+      - uses: actions/checkout@v4
+      - name: Check packaged SDL3 and VAAPI
+        run: pkg-config --modversion sdl3 libva
       - name: Build pinned wlroots 0.20
         run: |
           git clone --depth 1 --branch 0.20.2 https://gitlab.freedesktop.org/wlroots/wlroots.git /tmp/wlroots
           meson setup /tmp/wlroots/build /tmp/wlroots \
-            --buildtype=release --prefix=/usr/local \
-            -Dxwayland=disabled -Dexamples=false
+            --buildtype=release --prefix=/usr/local --libdir=lib \
+            -Drenderers=gles2,vulkan -Dxwayland=disabled -Dexamples=false
           meson compile -C /tmp/wlroots/build
-          sudo meson install -C /tmp/wlroots/build
+          meson install -C /tmp/wlroots/build
+          ldconfig
           pkg-config --modversion wlroots-0.20
       - name: Configure full runtime build
         run: >-
