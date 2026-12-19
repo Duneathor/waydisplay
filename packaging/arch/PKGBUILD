@@ -1,8 +1,9 @@
 # Maintainer: Local WayDisplay build
 # Local checkout recipe. Run makepkg -si from packaging/arch/.
+_repo_root="$(realpath -m "$startdir/../..")"
 pkgname=waydisplay
-pkgver=0.1.0
-pkgrel=54
+pkgver=$(<"$_repo_root/VERSION")
+pkgrel=53
 pkgdesc='Low-latency remote Wayland display (SDL3 client and wlroots compositor)'
 arch=('x86_64')
 license=('AGPL-3.0-only')
@@ -26,10 +27,6 @@ optdepends=(
   'x265: software H.265 encoding (if supported by installed FFmpeg)'
 )
 source=()
-
-# makepkg's startdir is packaging/arch when invoked there. The source
-# checkout is two levels above it; do not use makepkg's generated srcdir.
-_repo_root="$(realpath -m "$startdir/../..")"
 
 prepare() {
   [[ -f "$_repo_root/CMakeLists.txt" && -f "$_repo_root/LICENSE" && -f "$_repo_root/src/common/wd_time.c" ]] || {

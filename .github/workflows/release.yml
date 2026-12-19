@@ -21,6 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
+      ubuntu: '["24.04","26.04"]'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,10 +29,9 @@ jobs:
       - id: check
         name: Check package and tag versions
         run: |
-          version=$(awk '$1 == "VERSION" { print $2; exit }' CMakeLists.txt)
-          rpm_version=$(awk '$1 == "Version:" { print $2; exit }' packaging/el9/waydisplay.spec)
-          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $version != "$rpm_version" ]]; then
-            echo "::error::CMake and the EL9 spec must use the same X.Y.Z version"
+          version=$(<VERSION)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must contain a single X.Y.Z version"
             exit 1
           fi
           if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: ['24.04', '26.04']
+        distro: ${{ fromJSON(needs.version.outputs.ubuntu) }}
     env:
       DISTRO: ${{ matrix.distro }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -58,8 +58,9 @@ jobs:
       - name: Build Ubuntu package
         run: |
           docker buildx build -f "packaging/ubuntu/Dockerfile.$DISTRO" --target artifacts \
-            --build-arg "WAYDISPLAY_PACKAGE_VERSION=$VERSION" --output type=local,dest=out/deb .
+            --output type=local,dest=out/deb .
           mkdir assets
+          test "$(dpkg-deb -f "out/deb/waydisplay_${VERSION}_amd64.deb" Version)" = "$VERSION"
           cp "out/deb/waydisplay_${VERSION}_amd64.deb" "assets/waydisplay_${VERSION}_ubuntu${DISTRO}_amd64.deb"
       - name: Install and start packaged programs on clean Ubuntu
         run: |
@@ -160,6 +161,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      UBUNTU_TARGETS: ${{ join(fromJSON(needs.version.outputs.ubuntu), ' ') }}
       RPM_BUILD: ${{ vars.WAYDISPLAY_NATIVE_RHEL == 'true' && 'RHEL 9.9' || 'Rocky Linux 9.9' }}
     steps:
       - uses: actions/download-artifact@v4
@@ -170,14 +172,17 @@ jobs:
       - name: Verify asset set and generate checksums
         run: |
           cd assets
+          read -ra distros <<< "$UBUNTU_TARGETS"
           files=(
-            "waydisplay_${VERSION}_ubuntu24.04_amd64.deb"
-            "waydisplay_${VERSION}_ubuntu26.04_amd64.deb"
             "waydisplay-$VERSION-windows-x64.zip"
             "waydisplay-$VERSION-el9-sources.tar.gz"
             waydisplay-"$VERSION"-*.el9*.x86_64.rpm
           )
-          [[ ${#files[@]} == 5 && $(find . -mindepth 1 | wc -l) == 5 ]]
+          for distro in "${distros[@]}"; do
+            files+=("waydisplay_${VERSION}_ubuntu${distro}_amd64.deb")
+          done
+          expected=$((${#distros[@]} + 3))
+          [[ ${#files[@]} == "$expected" && $(find . -mindepth 1 | wc -l) == "$expected" ]]
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -188,7 +193,7 @@ jobs:
           cat > notes.md <<EOF
           Download the x86-64 package for your system.
 
-          * Ubuntu 24.04 or 26.04 — choose the matching DEB for the client and server.
+          * Ubuntu (${UBUNTU_TARGETS// /, }) — choose the matching DEB for the client and server.
           * Windows — extract the ZIP and run waydisplay-client.exe. Client only, unsigned.
           * RHEL / Rocky 9.9 — use the EL9 RPM built on $RPM_BUILD. Installing it enables unprivileged io_uring system-wide by default. Review the [EL9 instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/packaging/rhel/README.md) first.
 

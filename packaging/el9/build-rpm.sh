@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-spec="$root/packaging/el9/waydisplay.spec"
 topdir=$(realpath -m "${WAYDISPLAY_RPM_TOPDIR:-$root/out/el9}")
 mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+spec="$topdir/SPECS/waydisplay.spec"
+bash "$root/packaging/el9/render-spec.sh" > "$spec"
 feature_args=()
 case ${WAYDISPLAY_ENABLE_SECURITY:-ON} in
     ON) ;;
@@ -22,7 +23,7 @@ sdl_sha256=$(awk '$1 == "%global" && $2 == "sdl_sha256" {print $3; exit}' "$spec
 [[ -n $version && $url == https://* && $sdl_sha256 =~ ^[a-f0-9]{64}$ ]]
 tar -C "$root" --transform "s,^,waydisplay-$version/," -czf \
     "$topdir/SOURCES/waydisplay-$version.tar.gz" \
-    CMakeLists.txt cmake src include tests tools docs LICENSE README.md BUILDING.md SECURITY.md packaging/el9 packaging/rhel packaging/rocky
+    VERSION CMakeLists.txt cmake src include tests tools docs LICENSE README.md BUILDING.md SECURITY.md packaging/el9 packaging/rhel packaging/rocky
 archive="$topdir/SOURCES/${url##*/}"
 if [[ ! -s $archive ]]; then
     curl --fail --location --retry 3 --output "$archive.part" "$url"
@@ -51,15 +52,15 @@ done < "$bundle/packages.tsv"
 tar -C "$staging" -czf "$topdir/SOURCES/ffmpeg-runtime.tar.gz" ffmpeg-runtime
 # Keep the dependency filter and license expression in the generated SRPM spec
 # so rebuilds use the same binary snapshot and do not advertise private SONAMEs.
-python3 - "$spec" "$bundle" "$topdir/SPECS/waydisplay.spec" <<'PYTHON'
+python3 - "$spec" "$bundle" <<'PYTHON'
 import pathlib, sys
-spec, bundle, output = map(pathlib.Path, sys.argv[1:])
-output.write_text(spec.read_text()
+spec, bundle = map(pathlib.Path, sys.argv[1:])
+spec.write_text(spec.read_text()
     .replace('@BUNDLE_REQUIRES@', (bundle / 'requires.regex').read_text().strip())
     .replace('@BUNDLE_LICENSES@', (bundle / 'license-expression').read_text().strip()))
 PYTHON
 bash "$root/packaging/el9/fetch-compositor.sh" "$topdir/SOURCES/compositor-sources.tar.gz"
-rpmbuild -ba "${feature_args[@]}" --define "_topdir $topdir" "$topdir/SPECS/waydisplay.spec"
+rpmbuild -ba "${feature_args[@]}" --define "_topdir $topdir" "$spec"
 # Record actual input versions (including epochs) and artifact digests. These
 # identify a build; mutable repository contents are not a reproducible lock.
 rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' | LC_ALL=C sort > "$topdir/BUILD-INPUTS.tsv"

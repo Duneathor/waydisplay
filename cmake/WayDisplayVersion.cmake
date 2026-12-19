@@ -1,0 +1,8 @@
+set(_version_file "${CMAKE_CURRENT_LIST_DIR}/../VERSION")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_version_file}")
+file(READ "${_version_file}" WAYDISPLAY_VERSION)
+string(STRIP "${WAYDISPLAY_VERSION}" WAYDISPLAY_VERSION)
+if(NOT WAYDISPLAY_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+    message(FATAL_ERROR "VERSION must contain a single X.Y.Z version")
+endif()
+unset(_version_file)

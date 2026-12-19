@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
+include(cmake/WayDisplayVersion.cmake)
 project(WayDisplay
-    VERSION 0.1.0
+    VERSION "${WAYDISPLAY_VERSION}"
     DESCRIPTION "Low-latency remote Wayland display transport"
     LANGUAGES C CXX
 )

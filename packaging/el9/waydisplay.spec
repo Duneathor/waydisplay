@@ -12,7 +12,7 @@
 %global __requires_exclude ^(libSDL3[.]so[.].*|lib(wlroots-0[.]20|wayland-[a-z]+|drm|drm_amdgpu|drm_intel|drm_nouveau|drm_radeon|pixman-1|xkbcommon|display-info|xcb|xcb-(composite|damage|dbe|dpms|dri2|dri3|glx|present|randr|record|render|res|screensaver|shape|shm|sync|xf86dri|xfixes|xinerama|xinput|xkb|xtest|xv|xvmc|errors))[.]so.*|@BUNDLE_REQUIRES@)$
 
 Name:           waydisplay
-Version:        0.1.0
+Version:        @VERSION@
 Release:        12%{?dist}
 Summary:        Low-latency remote Wayland display client and compositor
 License:        AGPL-3.0-only AND Zlib AND MIT AND BSD-3-Clause AND HPND AND @BUNDLE_LICENSES@

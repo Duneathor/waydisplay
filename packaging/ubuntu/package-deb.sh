@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# dpkg-deb rejects world-writable control directories.
+umask 022
 src=/export/waydisplay
 pkg=/tmp/waydisplay-deb
 rm -rf "$pkg"
@@ -44,7 +46,7 @@ dpkg-shlibdeps --ignore-missing-info -O -l"$pkg/opt/waydisplay/lib" "${args[@]}"
 # still scanned above to collect dependencies on Ubuntu-provided libraries.
 runtime_deps=$(sed -n 's/^shlibs:Depends=//p' /tmp/waydisplay-substvars)
 [[ -n "$runtime_deps" ]] || { echo 'No runtime dependencies discovered' >&2; exit 1; }
-version="${WAYDISPLAY_PACKAGE_VERSION:-0.0.0+git}"
+version="${WAYDISPLAY_PACKAGE_VERSION:-$(</src/waydisplay/VERSION)}"
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: waydisplay
 Version: $version

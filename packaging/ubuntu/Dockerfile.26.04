@@ -32,7 +32,7 @@ COPY packaging/ubuntu/package-deb.sh /usr/local/bin/package-waydisplay-deb
 COPY packaging/ubuntu/build-waydisplay.sh /usr/local/bin/build-waydisplay
 COPY . /src/waydisplay
 RUN bash /usr/local/bin/build-waydisplay "$WAYDISPLAY_REF"
-ARG WAYDISPLAY_PACKAGE_VERSION=0.0.0+git
-RUN bash /usr/local/bin/bundle-waydisplay && WAYDISPLAY_PACKAGE_VERSION="$WAYDISPLAY_PACKAGE_VERSION" bash /usr/local/bin/package-waydisplay-deb
+ARG WAYDISPLAY_PACKAGE_VERSION
+RUN bash /usr/local/bin/bundle-waydisplay && bash /usr/local/bin/package-waydisplay-deb
 FROM scratch AS artifacts
 COPY --from=build /export/ /

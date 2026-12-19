@@ -13,8 +13,10 @@ RUN dnf -y --enablerepo="$RHEL_CRB_REPO" install \
 ARG WAYDISPLAY_ENABLE_SECURITY=ON
 ARG WAYDISPLAY_ENABLE_AV1_ENCODER=OFF
 WORKDIR /src/waydisplay
-COPY packaging/el9/waydisplay.spec /tmp/waydisplay.spec
-RUN case "$WAYDISPLAY_ENABLE_SECURITY" in \
+COPY VERSION ./
+COPY packaging/el9/waydisplay.spec packaging/el9/render-spec.sh packaging/el9/
+RUN bash packaging/el9/render-spec.sh > /tmp/waydisplay.spec && \
+    case "$WAYDISPLAY_ENABLE_SECURITY" in \
       ON) dnf -y --enablerepo="$RHEL_CRB_REPO" builddep /tmp/waydisplay.spec ;; \
       OFF) dnf -y --enablerepo="$RHEL_CRB_REPO" builddep --without security /tmp/waydisplay.spec ;; \
       *) exit 2 ;; \

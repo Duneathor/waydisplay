@@ -19,19 +19,39 @@ branch pushes and pull requests do not publish releases.
 
 ## Publish a version
 
-Set the same new `X.Y.Z` in the CMake project version and the `Version:` line
-of `packaging/el9/waydisplay.spec`. Commit and push the changes. From the
-tested commit, run the following for the current version if the tag is unused.
+Change only [VERSION](../VERSION) at the repository root. It contains one
+`X.Y.Z` number without a leading `v`. Linux and Windows CMake, Arch, EL9,
+both Ubuntu packages and the release workflow read this file. For example,
+to prepare version 0.1.1 from a clean checkout, run
 
 ```sh
-git tag -a v0.1.0 -m "WayDisplay 0.1.0"
-git push origin refs/tags/v0.1.0
+echo 0.1.1 > VERSION
+git commit -m "Release $(cat VERSION)" -- VERSION
+git push
+```
+
+After CI passes, tag the tested commit from the same checkout.
+
+```sh
+tag="v$(git show HEAD:VERSION)"
+git tag -a "$tag" -m "WayDisplay $tag"
+git push origin "refs/tags/$tag"
 ```
 
 Push the tag from your own checkout. Tags created using another workflow's
 default token do not trigger a push workflow. A version mismatch stops the
 build. Use **Actions** to inspect failures. A failed build can be rerun for
 the same commit. If the source needs a fix, ship it under a new version.
+
+Arch `pkgrel` and RPM `Release` are packaging revisions. Change them separately
+when repackaging the same upstream version. The EL9 build renders the spec
+before dependency resolution and stores the concrete version in the SRPM.
+For a local Ubuntu packaging revision you can pass
+`--build-arg WAYDISPLAY_PACKAGE_VERSION=0.1.1-2`.
+
+The supported Ubuntu releases are listed once in `jobs.version.outputs.ubuntu`
+in the workflow. Each target needs its own `packaging/ubuntu/Dockerfile.X.Y`.
+The build matrix, release notes and download checks use that same list.
 
 Find the downloads under **Releases → Assets** or at
 `https://github.com/OWNER/REPO/releases/latest`. GitHub also offers source
@@ -43,7 +63,7 @@ archives for the tagged commit.
 | Windows x64 ZIP | Unsigned portable SDL3 client with DLL, notices and setup guide. Extract it before starting the EXE. |
 | EL9 x86_64 RPM | Client and server for Rocky Linux and RHEL 9.9. Check the [system-wide io_uring change](../packaging/rhel/README.md) before installation. |
 | EL9 sources archive | Source RPMs, dependency sources, input manifest and validation log |
-| SHA256SUMS | Digests of the five downloads above |
+| SHA256SUMS | Digests of the downloads above |
 
 The Windows build uses the MinGW Dockerfile on Ubuntu. A Windows runner
 extracts the ZIP and runs the executable with `--help`. Test interactive

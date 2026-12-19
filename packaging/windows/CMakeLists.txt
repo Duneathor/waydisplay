@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(WayDisplayWindows LANGUAGES C CXX)
+include(../../cmake/WayDisplayVersion.cmake)
+project(WayDisplayWindows VERSION "${WAYDISPLAY_VERSION}" LANGUAGES C CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Select a 64-bit Windows toolchain")
 endif()

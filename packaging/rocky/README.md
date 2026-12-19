@@ -4,7 +4,7 @@ Build one RPM containing WayDisplay client, server and optional security utility
 
 ```sh
 docker buildx build -f packaging/rocky/Dockerfile.9.9 --target artifacts --output type=local,dest=./out/rocky9 .
-sudo dnf install ./out/rocky9/RPMS/x86_64/waydisplay-0.1.0-12.el9.x86_64.rpm
+sudo dnf install ./out/rocky9/RPMS/x86_64/waydisplay-[0-9]*.rpm
 ```
 
 Podman supports the same build arguments. Use `--build-arg WAYDISPLAY_ENABLE_SECURITY=OFF` to omit security. Security is off at runtime by default. Native OpenSSL 3.5 is required for security builds.
