@@ -61,8 +61,10 @@ add_library(waydisplay_server_runtime STATIC
     src/server/wd_bandwidth_plan.c
     src/server/wd_tile_policy.c
     src/server/wd_tile_work_snapshot.c
+    src/server/wd_pixel_buffer.c
     src/server/wd_dirty_region_scheduler.c
     src/server/wd_encode_completion_queue.c
+    src/server/wd_encode_dispatch.c
     src/server/wd_frame_pacing.c
     src/server/wd_async_udp_accounting.c
     src/server/wd_video_transition.c
@@ -77,6 +79,10 @@ add_library(waydisplay_server_runtime STATIC
 )
 
 waydisplay_apply_common_warnings(waydisplay_server_runtime)
+target_compile_definitions(waydisplay_server_runtime PRIVATE
+    WAYDISPLAY_SERVER_THP_MIN_MIB=${WAYDISPLAY_SERVER_THP_MIN_MIB}
+    WAYDISPLAY_SERVER_PREFAULT=$<BOOL:${WAYDISPLAY_SERVER_PREFAULT}>
+)
 
 target_include_directories(waydisplay_server_runtime PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/server
@@ -183,11 +189,11 @@ if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR
         PkgConfig::FFMPEG_VIDEO_ENCODER
     )
 endif()
+if(WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK)
+    target_link_libraries(waydisplay_video_encoder PRIVATE PkgConfig::VAAPI_SERVER)
+endif()
 if(WAYDISPLAY_HAVE_VAAPI_SERVER_VPP)
-    target_link_libraries(waydisplay_video_encoder PRIVATE
-        PkgConfig::VAAPI_SERVER
-        PkgConfig::LIBDRM_VIDEO_ENCODER
-    )
+    target_link_libraries(waydisplay_video_encoder PRIVATE PkgConfig::LIBDRM_VIDEO_ENCODER)
 endif()
 
 add_library(waydisplay_video_decoder STATIC
@@ -524,4 +530,20 @@ if(WAYDISPLAY_REQUIRE_WLROOTS_TESTS)
             "WAYDISPLAY_REQUIRE_WLROOTS_TESTS is enabled, but the wlroots "
             "server and scene tests cannot be built")
     endif()
+endif()
+
+if(WAYDISPLAY_ENABLE_LOCK_TRACING)
+    function(waydisplay_trace_locks target)
+        target_sources(${target} PRIVATE src/common/wd_lock_trace.c)
+        target_compile_definitions(${target} PRIVATE WD_LOCK_TRACING=1)
+        target_compile_options(${target} PRIVATE -g1)
+        foreach(symbol IN ITEMS pthread_mutex_lock pthread_mutex_trylock pthread_mutex_unlock pthread_mutex_destroy pthread_cond_wait)
+            target_link_options(${target} PRIVATE "LINKER:--wrap=${symbol}")
+        endforeach()
+    endfunction()
+    foreach(target IN ITEMS waydisplay_server_wlroots waydisplay_client_sdl)
+        if(TARGET ${target})
+            waydisplay_trace_locks(${target})
+        endif()
+    endforeach()
 endif()

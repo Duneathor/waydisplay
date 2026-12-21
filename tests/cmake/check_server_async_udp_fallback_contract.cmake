@@ -34,9 +34,13 @@ require_present("${flush_block}" "wd_async_udp_retire_ring_to_syscall_fallback"
                 "permanent submit errors must retire the ring")
 
 extract_between("${source}"
-                "static bool wd_async_udp_progress_syscall_fallback"
+                "static bool wd_async_udp_send_prefix"
                 "bool wd_async_udp_sender_flush"
                 fallback_block)
+require_present("${fallback_block}" "sendmmsg(packet->fd"
+                "fallback must batch contiguous datagrams on the same socket")
+require_present("${fallback_block}" "wd_async_udp_send_prefix(sender, packet, limit - i)"
+                "fallback must respect the remaining packet limit")
 require_present("${fallback_block}" "sendmsg(packet->fd"
                 "fallback must send whole UDP datagrams with sendmsg")
 require_present("${fallback_block}" "MSG_DONTWAIT"

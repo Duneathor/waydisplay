@@ -4,6 +4,7 @@
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_tile_packet.h"
 #include "waydisplay/wd_zstd.h"
+#include "waydisplay/wd_zstd_decoder.hpp"
 
 #include <algorithm>
 #include <bitset>
@@ -22,6 +23,7 @@ class Surface {
         std::vector<uint8_t> bytes;
         std::bitset<256> seen;
     };
+    TileDecompressor decompressor;
     std::map<uint32_t, Partial> pending;
     std::vector<uint64_t> received, wanted;
 
@@ -32,9 +34,7 @@ class Surface {
         wanted = received;
     }
 
-    bool paint(const wd_udp_tile_packet_decoded& h, const uint8_t* data) {
-        uint16_t w, height;
-        wd_tile_dimensions_for_size_code(h.tile_size, &w, &height);
+    bool paint(const wd_udp_tile_packet_decoded& h, const uint8_t* data, uint16_t w, uint16_t height) {
         const auto columns = wd_tiles_for_width_with_tile(config.width, w);
         const auto x = wd_tile_start_x_for_tile(h.tile_id, columns, w);
         const auto y = wd_tile_start_y_for_tile(h.tile_id, columns, height);
@@ -57,6 +57,16 @@ class Surface {
         return changed;
     }
 
+    bool finish(const wd_udp_tile_packet_decoded& h, const uint8_t* data) {
+        uint16_t w, height;
+        if (!wd_tile_dimensions_for_size_code(h.tile_size, &w, &height)) [[unlikely]] return false;
+        if (!wd_udp_tile_packet_is_compressed(&h)) return paint(h, data, w, height);
+        uint8_t raw[WD_WIRE_TILE_MAX_WIDTH * WD_WIRE_TILE_MAX_HEIGHT * WD_BYTES_PER_PIXEL];
+        const size_t expected = size_t(w) * height * WD_BYTES_PER_PIXEL;
+        return expected <= sizeof(raw) && decompressor.decompress(data, h.tile_payload_size, raw, expected) &&
+               paint(h, raw, w, height);
+    }
+
   public:
     wd_server_config_payload config{};
     std::vector<uint32_t> pixels;
@@ -65,7 +75,7 @@ class Surface {
         if (!client_normalize_and_validate_server_config(next) || next.capabilities ||
             next.tile_width != WD_TILE_WIDTH || next.tile_height != WD_TILE_HEIGHT) return false;
         if (config.session_id && (next.session_id != config.session_id ||
-            next.connection_token != config.connection_token || next.server_udp_port != config.server_udp_port ||
+            next.tile_transport != config.tile_transport || next.connection_token != config.connection_token || next.server_udp_port != config.server_udp_port ||
             next.config_epoch < config.config_epoch || next.content_epoch < config.content_epoch)) return false;
         const bool newContent = config.content_epoch != next.content_epoch ||
                                 config.width != next.width || config.height != next.height;
@@ -83,12 +93,21 @@ class Surface {
         wd_udp_tile_packet_decoded h{};
         if (!wd_udp_tile_packet_decode(bytes, size, &h) ||
             wd_tile_fragment_validate(&h, size, config.udp_payload_target, &config) != WD_TILE_FRAGMENT_VALID ||
-            h.content_epoch < config.content_epoch) return false;
-        if (h.content_epoch > config.content_epoch) reset(h.content_epoch);
+            h.content_epoch < config.content_epoch) [[unlikely]] return false;
+        if (h.content_epoch > config.content_epoch) [[unlikely]] reset(h.content_epoch);
 
         const auto key = (uint32_t(h.tile_size) << 16) | h.tile_id;
         auto it = pending.find(key);
         if (it != pending.end() && it->second.generation > h.tile_generation) return false;
+        // Complete datagrams can be consumed before the receive buffer is released.
+        // A partial tile at the same generation has a conflicting fragment layout.
+        if (h.tile_pkt_count == 1) {
+            if (it != pending.end()) {
+                if (it->second.generation == h.tile_generation) return false;
+                pending.erase(it);
+            }
+            return finish(h, bytes + h.header_size);
+        }
         const bool compressed = wd_udp_tile_packet_is_compressed(&h);
         if (it == pending.end() || it->second.generation < h.tile_generation) {
             // Each validated payload is bounded by ZSTD_compressBound(128*64*4).
@@ -97,18 +116,14 @@ class Surface {
                                           std::vector<uint8_t>(h.tile_payload_size), {}}).first;
         }
         auto& p = it->second;
-        if (p.bytes.size() != h.tile_payload_size || p.compressed != compressed || p.seen[h.tile_pkt_id]) return false;
+        if (p.bytes.size() != h.tile_payload_size || p.compressed != compressed || p.seen[h.tile_pkt_id]) [[unlikely]] return false;
         std::memcpy(p.bytes.data() + size_t(h.tile_pkt_id) * config.udp_payload_target,
                     bytes + h.header_size, h.payload_size);
         p.seen.set(h.tile_pkt_id);
         if (p.seen.count() != h.tile_pkt_count) return false;
         auto data = std::move(p.bytes);
         pending.erase(it);
-        if (!compressed) return paint(h, data.data());
-        uint16_t w, height;
-        wd_tile_dimensions_for_size_code(h.tile_size, &w, &height);
-        uint8_t raw[128 * 64 * 4];
-        return wd_zstd_decompress(data.data(), data.size(), raw, sizeof(raw), w * height * 4) && paint(h, raw);
+        return finish(h, data.data());
     }
 
     void summary(const uint8_t* data, size_t size) {

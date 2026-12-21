@@ -66,7 +66,7 @@ if(WAYDISPLAY_ENABLE_H265_CLIENT_DECODER OR WAYDISPLAY_ENABLE_H264_CLIENT_DECODE
     endif()
 endif()
 
-# libva remains optional for server encoding. It provides the AV1 profile
+# libva remains optional for server encoding. It provides the codec profile
 # probe on every platform. The compositor DRM PRIME -> VAAPI VPP path is Linux
 # specific and also needs libdrm's public format/modifier definitions; keep
 # that dependency attached to the encoder target instead of relying on the
@@ -74,9 +74,7 @@ endif()
 if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
     pkg_check_modules(VAAPI_SERVER QUIET IMPORTED_TARGET libva)
     if(VAAPI_SERVER_FOUND)
-        if(WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
-            set(WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK TRUE)
-        endif()
+        set(WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK TRUE)
 
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             pkg_check_modules(LIBDRM_VIDEO_ENCODER QUIET IMPORTED_TARGET libdrm)
@@ -86,8 +84,8 @@ if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR
                 message(STATUS "libdrm development files unavailable: VAAPI DRM PRIME/VPP encode path disabled")
             endif()
         endif()
-    elseif(WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
-        message(STATUS "libva development files unavailable: AV1 VAAPI encoder will use FFmpeg's runtime probe")
+    else()
+        message(STATUS "libva development files unavailable: VAAPI encoder will use FFmpeg's runtime probe")
     endif()
 endif()
 

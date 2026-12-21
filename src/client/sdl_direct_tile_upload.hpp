@@ -13,11 +13,14 @@ namespace waydisplay {
 
 struct ClientState;
 
+enum class TileUploadPath { Direct, Staged, Failed };
+
 // Reuse the renderer's storage across frames. The ownership fence, generations
 // and input metadata belong to the same drain as the pixels.
 struct ClientTilePresentation {
     wd_client_content_ownership_snapshot ownership{};
     ClientPresentTelemetryBatch telemetry;
+    bool includes_repair = false;
     std::vector<ClientTileUpload> uploads;
     std::vector<ClientDirtyRect> dirty_rects;
     std::vector<ClientDirtyRect> direct_rects;
@@ -25,6 +28,7 @@ struct ClientTilePresentation {
     std::vector<ClientTileGenerationUpdate> generations;
 
     void claim(ClientState& state, bool full);
+    TileUploadPath prepare_uploads(ClientState& state, bool full, const ClientTextureUploadCostModel& costs);
     void finish(ClientState& state, bool presented);
 };
 

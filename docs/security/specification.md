@@ -15,7 +15,7 @@ The profile protects against impersonation, tampering and replay. It leaves netw
 | Purpose | Required algorithm |
 | --- | --- |
 | All TCP handshakes | TLS 1.3, X25519MLKEM768, server ML-DSA-65 |
-| Control/status/input/selection | TLS_AES_256_GCM_SHA384 |
+| Control (including TCP tiles), status, input and selection | TLS_AES_256_GCM_SHA384 |
 | Video/audio | TLS_CHACHA20_POLY1305_SHA256 |
 | UDP tiles, path validation, MTU and throughput | AES-256-GCM, 96-bit nonce, 128-bit tag |
 | Application key schedule | HKDF-SHA-384, HMAC-SHA-384 |
@@ -100,7 +100,7 @@ ordering on Arch. ALPN is an untrusted routing hint, not authorization. Each
 auxiliary connection has a separate TLS context and independent keys.
 
 Security messages inside TLS use this 12-byte header, explicit little-endian
-unsigned integers (as existing protocol v2), no native struct memcpy:
+unsigned integers (as in application protocol v4), no native struct memcpy:
 
 | Offset | Width | Value |
 | ---: | ---: | --- |
@@ -110,7 +110,7 @@ unsigned integers (as existing protocol v2), no native struct memcpy:
 | 8 | 4 | payload length, excluding header |
 
 Maximum security payload 1026 bytes. Application framing (`WD_TCP_MAGIC`,
-12-byte header, version 2) remains intact inside TLS. The TLS plaintext parser
+12-byte header, version 4) remains intact inside TLS. The TLS plaintext parser
 uses magic to distinguish these frames, and validates class, state and bounds
 before dispatch. No security frame on the plaintext listener. Unknown magic,
 version/type, wrong length, illegal direction/state or reserved bits cause
@@ -197,6 +197,8 @@ key material. Erase secrets after last legitimate in-flight reference retires.
 Test vectors in `vectors.md` use synthetic exporter values, not actual TLS
 handshake transcripts; integration tests must also exercise real exporters.
 
+With application protocol v4, the authenticated offer and configuration select the tile transport. TCP tiles use the authenticated control TLS stream. The input and selection bindings remain required. A confirmed main UDP path is required to activate UDP tiles. TCP can activate without it, including after a main path timeout in auto mode. Authentication failures terminate negotiation. No UDP tile authorization is granted for TCP sessions.
+
 ## 5. UDP wire format and ownership
 
 Authenticated open enforces replay protection. The path owner enforces endpoint validation and packet-class and phase gates.
@@ -268,8 +270,11 @@ Retain separate replay state for each receive epoch.
 
 ## 6. Endpoint validation and encrypted probes
 
-After AUTH_OK and existing CLIENT_HELLO, choose the main UDP socket and the
-separate DF MTU socket. Send PATH_OFFER on control TLS for each path, using
+After AUTH_OK and CLIENT_HELLO, TCP-only offers skip UDP validation.
+For auto and UDP-only offers use the main UDP socket and the separate DF
+MTU socket. The main UDP sender defaults to the TCP listener's port number.
+The viewer advertises its actual local UDP port. Both normally use 5000 on
+separate hosts. Always validate the negotiated ports independently. Send PATH_OFFER on control TLS for each path, using
 actual local server port and advertised client port; peer IP is the control
 TCP peer IP (IPv4 only). Client listens on its negotiated UDP port, permits
 only offered server endpoints; server accepts responses on the socket that
@@ -281,8 +286,10 @@ at configured cadence and cap. At most one live token per path, no bulk sends
 or unsolicited responses before validation. PATH_OK records server's success;
 receiver also checks authenticated control state. No automatic migration;
 endpoint change requires fresh session or explicit revalidation before bulk.
-Failed main validation prevents streaming; failed MTU validation may use a
-conservative secure payload on the validated main path, never plaintext.
+Failed main validation prevents UDP streaming. In auto mode a main path
+timeout or zero received throughput packets selects TCP tiles inside TLS.
+UDP-only sessions fail in those cases. Failed MTU validation can use a
+conservative secure payload on the validated main path.
 
 Keep existing MTU and throughput start/result messages inside control TLS.
 Only one MTU probe round and one throughput round per authenticated session,

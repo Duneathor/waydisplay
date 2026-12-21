@@ -15,6 +15,10 @@ struct ClientVideoPresentationRect {
     bool pixel_exact = false;
 };
 
+inline bool client_frame_covers_output(const ClientVideoPresentationRect& rect, int width, int height) {
+    return width > 0 && height > 0 && rect.x == 0 && rect.y == 0 && rect.w == width && rect.h == height;
+}
+
 inline ClientVideoPresentationRect client_video_presentation_rect(int output_width, int output_height, uint32_t source_width,
                                                                   uint32_t source_height) {
     output_width  = std::max(1, output_width);

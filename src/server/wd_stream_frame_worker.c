@@ -1,3 +1,4 @@
+#include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_time.h"
 #include "wd_readback_pixels.h"
 #include "video_gpu_capture_runtime_policy.h"
@@ -166,7 +167,7 @@ static void* stream_frame_worker_main(void* data) {
             if (worker->captured_frame.storage == WD_FRAME_STORAGE_CPU_XRGB8888)
             {
                 struct wd_frame* frame = &worker->captured_frame;
-                capture_ok = wd_readback_copy_pixels(worker->server->framebuffer_xrgb8888, worker->server->framebuffer_bytes,
+                capture_ok = wd_readback_copy_pixels(worker->server->frames.live.pixels, worker->server->framebuffer_bytes,
                                                      worker->server->display_width, worker->server->display_height,
                                                      wd_frame_cpu_data(frame), frame->data.cpu.stride_bytes, frame->width, frame->height,
                                                      WD_READBACK_RGB8888);
@@ -180,14 +181,14 @@ static void* stream_frame_worker_main(void* data) {
             else if (worker->server->linear_readback_pending)
             {
                 struct wd_server* server = worker->server;
-                capture_ok = wd_gpu_capture_read_linear(&worker->captured_frame, server->framebuffer_readback_xrgb8888,
+                capture_ok = wd_gpu_capture_read_linear(&worker->captured_frame, server->frames.readback.pixels,
                                                         server->framebuffer_bytes, server->display_width, server->display_height);
                 wd_frame_reset(&worker->captured_frame);
                 if (capture_ok)
                 {
-                    uint32_t* previous = server->framebuffer_xrgb8888;
-                    server->framebuffer_xrgb8888 = server->framebuffer_readback_xrgb8888;
-                    server->framebuffer_readback_xrgb8888 = previous;
+                    struct wd_pixel_buffer previous = server->frames.live;
+                    server->frames.live             = server->frames.readback;
+                    server->frames.readback         = previous;
                     server->framebuffer_needs_full_readback = false;
                     worker->cpu_framebuffer_refreshed = true;
                 }
@@ -218,20 +219,11 @@ static void* stream_frame_worker_main(void* data) {
                             pixel_count / worker->server->display_height == worker->server->display_width &&
                             pixel_count <= SIZE_MAX / sizeof(uint32_t))
                         {
-                            if (worker->video_snapshot.pixel_capacity < pixel_count)
-                            {
-                                uint32_t* pixels = realloc(worker->video_snapshot.pixels, pixel_count * sizeof(*pixels));
-                                if (pixels)
-                                {
-                                    worker->video_snapshot.pixels         = pixels;
-                                    worker->video_snapshot.pixel_capacity = pixel_count;
-                                }
-                            }
-                            if (worker->video_snapshot.pixel_capacity >= pixel_count)
+                            if (wd_pixel_buffer_reserve(&worker->video_snapshot.cpu, pixel_count))
                             {
                                 const uint64_t copy_start_ns = wd_now_ns();
-                                memcpy(worker->video_snapshot.pixels, worker->server->framebuffer_xrgb8888,
-                                       pixel_count * sizeof(*worker->video_snapshot.pixels));
+                                memcpy(worker->video_snapshot.cpu.pixels, worker->server->frames.live.pixels,
+                                       pixel_count * sizeof(*worker->video_snapshot.cpu.pixels));
                                 worker->video_snapshot.copy_ns     = wd_now_ns() - copy_start_ns;
                                 worker->video_snapshot.pixel_count = pixel_count;
                                 worker->video_snapshot.ready       = true;
@@ -290,6 +282,7 @@ bool wd_stream_frame_worker_init(struct wd_server* server) {
         free(worker);
         return false;
     }
+    wd_trace_register(WD_LOCK_FRAME_WORKER, &worker->lock);
     if (pthread_cond_init(&worker->cond, NULL) != 0)
     {
         pthread_mutex_destroy(&worker->lock);
@@ -299,7 +292,7 @@ bool wd_stream_frame_worker_init(struct wd_server* server) {
     if (!worker_resize_damage_snapshot(worker, server->total_base_tiles) ||
         pthread_create(&worker->thread, NULL, stream_frame_worker_main, worker) != 0)
     {
-        free(worker->video_snapshot.pixels);
+        wd_pixel_buffer_release(&worker->video_snapshot.cpu);
         free(worker->changed_tiles);
         free(worker->damage_tiles);
         pthread_cond_destroy(&worker->cond);
@@ -336,7 +329,7 @@ void wd_stream_frame_worker_destroy(struct wd_server* server) {
 
     wd_frame_reset(&worker->video_snapshot.gpu_frame);
     wd_frame_reset(&worker->captured_frame);
-    free(worker->video_snapshot.pixels);
+    wd_pixel_buffer_release(&worker->video_snapshot.cpu);
     free(worker->changed_tiles);
     free(worker->damage_tiles);
     pthread_cond_destroy(&worker->cond);

@@ -2,9 +2,9 @@
 
 #include "render_planning.hpp"
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <utility>
 #include <vector>
 
@@ -57,7 +57,11 @@ class ClientTilePresentQueue {
     size_t                       max_items_;
     size_t                       max_bytes_;
     size_t                       bytes_ = 0;
-    std::deque<ClientTileUpload> uploads_{};
+    std::vector<ClientTileUpload> uploads_;
+    /* Negative lookup filter. A set bit only means the origin might exist.
+     * Replacements retain the same origin until the entire batch drains. */
+    static constexpr unsigned origin_bits = 13;
+    std::bitset<1u << origin_bits> origins_;
 };
 
 } // namespace waydisplay

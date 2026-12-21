@@ -1,6 +1,7 @@
 #pragma once
 
 #include "waydisplay/wd_security_policy.h"
+#include "waydisplay/wd_protocol.h"
 
 #include <cstdint>
 #include <string>
@@ -19,6 +20,8 @@ struct ClientCliOptions {
     int                security_password_fd = -1;
     std::string        server_host;
     uint16_t           tcp_port                = 0;
+    uint8_t            tile_transport          = WD_TILE_AUTO;
+    bool               client_udp_port_explicit = false;
     uint16_t           client_udp_port         = 0;
     uint16_t           desired_width           = 0;
     uint16_t           desired_height          = 0;

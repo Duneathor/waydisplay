@@ -3,10 +3,12 @@
 #include "client_state.hpp"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_zstd_decoder.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace waydisplay {
@@ -20,6 +22,22 @@ enum class TilePacketValidationResult : uint8_t {
 
 TilePacketValidationResult validate_tile_packet_header(const wd_udp_tile_packet_decoded& header, size_t packet_size,
                                                        uint16_t udp_payload_target, const wd_server_config_payload& config);
+
+/* Borrows a single datagram. Parse and consume under the same UDP
+ * processing lock so configuration and packet storage stay valid. */
+class ValidatedTilePacket {
+  public:
+    static std::optional<ValidatedTilePacket> parse(ClientState& state, const uint8_t* packet, size_t packet_size);
+
+    const wd_udp_tile_packet_decoded header;
+    const uint8_t* const             payload;
+    const uint16_t                   payload_target;
+
+  private:
+    ValidatedTilePacket(const wd_udp_tile_packet_decoded& decoded, const uint8_t* data, uint16_t target)
+        : header(decoded), payload(data), payload_target(target) {
+    }
+};
 
 struct CompletedTile {
     bool                 valid                  = false;
@@ -44,6 +62,8 @@ class TileReassembler {
     void reset();
 
     CompletedTile process_udp_packet(ClientState& state, const uint8_t* packet, size_t packet_size);
+
+    CompletedTile process_validated_packet(ClientState& state, const ValidatedTilePacket& packet, uint64_t now_ns);
 
     void     expire_stale_entries(ClientState& state);
     uint64_t next_expiry_deadline_ns(const ClientState& state) const;
@@ -70,7 +90,7 @@ class TileReassembler {
         uint32_t                compressed_size              = 0;
         bool                    compressed_payload           = true;
         uint64_t                first_packet_ns              = 0;
-        std::vector<uint8_t>    compressed;
+        std::vector<uint8_t>    payload;
         std::array<uint64_t, 4> received_bitmap{};
         uint16_t                received_count = 0;
     };
@@ -91,6 +111,7 @@ class TileReassembler {
     std::vector<uint8_t> acquire_completed_tile_buffer(size_t size);
 
     std::array<std::vector<uint32_t>, 4> entry_slots_by_size_{};
+    TileDecompressor                     decompressor_;
     std::vector<Entry>                   active_entries_;
     std::vector<Entry>                   recycled_entries_;
     std::vector<std::vector<uint8_t>>    recycled_completed_buffers_;

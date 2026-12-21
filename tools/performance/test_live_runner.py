@@ -45,6 +45,38 @@ class LiveRunnerTest(unittest.TestCase):
         path.chmod(0o700)
         return str(path)
 
+    def test_loopback_ports(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        base = ["live_runner", "--plaintext", str(self.directory), "--workload", workload,
+                "--out", str(self.directory / "output")]
+        with unittest.mock.patch("sys.argv", base):
+            specs, _ = live_runner.profiles(live_runner.options())
+        self.assertEqual(specs["plaintext"]["client"][1:4], ["127.0.0.1", "5000", "-v"])
+        self.assertNotIn("--udp-port", specs["plaintext"]["server"])
+        with unittest.mock.patch("sys.argv", base + ["--tcp-port", "5500", "--server-udp-port", "5501", "--udp-port", "6500"]):
+            specs, _ = live_runner.profiles(live_runner.options())
+        self.assertEqual(specs["plaintext"]["client"][1:4], ["127.0.0.1", "5500", "6500"])
+        server = specs["plaintext"]["server"]
+        self.assertEqual(server[server.index("--udp-port") + 1], "5501")
+
+    def test_force_vaapi_per_endpoint(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        for direction, encoder, decoder in (("both", "vaapi", "vaapi"), ("encode", "vaapi", "software"),
+                                             ("decode", "software", "vaapi")):
+            with unittest.mock.patch("sys.argv", [
+                "live_runner", "--plaintext", str(self.directory), "--workload", workload,
+                "--out", str(self.directory / "output"), "--video-mode", "force",
+                "--compositor-renderer", "pixman", "--vaapi-video", direction,
+            ]):
+                specs, _ = live_runner.profiles(live_runner.options())
+            server, client = (specs["plaintext"][key] for key in ("server", "client"))
+            self.assertEqual(server[server.index("--video-encoder") + 1], encoder)
+            self.assertEqual(client[client.index("--video-decoder") + 1], decoder)
+
     def test_lite_provisions_only_a_password(self):
         tool = self.binary("waydisplay-security", "#!/bin/sh\nexit 1\n")
         args = unittest.mock.Mock(lite=self.directory, provision_security=True)
@@ -64,6 +96,7 @@ class LiveRunnerTest(unittest.TestCase):
             "live_runner", "--plaintext", str(self.directory), "--full", str(self.directory),
             "--workload", workload, "--out", str(out), "--warmup", "0", "--duration", ".12",
             "--input-timeout", ".01", "--startup-timeout", "3", "--repeats", "2",
+            "--link-cap-kib-per-sec", "512",
         ]):
             self.assertEqual(live_runner.main(), 0)
         manifest = json.loads((out / "manifest.json").read_text())
@@ -73,8 +106,14 @@ class LiveRunnerTest(unittest.TestCase):
         for profile, policy in (("plaintext", "off"), ("full", "full")):
             for endpoint in ("server", "client"):
                 self.assertEqual(manifest["profiles"][profile][endpoint][-2:], ["--security", policy])
+            argv = manifest["profiles"][profile]["client"]
+            self.assertEqual(argv[argv.index("--link-cap-kib-per-sec") + 1], "512")
         for run in manifest["runs"]:
             self.assertGreater(run["remote_presents"], 0)
+            self.assertEqual(set(run["log_window_bytes"]), {"client.log", "server.log"})
+            for name, (start, end) in run["log_window_bytes"].items():
+                self.assertLessEqual(start, end)
+                self.assertLessEqual(end, (out / run["logs"] / name).stat().st_size)
 
     def test_diagnostics_check_both_endpoints_without_enabling_tile_encoder(self):
         self.binary("waydisplay-server", SERVER)

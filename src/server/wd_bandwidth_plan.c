@@ -5,6 +5,31 @@
 #include <limits.h>
 #include <string.h>
 
+uint64_t wd_bandwidth_clamp_link_rate(uint64_t bytes_per_second) {
+    if (bytes_per_second == 0)
+    {
+        bytes_per_second = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
+    }
+
+    if (bytes_per_second < WD_UDP_RATE_MIN_BYTES_PER_SECOND)
+    {
+        bytes_per_second = WD_UDP_RATE_MIN_BYTES_PER_SECOND;
+    }
+
+    if (bytes_per_second > WD_UDP_RATE_MAX_BYTES_PER_SECOND)
+    {
+        bytes_per_second = WD_UDP_RATE_MAX_BYTES_PER_SECOND;
+    }
+
+    return bytes_per_second;
+}
+
+uint64_t wd_bandwidth_session_rate(uint64_t measured_bytes_per_second, uint32_t cap_kib) {
+    const uint64_t measured = wd_bandwidth_clamp_link_rate(measured_bytes_per_second);
+    const uint64_t cap      = wd_bandwidth_clamp_link_rate((uint64_t)cap_kib * 1024u);
+    return cap_kib && cap < measured ? cap : measured;
+}
+
 static uint64_t wd_percent_of_u64(uint64_t value, uint32_t percent) {
     const uint64_t whole = value / 100u;
     const uint64_t rem   = value % 100u;

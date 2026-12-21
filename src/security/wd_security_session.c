@@ -304,7 +304,10 @@ int wd_security_session_dispatchable(const struct wd_security_session_registry* 
     return 0;
 }
 int wd_security_session_mark_active(struct wd_security_session_registry* r, wd_security_handle h, uint64_t now) {
-    if (!h || h != wd_security_session_current(r) || !r->paths[0].handle || !r->auxiliary[0].handle || !r->auxiliary[1].handle ||
+    if (!h || h != wd_security_session_current(r))
+        return -EACCES;
+    const struct wd_server_config_payload* cfg = wd_security_control_negotiated_config(r->control.object.control);
+    if (!cfg || (cfg->tile_transport != WD_TILE_TCP && !r->paths[0].handle) || !r->auxiliary[0].handle || !r->auxiliary[1].handle ||
         !wd_security_auxiliary_bound(r->auxiliary[0].object.auxiliary) || !wd_security_auxiliary_bound(r->auxiliary[1].object.auxiliary))
         return -EACCES;
     int rc = wd_security_control_mark_active(r->control.object.control, now);

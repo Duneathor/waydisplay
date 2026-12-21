@@ -296,7 +296,7 @@ bool bind_socket_locked(ClientAsyncTcpSender* sender, int fd) {
     {
         return false;
     }
-    if (wd_socket_pin_matches(&sender->socket_pin, fd))
+    if (wd_socket_pin_matches(&sender->socket_pin, fd)) [[likely]]
     {
         return true;
     }
@@ -307,15 +307,9 @@ bool bind_socket_locked(ClientAsyncTcpSender* sender, int fd) {
     return wd_socket_pin_bind(&sender->socket_pin, fd);
 }
 
-Message* create_message(int fd, uint16_t message_type, const void* payload, uint32_t payload_size) {
-    uint32_t wire_payload_size = 0;
-    if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size))
-    {
-        return nullptr;
-    }
-
+Message* create_validated_message(int fd, uint16_t message_type, const void* payload, uint32_t wire_payload_size) {
     auto* msg = new (std::nothrow) Message();
-    if (!msg)
+    if (!msg) [[unlikely]]
     {
         return nullptr;
     }
@@ -325,7 +319,7 @@ Message* create_message(int fd, uint16_t message_type, const void* payload, uint
 
     msg->fd           = fd;
     msg->message_type = message_type;
-    if (!wd_tcp_frame_header_encode(msg->bytes.data(), message_type, wire_payload_size))
+    if (!wd_tcp_frame_header_encode(msg->bytes.data(), message_type, wire_payload_size)) [[unlikely]]
     {
         delete msg;
         return nullptr;
@@ -787,7 +781,7 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
     }
 
     uint32_t wire_payload_size = 0;
-    if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size))
+    if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size)) [[unlikely]]
     {
         sender->failed++;
         return ClientAsyncTcpSendResult::Failed;
@@ -814,8 +808,8 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
         return ClientAsyncTcpSendResult::Backpressure;
     }
 
-    Message* msg = create_message(fd, message_type, payload, payload_size);
-    if (!msg)
+    Message* msg = create_validated_message(fd, message_type, payload, wire_payload_size);
+    if (!msg) [[unlikely]]
     {
         sender->failed++;
         return ClientAsyncTcpSendResult::Failed;

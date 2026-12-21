@@ -1,6 +1,7 @@
 #include "wd_async_tcp.h"
 
 #include "waydisplay/wd_async_tcp_policy.h"
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_io_uring.h"
@@ -387,17 +388,12 @@ static bool wd_async_tcp_try_start_head(struct wd_async_tcp_sender* sender, stru
     return true;
 }
 
-static struct wd_async_tcp_message* wd_async_tcp_message_create(int fd, uint16_t message_type, const void* payload, uint32_t payload_size,
-                                                                wd_async_tcp_complete_fn complete, void* user_data) {
-    uint32_t wire_payload_size = 0;
-    if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size))
-    {
-        return NULL;
-    }
-
+static struct wd_async_tcp_message* wd_async_tcp_message_create_validated(int fd, uint16_t message_type, const void* payload,
+                                                                          uint32_t wire_payload_size, wd_async_tcp_complete_fn complete,
+                                                                          void* user_data) {
     const size_t                 total_size = WD_TCP_HEADER_WIRE_SIZE + (size_t)wire_payload_size;
     struct wd_async_tcp_message* msg        = calloc(1, sizeof(*msg) + total_size);
-    if (!msg)
+    if (WD_UNLIKELY(!msg))
     {
         return NULL;
     }
@@ -408,7 +404,7 @@ static struct wd_async_tcp_message* wd_async_tcp_message_create(int fd, uint16_t
     msg->inline_size  = total_size;
     msg->complete     = complete;
     msg->user_data    = user_data;
-    if (!wd_tcp_frame_header_encode(msg->bytes, message_type, wire_payload_size))
+    if (WD_UNLIKELY(!wd_tcp_frame_header_encode(msg->bytes, message_type, wire_payload_size)))
     {
         wd_async_tcp_message_destroy(msg);
         return NULL;
@@ -434,7 +430,7 @@ struct wd_async_tcp_message* wd_async_tcp_prepare_message(uint16_t message_type,
     }
     const size_t                 total_size = (size_t)total_size64;
     struct wd_async_tcp_message* msg        = calloc(1, sizeof(*msg) + total_size);
-    if (!msg)
+    if (WD_UNLIKELY(!msg))
     {
         return NULL;
     }
@@ -782,7 +778,7 @@ static bool wd_async_tcp_sender_bind_socket(struct wd_async_tcp_sender* sender, 
     {
         return false;
     }
-    if (wd_socket_pin_matches(&sender->socket_pin, fd))
+    if (WD_LIKELY(wd_socket_pin_matches(&sender->socket_pin, fd)))
     {
         return true;
     }
@@ -808,7 +804,7 @@ bool wd_async_tcp_send_message_ex(struct wd_async_tcp_sender* sender, int fd, ui
     }
 
     uint32_t wire_payload_size = 0;
-    if (!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size))
+    if (WD_UNLIKELY(!wd_protocol_payload_wire_size(message_type, payload, payload_size, &wire_payload_size)))
     {
         sender->failed++;
         return false;
@@ -822,8 +818,8 @@ bool wd_async_tcp_send_message_ex(struct wd_async_tcp_sender* sender, int fd, ui
         return false;
     }
 
-    struct wd_async_tcp_message* msg = wd_async_tcp_message_create(fd, message_type, payload, payload_size, complete, user_data);
-    if (!msg)
+    struct wd_async_tcp_message* msg = wd_async_tcp_message_create_validated(fd, message_type, payload, wire_payload_size, complete, user_data);
+    if (WD_UNLIKELY(!msg))
     {
         sender->failed++;
         return false;

@@ -1,5 +1,6 @@
 #include "wd_frame_pacing.h"
 
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_time.h"
 
@@ -72,7 +73,7 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
     }
 
     const uint64_t interval_ns = wd_frame_interval_ns(capture_fps);
-    if (state->last_admitted_ns == 0)
+    if (WD_UNLIKELY(state->last_admitted_ns == 0))
     {
         state->capture_fps      = capture_fps;
         state->last_admitted_ns = now_ns != 0 ? now_ns : 1u;
@@ -80,7 +81,7 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
         return true;
     }
 
-    if (state->capture_fps != capture_fps)
+    if (WD_UNLIKELY(state->capture_fps != capture_fps))
     {
         state->capture_fps      = capture_fps;
         state->next_deadline_ns = UINT64_MAX - state->last_admitted_ns < interval_ns ? UINT64_MAX : state->last_admitted_ns + interval_ns;

@@ -51,7 +51,7 @@ extern "C" {
 #define WD_DISPLAY_WIDTH  800u
 #define WD_DISPLAY_HEIGHT 600u
 
-/* Protocol v2 uses 16-bit base-tile IDs and counts. Keep the advertised
+/* Protocol v3 uses 16-bit base-tile IDs and counts. Keep the advertised
  * render surface within a documented 4K-class envelope that is safely
  * representable by the fixed 16x16 base grid. */
 #define WD_MAX_RENDER_WIDTH  4096u
@@ -83,11 +83,11 @@ extern "C" {
 #define WD_BYTES_PER_PIXEL 4u
 
 /* Core network defaults and hard limits.
- * The TCP port is CLI-overridable.  Timeouts bound handshake/send operations;
+ * Server UDP follows TCP unless overridden.  Timeouts bound handshake/send operations;
  * payload and socket-buffer sizes cap memory and datagram behavior.  Probe
  * target/duration control how much traffic is spent estimating link capacity. */
 #define WD_DEFAULT_TCP_PORT                      5000u
-#define WD_CLIENT_DEFAULT_UDP_PORT               6000u
+#define WD_CLIENT_DEFAULT_UDP_PORT               WD_DEFAULT_TCP_PORT
 #define WD_TCP_HANDSHAKE_TIMEOUT_MS              3000L
 #define WD_TCP_NEGOTIATION_TIMEOUT_MS            15000L
 #define WD_TCP_NEGOTIATION_POLL_SLICE_MS         100u
@@ -278,7 +278,12 @@ extern "C" {
  * server sees runtime pressure.  Shorter intervals react faster but increase
  * wakeups and control traffic. */
 #define WD_STATS_SAMPLE_INTERVAL_NS           WD_NSEC_PER_SEC
+/* Shorten only log aggregation. Health checks and feedback keep their regular cadence. */
+#ifdef WD_REGRESSION_TELEMETRY
+#define WD_STATS_LOG_INTERVAL_NS              (2ull * WD_STATS_SAMPLE_INTERVAL_NS)
+#else
 #define WD_STATS_LOG_INTERVAL_NS              (60ull * WD_STATS_SAMPLE_INTERVAL_NS)
+#endif
 #define WD_LOG_RATE_LIMIT_INTERVAL_NS         WD_STATS_SAMPLE_INTERVAL_NS
 #define WD_SERVER_STATS_HEALTH_INTERVAL_NS    WD_STATS_SAMPLE_INTERVAL_NS
 #define WD_CLIENT_STATS_FEEDBACK_INTERVAL_NS  WD_STATS_SAMPLE_INTERVAL_NS
@@ -333,6 +338,7 @@ extern "C" {
 #define WD_LINK_LARGE_SUMMARY_REPAIR_PERCENT        25u
 #define WD_LINK_LARGE_SUMMARY_REPAIR_LOSS_SIGNAL_NS 2000000000ull
 #define WD_LINK_LARGE_SUMMARY_REPAIR_COOLDOWN_NS    WD_NSEC_PER_SEC
+#define WD_CLIENT_REPAIR_RETRY_MAX_NS              (8ull * WD_NSEC_PER_SEC)
 #define WD_CLIENT_REPAIR_PRESSURE_PERCENT           25u
 #define WD_CLIENT_REPAIR_PRESSURE_MAX_QUEUE_TILES   2048u
 
@@ -440,6 +446,16 @@ extern "C" {
 #define WD_VIDEO_SCALER_USE_FAST_BILINEAR        1
 #define WD_CLIENT_VIDEO_DECODER_THREADS          1u
 
+/* Automatic codec selection. Bandwidth thresholds are in hundredths of
+ * a bit per pixel. CPU thresholds use the logical CPU buckets in the hello. */
+#define WD_VIDEO_TIGHT_BPP_X100          8u
+#define WD_VIDEO_AMPLE_BPP_X100          20u
+#define WD_VIDEO_HEAVY_PIXELS_PER_SECOND (1920ull * 1080ull * 30ull)
+#define WD_VIDEO_HEVC_ENCODE_CPUS        4u
+#define WD_VIDEO_HEVC_DECODE_CPUS        2u
+#define WD_VIDEO_HEVC_HEAVY_ENCODE_CPUS  8u
+#define WD_VIDEO_HEVC_HEAVY_DECODE_CPUS  4u
+
 /* Client request defaults and top-level stream budgets.
  * FPS and adaptive UDP rate bounds constrain client requests.  Throughput safety
  * reserves link headroom.  Video bitrate 0 selects the default encoder target.
@@ -490,7 +506,7 @@ extern "C" {
 
 /* Stream workers, compression, and automatic video entry.
  * Thread/result limits bound CPU and queue fan-out.  Compression requires both
- * absolute and percentage savings.  The tile advisor samples entropy and
+ * absolute and percentage savings.  The base tile advisor samples entropy and
  * bypasses repeatedly poor candidates.  Automatic video entry combines dirty
  * coverage, sustained change, wire pressure, and FPS pressure. */
 #define WD_STREAM_ENCODER_MAX_THREADS                  4u
@@ -500,11 +516,6 @@ extern "C" {
 #define WD_STREAM_DIRTY_REGION_STARVATION_NS           (100ull * WD_NSEC_PER_MSEC)
 #define WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_BYTES   64u
 #define WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT 3u
-#define WD_STREAM_TILE_PREDICTOR_MIN_SAMPLES           4u
-#define WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT   125u
-#define WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL        8u
-#define WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR    1u
-#define WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR      4u
 #define WD_STREAM_VIDEO_CLIENT_FAILURE_SECONDS         4u
 #define WD_STREAM_VIDEO_RECOVERY_TIMEOUT_SECONDS       4u
 #define WD_STREAM_VIDEO_RECOVERY_MAX_ATTEMPTS          3u
@@ -579,6 +590,10 @@ extern "C" {
 #define WD_CLIENT_DEFAULT_SESSION_FPS              WD_DEFAULT_SESSION_FPS
 #define WD_CLIENT_RESIZE_DEBOUNCE_NS               150000000ull
 #define WD_CLIENT_FRAME_DELAY_MS                   8
+/* The receive pass never waits for more packets. SDL can group a fresh
+ * noninteractive burst across passes, measured from the first completion. */
+#define WD_CLIENT_TILE_WAKE_MAX_NS                 (500ull * WD_NSEC_PER_USEC)
+#define WD_CLIENT_TILE_BURST_NS                    WD_NSEC_PER_MSEC
 #define WD_CLIENT_AUDIO_VIDEO_STARTUP_HOLD_MAX_MS  1000u
 #define WD_CLIENT_AUDIO_VIDEO_PLAYING_HOLD_MAX_MS  2000u
 #define WD_CLIENT_DIRTY_RECT_FULL_UPLOAD_THRESHOLD 256u
@@ -861,9 +876,6 @@ WD_CONFIG_STATIC_ASSERT(WD_MAX_RENDER_BASE_TILES > 0u && WD_MAX_RENDER_BASE_TILE
 WD_CONFIG_STATIC_ASSERT(WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT > 0u && WD_TILE_ADVISOR_MAX_UNIQUE_DENOMINATOR > 0u &&
                             WD_TILE_ADVISOR_REPEATED_DELTA_DIVISOR > 0u && WD_TILE_ADVISOR_BYPASS_PROBE_INTERVAL > 0u,
                         "tile advisor sample counts and divisors must be nonzero");
-WD_CONFIG_STATIC_ASSERT(WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR > 0u && WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR > 0u &&
-                            WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR <= WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR,
-                        "tile predictor EWMA weights must form a bounded nonzero ratio");
 WD_CONFIG_STATIC_ASSERT(WD_WIRE_TILE_MAX_WIDTH % WD_BASE_TILE_WIDTH == 0u && WD_WIRE_TILE_MAX_HEIGHT % WD_BASE_TILE_HEIGHT == 0u,
                         "wire tile dimensions must align to the base grid");
 WD_CONFIG_STATIC_ASSERT(WD_DISPLAY_WIDTH <= WD_MAX_RENDER_WIDTH && WD_DISPLAY_HEIGHT <= WD_MAX_RENDER_HEIGHT,

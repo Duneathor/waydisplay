@@ -55,8 +55,8 @@ void wd_net_listener_close(struct wd_net_listener* listener) {
     wd_net_listener_init(listener);
 }
 
-bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_tcp_port, const struct in_addr* bind_address,
-                          enum wd_net_listener_stage* failed_stage, int* error_code) {
+bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_tcp_port, uint16_t requested_udp_port,
+                          const struct in_addr* bind_address, enum wd_net_listener_stage* failed_stage, int* error_code) {
     if (!listener)
     {
         if (failed_stage)
@@ -154,7 +154,7 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
     memset(&udp_address, 0, sizeof(udp_address));
     udp_address.sin_family = AF_INET;
     udp_address.sin_addr   = selected_address;
-    udp_address.sin_port   = htons(0);
+    udp_address.sin_port   = htons(requested_udp_port);
 
     if (bind(listener->udp_fd, (struct sockaddr*)&udp_address, sizeof(udp_address)) < 0)
     {

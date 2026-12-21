@@ -9,6 +9,12 @@
 extern "C" {
 #endif
 
+/* Tile encoders run outside the network lock. Their results belong to the
+ * epoch that submitted them, even when a keyframe commits in the meantime. */
+static inline bool wd_tile_batch_can_commit(uint64_t source_epoch, uint64_t current_epoch, bool video_owns_display) {
+    return !video_owns_display && source_epoch == current_epoch;
+}
+
 struct wd_video_entry_plan {
     uint64_t source_content_epoch;
     uint64_t frame_content_epoch;

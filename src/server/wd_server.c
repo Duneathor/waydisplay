@@ -1,3 +1,4 @@
+#include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
@@ -212,6 +213,11 @@ static bool launch_startup_command(struct wd_server* server) {
 }
 
 static void server_process_pending_launch(struct wd_server* server) {
+    /* The flag only skips idle ticks. Validate session and command together under the lock. */
+    if (!atomic_load_explicit(&server->net.launch_command_pending, memory_order_acquire))
+    {
+        return;
+    }
     char command[WD_LAUNCH_COMMAND_MAX_BYTES];
     bool pending = false;
     pthread_mutex_lock(&server->net.lock);
@@ -253,6 +259,9 @@ static void server_process_pending_display_resize(struct wd_server* server) {
     }
 
     struct wd_net_state* net = &server->net;
+
+    if (!atomic_load_explicit(&net->display_resize_pending, memory_order_acquire))
+        return;
 
     pthread_mutex_lock(&net->lock);
     if (!net->display_resize_pending)
@@ -618,6 +627,7 @@ static int server_frame_timer(void* data) {
         return 0;
     }
 
+    wd_trace_span(WD_TRACE_TIMER_LATE, server->frame_timer_deadline_ns, wd_now_ns());
     server->frame_timer_deadline_ns = 0;
     server_reap_startup_process(server);
     server_reap_launched_processes(server);
@@ -1272,9 +1282,7 @@ bool wd_server_request_display_size(struct wd_server* server, uint32_t width, ui
 }
 
 struct wd_resize_allocations {
-    uint32_t*             framebuffer_xrgb8888;
-    uint32_t*             framebuffer_readback_xrgb8888;
-    uint32_t*             framebuffer_shadow_xrgb8888;
+    struct wd_framebuffers frames;
     struct wd_tile_state* tiles;
     bool*                 damage_tiles;
     uint16_t*             dirty_regions;
@@ -1298,9 +1306,7 @@ static void wd_resize_allocations_free(struct wd_resize_allocations* allocs) {
         return;
     }
 
-    free(allocs->framebuffer_xrgb8888);
-    free(allocs->framebuffer_readback_xrgb8888);
-    free(allocs->framebuffer_shadow_xrgb8888);
+    wd_framebuffers_release(&allocs->frames);
     free(allocs->tiles);
     free(allocs->damage_tiles);
     free(allocs->dirty_regions);
@@ -1327,9 +1333,10 @@ static bool wd_resize_allocations_prepare(struct wd_resize_allocations* allocs, 
 
     memset(allocs, 0, sizeof(*allocs));
 
-    allocs->framebuffer_xrgb8888            = calloc(geometry->framebuffer_pixels, sizeof(*allocs->framebuffer_xrgb8888));
-    allocs->framebuffer_readback_xrgb8888   = calloc(geometry->framebuffer_pixels, sizeof(*allocs->framebuffer_readback_xrgb8888));
-    allocs->framebuffer_shadow_xrgb8888     = calloc(geometry->framebuffer_pixels, sizeof(*allocs->framebuffer_shadow_xrgb8888));
+    if (!wd_framebuffers_create(&allocs->frames, geometry->framebuffer_pixels))
+    {
+        return false;
+    }
     allocs->tiles                           = calloc(geometry->total_tiles, sizeof(*allocs->tiles));
     allocs->damage_tiles                    = calloc(geometry->total_base_tiles, sizeof(*allocs->damage_tiles));
     allocs->dirty_regions                   = calloc(geometry->total_tiles, sizeof(*allocs->dirty_regions));
@@ -1346,7 +1353,7 @@ static bool wd_resize_allocations_prepare(struct wd_resize_allocations* allocs, 
     allocs->summary_dirty_tiles             = calloc(geometry->total_tiles, sizeof(*allocs->summary_dirty_tiles));
     allocs->summary_dirty_queue             = calloc(geometry->total_tiles, sizeof(*allocs->summary_dirty_queue));
 
-    if (!allocs->framebuffer_xrgb8888 || !allocs->framebuffer_readback_xrgb8888 || !allocs->framebuffer_shadow_xrgb8888 || !allocs->tiles ||
+    if (!allocs->tiles ||
         !allocs->damage_tiles || !allocs->dirty_regions || !allocs->dirty_region_queued || !allocs->dirty_region_enqueued_ns ||
         !allocs->dirty_epochs || !allocs->dirty_queue || !allocs->dirty_queued || !allocs->dirty_queue_enqueued_ns ||
         !allocs->retransmit_queue || !allocs->retransmit_queued || !allocs->retransmit_queue_enqueued_ns ||
@@ -1487,9 +1494,7 @@ bool wd_server_apply_display_size(struct wd_server* server, uint32_t width, uint
 
     wd_stream_wait_for_encoder_idle_locked(server);
 
-    uint32_t* old_framebuffer          = server->framebuffer_xrgb8888;
-    uint32_t* old_framebuffer_readback = server->framebuffer_readback_xrgb8888;
-    uint32_t* old_framebuffer_shadow   = server->framebuffer_shadow_xrgb8888;
+    struct wd_framebuffers old_frames = server->frames;
     wd_server_free_resize_stream_state(server);
 
     /*
@@ -1498,9 +1503,7 @@ bool wd_server_apply_display_size(struct wd_server* server, uint32_t width, uint
      * configuration or the complete new one, never a mixed pair.
      */
     wd_server_apply_geometry_snapshot(server, &next_geometry);
-    server->framebuffer_xrgb8888                = next_allocs.framebuffer_xrgb8888;
-    server->framebuffer_readback_xrgb8888       = next_allocs.framebuffer_readback_xrgb8888;
-    server->framebuffer_shadow_xrgb8888         = next_allocs.framebuffer_shadow_xrgb8888;
+    server->frames                              = next_allocs.frames;
     server->framebuffer_shadow_valid            = false;
     server->net.tiles                           = next_allocs.tiles;
     server->damage_tiles                        = next_allocs.damage_tiles;
@@ -1518,10 +1521,6 @@ bool wd_server_apply_display_size(struct wd_server* server, uint32_t width, uint
     server->net.summary_dirty_tiles             = next_allocs.summary_dirty_tiles;
     server->net.summary_dirty_queue             = next_allocs.summary_dirty_queue;
     memset(&next_allocs, 0, sizeof(next_allocs));
-
-    free(old_framebuffer);
-    free(old_framebuffer_readback);
-    free(old_framebuffer_shadow);
 
     server->framebuffer_generation++;
     if (server->framebuffer_generation == 0)
@@ -1551,6 +1550,10 @@ bool wd_server_apply_display_size(struct wd_server* server, uint32_t width, uint
     server->framebuffer_shadow_valid = false;
 
     pthread_mutex_unlock(&server->net.lock);
+
+    /* Encoder readers have drained and the old set is detached. Keep the
+     * page table teardown outside the stream lock. */
+    wd_framebuffers_release(&old_frames);
 
     /*
      * Reconfigure mapped views only after the stream/framebuffer state has
@@ -1650,25 +1653,12 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
         server->output_scale = WD_SERVER_DEFAULT_OUTPUT_SCALE;
     }
 
-    server->framebuffer_xrgb8888          = calloc(server->framebuffer_pixels, sizeof(uint32_t));
-    server->framebuffer_readback_xrgb8888 = calloc(server->framebuffer_pixels, sizeof(uint32_t));
-    server->framebuffer_shadow_xrgb8888   = calloc(server->framebuffer_pixels, sizeof(uint32_t));
-    if (server->framebuffer_xrgb8888 && server->framebuffer_readback_xrgb8888 && server->framebuffer_shadow_xrgb8888)
+    if (!wd_framebuffers_create(&server->frames, server->framebuffer_pixels))
     {
-        server->framebuffer_generation   = 1;
-        server->framebuffer_shadow_valid = false;
-    }
-
-    if (!server->framebuffer_xrgb8888 || !server->framebuffer_readback_xrgb8888 || !server->framebuffer_shadow_xrgb8888)
-    {
-        free(server->framebuffer_xrgb8888);
-        server->framebuffer_xrgb8888 = NULL;
-        free(server->framebuffer_readback_xrgb8888);
-        server->framebuffer_readback_xrgb8888 = NULL;
-        free(server->framebuffer_shadow_xrgb8888);
-        server->framebuffer_shadow_xrgb8888 = NULL;
         return false;
     }
+    server->framebuffer_generation   = 1;
+    server->framebuffer_shadow_valid = false;
 
     /* Resolve the actual renderer before creating the encoder or starting any
      * worker that probes VAAPI. Explicit video encoder choices remain independent. */
@@ -1682,7 +1672,7 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
                 config->video_encoder_backend && config->video_encoder_backend[0] ? config->video_encoder_backend : "auto",
                 server->video_encoder_backend);
 
-    if (!wd_net_init(server, config->tcp_port, config->listen_address, config->security_policy))
+    if (!wd_net_init(server, config->tcp_port, config->udp_port, config->listen_address, config->security_policy))
     {
         return false;
     }
@@ -1918,13 +1908,8 @@ static void wd_server_destroy(struct wd_server* server) {
         server->scene_layout  = NULL;
     }
 
-    free(server->framebuffer_xrgb8888);
-    server->framebuffer_xrgb8888 = NULL;
-    free(server->framebuffer_readback_xrgb8888);
-    server->framebuffer_readback_xrgb8888 = NULL;
-    free(server->framebuffer_shadow_xrgb8888);
-    server->framebuffer_shadow_xrgb8888 = NULL;
-    server->framebuffer_shadow_valid    = false;
+    wd_framebuffers_release(&server->frames);
+    server->framebuffer_shadow_valid = false;
 }
 
 static void server_request_network_stop(struct wd_server* server) {

@@ -9,7 +9,20 @@
 namespace waydisplay {
 namespace {
 
-void reset_pending_content_locked(ClientState& state, enum wd_client_content_owner owner) {
+void reset_pending_content_locked(ClientState& state, uint64_t content_epoch, enum wd_client_content_owner owner) {
+    // Never relabel a previous epoch's missing tiles with the new epoch.
+    state.retx_content_epoch = content_epoch;
+    state.retx_queue.clear();
+    state.pending_repair_present.store(false, std::memory_order_release);
+    std::fill(state.retx_retry_shift.begin(), state.retx_retry_shift.end(), 0);
+    state.retx_summary_due_queue.clear();
+    for (auto* generations : {&state.retx_queued_generation, &state.retx_last_requested_generation,
+                              &state.retx_inflight_generation, &state.retx_summary_pending_generation})
+    {
+        std::fill(generations->begin(), generations->end(), 0);
+    }
+    state.summary_large_repair_not_before_ns = 0;
+    state.summary_repair_loss_signal_until_ns.store(0, std::memory_order_relaxed);
     state.pending_dirty_tiles.clear();
     state.pending_dirty_rect_count.store(0, std::memory_order_release);
     std::fill(state.pending_present_generation.begin(), state.pending_present_generation.end(), 0);
@@ -55,8 +68,8 @@ ClientContentEpochDecision client_accept_content_epoch(ClientState& state, uint6
     }
 
     {
-        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex);
-        reset_pending_content_locked(state, owner);
+        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex, state.retx_mutex);
+        reset_pending_content_locked(state, content_epoch, owner);
     }
     reset_present_telemetry(state);
     const uint64_t                     previous_epoch = state.remote_content_epoch;
@@ -88,8 +101,8 @@ bool client_reset_content_epoch(ClientState& state, uint64_t content_epoch, enum
     state.stats.tile_content_epoch_presented.store(0, std::memory_order_relaxed);
     state.stats.video_content_epoch_presented.store(0, std::memory_order_relaxed);
     {
-        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex);
-        reset_pending_content_locked(state, owner);
+        std::scoped_lock dirty_generation_video_lock(state.dirty_rect_mutex, state.generation_mutex, state.video_frame_mutex, state.retx_mutex);
+        reset_pending_content_locked(state, content_epoch, owner);
     }
     reset_present_telemetry(state);
     state.remote_content_epoch = content_epoch;

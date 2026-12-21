@@ -14,14 +14,14 @@ Save the individual outcomes. Driver discovery can complete even when no codec i
 
 ## Compare steady-state runs
 
-Use a viewer display large enough for the requested window. The following Bash commands start separate runs with identical workload, timing and requested output. Run each on a fresh results path. Preserve failures and continue with the remaining supported cases.
+Use a viewer display large enough for the requested window. Keep the tile transport consistent across hardware comparisons. The commands below explicitly require UDP so a fallback cannot change the link estimate between runs. For a TCP-only environment, change the shared option to `--tile-transport tcp` and use separate baselines. The following Bash commands start separate runs with identical workload, timing and requested output. Run each on a fresh results path. Preserve failures and continue with the remaining supported cases.
 
 ```bash
 run_live() {
     local case_name=$1
     shift
     python3 tools/performance/live_runner.py \
-        --workload bench-secure/waydisplay_perf_live_workload \
+        --tile-transport udp --workload bench-secure/waydisplay_perf_live_workload \
         --display-size 1920x1022 --session-fps 60 --warmup 5 --duration 130 --repeats 3 \
         --out "results/$case_name" "$@"
 }

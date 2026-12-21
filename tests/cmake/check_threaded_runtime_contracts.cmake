@@ -22,7 +22,7 @@ endif()
 require_absent("${wake_function}" "pthread_mutex_lock" "eventfd wake path must remain lock-free")
 
 read_source("src/server/wd_stream_video.c" video_source)
-require_absent("${video_source}" "memcpy(worker->pending_job.pixels, server->framebuffer_xrgb8888"
+require_absent("${video_source}" "memcpy(worker->pending_job.cpu.pixels, server->frames.live.pixels"
                "video publication must not copy the framebuffer while net.lock is held")
 require_absent("${video_source}" "net->video_tx && wd_video_encoder_available(net->video_encoder)"
                "video snapshot admission must use negotiated/worker state rather than racing encoder capability caches")
@@ -34,11 +34,11 @@ if(cpu_capture_mailbox EQUAL -1)
 endif()
 
 read_source("src/server/wd_readback.c" readback_source)
-require_absent("${readback_source}" ".data   = server->framebuffer_xrgb8888"
+require_absent("${readback_source}" ".data   = server->frames.live.pixels"
                "wlroots texture reads must target transactional scratch storage")
 string(FIND "${readback_source}" "if (built_state && result != WD_RENDER_RESULT_ERROR)" capture_commit_gate)
 string(FIND "${readback_source}"
-       "memcpy(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888, server->framebuffer_bytes)"
+       "memcpy(server->frames.live.pixels, server->frames.readback.pixels, server->framebuffer_bytes)"
        capture_publish)
 if(capture_commit_gate EQUAL -1 OR capture_publish EQUAL -1 OR capture_publish LESS capture_commit_gate)
     message(FATAL_ERROR "CPU readback must publish scratch storage only after successful output commit")

@@ -18,7 +18,9 @@ Run `waydisplay-security set-password` to set or change the WayDisplay password.
 
 Follow the [secure connection example](../../README.md#connect-securely). Copy the fingerprint from the server terminal or get it through a separate trusted channel. Save it with `waydisplay-security trust` for the exact server IPv4 address and TCP port you will use, then start both programs with `--security full`.
 
-For a port other than 5000, set `--tcp-port` on the server, use that port in the trust command, and give it after the address in the client command. [Port examples](../command-line.md#addresses-and-ports)
+For a TCP listener other than 5000, set `--tcp-port` on the server, use that TCP port in the trust command and give it after the address in the Linux client command. Changing the server UDP source or viewer UDP destination requires no new pin. For a forwarded connection use the viewer's local TCP endpoint and the verified fingerprint of the remote WayDisplay server. [Port examples](../command-line.md#addresses-and-ports)
+
+In the [Windows connection dialog](../../packaging/windows/README.md), select **Full (encrypted)** and paste the verified fingerprint. The portable viewer keeps it in memory for the current process. The Linux trust-store commands below apply to Linux clients.
 
 ## Fix common errors
 

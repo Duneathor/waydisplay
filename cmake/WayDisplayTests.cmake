@@ -5,8 +5,17 @@
 if(WAYDISPLAY_BUILD_TESTS)
     include(CTest)
     enable_testing()
+    if(WAYDISPLAY_ENABLE_LOCK_TRACING)
+        add_executable(waydisplay_test_lock_trace tests/performance/test_lock_trace.c)
+        target_link_libraries(waydisplay_test_lock_trace PRIVATE waydisplay_common Threads::Threads)
+        waydisplay_apply_common_warnings(waydisplay_test_lock_trace)
+        waydisplay_trace_locks(waydisplay_test_lock_trace)
+        add_test(NAME waydisplay.lock_trace COMMAND waydisplay_test_lock_trace)
+        set_tests_properties(waydisplay.lock_trace PROPERTIES TIMEOUT 10 LABELS "unit;performance"
+            PASS_REGULAR_EXPRESSION "name=network kind=wait n=1 try_busy=1 .*p99_ns=[0-9]+ .*site=0x[1-9a-f]")
+    endif()
     if(WAYDISPLAY_INSTRUMENT_IO_URING)
-        add_executable(waydisplay_test_uring_perf tests/test_uring_perf.c)
+        add_executable(waydisplay_test_uring_perf tests/performance/test_uring_perf.c)
         target_link_libraries(waydisplay_test_uring_perf PRIVATE waydisplay_common)
         waydisplay_apply_common_warnings(waydisplay_test_uring_perf)
         add_test(NAME waydisplay.performance_uring_counters COMMAND waydisplay_test_uring_perf)
@@ -194,19 +203,21 @@ if(WAYDISPLAY_BUILD_TESTS)
         TIMEOUT 10
     )
 
-    add_test(
-        NAME waydisplay.cmake_build_profiles
-        COMMAND ${CMAKE_COMMAND}
-            -DWAYDISPLAY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-            -DWAYDISPLAY_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/build-profile-contract
-            -DWAYDISPLAY_C_COMPILER=${CMAKE_C_COMPILER}
-            -DWAYDISPLAY_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_build_profiles.cmake
-    )
-    set_tests_properties(waydisplay.cmake_build_profiles PROPERTIES
-        TIMEOUT 120
-        LABELS "unit;cmake;build"
-    )
+    if(NOT WAYDISPLAY_BUILD_FUZZERS)
+        add_test(
+            NAME waydisplay.cmake_build_profiles
+            COMMAND ${CMAKE_COMMAND}
+                -DWAYDISPLAY_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                -DWAYDISPLAY_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/build-profile-contract
+                -DWAYDISPLAY_C_COMPILER=${CMAKE_C_COMPILER}
+                -DWAYDISPLAY_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_build_profiles.cmake
+        )
+        set_tests_properties(waydisplay.cmake_build_profiles PROPERTIES
+            TIMEOUT 120
+            LABELS "unit;cmake;build"
+        )
+    endif()
 
     add_test(
         NAME waydisplay.log_naming_contract
@@ -337,15 +348,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.vaapi_drm_prime_diagnostic_policy
         TARGET waydisplay_test_vaapi_drm_prime_diagnostic_policy
-        SOURCES tests/test_vaapi_drm_prime_diagnostic_policy.cpp
-        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/tests
+        SOURCES tests/vaapi/test_vaapi_drm_prime_diagnostic_policy.cpp
         LABELS "unit;video;vaapi;drm-prime"
     )
 
     waydisplay_add_test(
         NAME waydisplay.video_gpu_capture_policy
         TARGET waydisplay_test_video_gpu_capture_policy
-        SOURCES tests/test_video_gpu_capture_policy.c
+        SOURCES tests/video/test_video_gpu_capture_policy.c
         LIBRARIES waydisplay_common
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;server;video;vaapi;ownership"
@@ -354,7 +364,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_gpu_capture_runtime_policy
         TARGET waydisplay_test_video_gpu_capture_runtime_policy
-        SOURCES tests/test_video_gpu_capture_runtime_policy.c
+        SOURCES tests/video/test_video_gpu_capture_runtime_policy.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;server;video;vaapi;recovery"
     )
@@ -362,7 +372,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_output_policy
         TARGET waydisplay_test_video_output_policy
-        SOURCES tests/test_video_output_policy.cpp
+        SOURCES tests/video/test_video_output_policy.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;video;render"
     )
@@ -370,7 +380,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tile_present_queue
         TARGET waydisplay_test_tile_present_queue
-        SOURCES tests/test_tile_present_queue.cpp src/client/tile_present_queue.cpp
+        SOURCES tests/render/test_tile_present_queue.cpp src/client/tile_present_queue.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;client;tiles;render;ownership"
     )
@@ -378,14 +388,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tile_recovery_image
         TARGET waydisplay_test_tile_recovery_image
-        SOURCES tests/test_tile_recovery_image.cpp
+        SOURCES tests/tiles/test_tile_recovery_image.cpp
         LIBRARIES waydisplay_client_runtime
+        LABELS "tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.tile_upload_epoch
         TARGET waydisplay_test_tile_upload_epoch
-        SOURCES tests/test_tile_upload_epoch.cpp src/client/stream_ownership.c
+        SOURCES tests/render/test_tile_upload_epoch.cpp src/client/stream_ownership.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;regression;client;tiles;render;ownership"
     )
@@ -394,7 +405,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.tile_bootstrap_present_component
         TARGET waydisplay_test_tile_bootstrap_present_component
         SOURCES
-            tests/test_tile_bootstrap_present_component.cpp
+            tests/render/test_tile_bootstrap_present_component.cpp
             src/client/tile_present_queue.cpp
             src/client/stream_ownership.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -404,7 +415,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.remote_tile_present_policy
         TARGET waydisplay_test_remote_tile_present_policy
-        SOURCES tests/test_remote_tile_present_policy.cpp
+        SOURCES tests/render/test_remote_tile_present_policy.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;sdl;tiles;render"
     )
@@ -412,7 +423,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.sdl_direct_tile_regression
         TARGET waydisplay_test_sdl_direct_tile_regression
-        SOURCES tests/test_sdl_direct_tile_regression.cpp
+        SOURCES tests/render/test_sdl_direct_tile_regression.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "regression;client;sdl;tiles;render"
     )
@@ -420,7 +431,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.direct_tile_render_component
         TARGET waydisplay_test_direct_tile_render_component
-        SOURCES tests/test_direct_tile_render_component.cpp src/client/tile_present_queue.cpp
+        SOURCES tests/render/test_direct_tile_render_component.cpp src/client/tile_present_queue.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "component;client;sdl;tiles;render"
     )
@@ -428,7 +439,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.client_video_frame_storage
         TARGET waydisplay_test_client_video_frame_storage
-        SOURCES tests/test_client_video_frame_storage.cpp
+        SOURCES tests/video/test_client_video_frame_storage.cpp
         LIBRARIES waydisplay_common
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;client;video;ownership"
@@ -437,7 +448,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_encoder_frame_api
         TARGET waydisplay_test_video_encoder_frame_api
-        SOURCES tests/test_video_encoder_frame_api.c
+        SOURCES tests/video/test_video_encoder_frame_api.c
         LIBRARIES waydisplay_video_encoder
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;video;encoder;ownership"
@@ -446,14 +457,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.frame_storage
         TARGET waydisplay_test_frame_storage
-        SOURCES tests/test_frame_storage.c
+        SOURCES tests/common/test_frame_storage.c
         LIBRARIES waydisplay_common
-        LABELS "unit;video;ownership"
+        LABELS "unit;video;ownership;common"
     )
     waydisplay_add_test(
         NAME waydisplay.tcp_buffer_ownership
         TARGET waydisplay_test_tcp_buffer_ownership
-        SOURCES tests/test_tcp_buffer_ownership.cpp
+        SOURCES tests/network/test_tcp_buffer_ownership.cpp
         LIBRARIES waydisplay_common
         LABELS "unit;network;lifecycle;performance"
     )
@@ -461,7 +472,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tcp_transport
         TARGET waydisplay_test_tcp_transport
-        SOURCES tests/test_tcp_transport.c
+        SOURCES tests/network/test_tcp_transport.c
         LIBRARIES waydisplay_common
         LABELS "unit;network;transport;ownership"
         TIMEOUT 10
@@ -470,7 +481,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tcp_connect
         TARGET waydisplay_test_tcp_connect
-        SOURCES tests/test_tcp_connect.c
+        SOURCES tests/network/test_tcp_connect.c
         LIBRARIES waydisplay_common
         LABELS "unit;network;transport;admission"
         TIMEOUT 10
@@ -479,7 +490,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.connection_admission
         TARGET waydisplay_test_connection_admission
-        SOURCES tests/test_connection_admission.c
+        SOURCES tests/network/test_connection_admission.c
         LIBRARIES waydisplay_server_support waydisplay_server_runtime
         LABELS "unit;network;admission;lifecycle"
         TIMEOUT 10
@@ -488,15 +499,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.buffer_ownership
         TARGET waydisplay_test_buffer_ownership
-        SOURCES tests/test_buffer_ownership.cpp
+        SOURCES tests/common/test_buffer_ownership.cpp
         LIBRARIES waydisplay_common Threads::Threads
-        LABELS "unit;network;performance;threading"
+        LABELS "unit;network;performance;threading;common"
     )
 
     waydisplay_add_test(
         NAME waydisplay.client_receive_stats_batch
         TARGET waydisplay_test_client_receive_stats_batch
-        SOURCES tests/test_client_receive_stats_batch.cpp
+        SOURCES tests/network/test_client_receive_stats_batch.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;network;telemetry;performance"
     )
@@ -504,7 +515,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.hevc_annexb_repair
         TARGET waydisplay_test_hevc_annexb_repair
-        SOURCES tests/test_hevc_annexb_repair.c src/server/wd_hevc_annexb.c
+        SOURCES tests/video/test_hevc_annexb_repair.c src/server/wd_hevc_annexb.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;video;encoder;hevc"
     )
@@ -514,33 +525,33 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.log_compiled_out
         TARGET waydisplay_test_log_compiled_out
-        SOURCES tests/test_log_compiled_out.c tests/test_log_compiled_out.cpp
+        SOURCES tests/common/test_log_compiled_out.c tests/common/test_log_compiled_out.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
-        LABELS "unit;logging;build"
+        LABELS "unit;logging;build;common"
     )
 
     waydisplay_add_test(
         NAME waydisplay.log_runtime
         TARGET waydisplay_test_log_runtime
-        SOURCES tests/test_log_runtime.c src/common/wd_log.c
+        SOURCES tests/common/test_log_runtime.c src/common/wd_log.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
-        LABELS "unit;logging;cli"
+        LABELS "unit;logging;cli;common"
     )
 
     waydisplay_add_test(
         NAME waydisplay.xwayland_geometry
         TARGET waydisplay_test_xwayland_geometry
-        SOURCES tests/test_xwayland_geometry.c
+        SOURCES tests/compositor/test_xwayland_geometry.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "unit;xwayland;geometry"
+        LABELS "unit;xwayland;geometry;compositor"
     )
 
     waydisplay_add_test(
         NAME waydisplay.xwayland_lifecycle
         TARGET waydisplay_test_xwayland_lifecycle
-        SOURCES tests/test_xwayland_lifecycle.c
+        SOURCES tests/compositor/test_xwayland_lifecycle.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "unit;xwayland;lifecycle"
+        LABELS "unit;xwayland;lifecycle;compositor"
     )
 
     add_test(
@@ -557,7 +568,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.compositor_capture
         TARGET waydisplay_test_compositor_capture
-        SOURCES tests/test_compositor_capture.c
+        SOURCES tests/compositor/test_compositor_capture.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;compositor;capture;performance"
     )
@@ -565,7 +576,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_encode_pacing
         TARGET waydisplay_test_video_encode_pacing
-        SOURCES tests/test_video_encode_pacing.cpp
+        SOURCES tests/video/test_video_encode_pacing.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;video;av1;performance"
     )
@@ -573,15 +584,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.av1_tile_policy
         TARGET waydisplay_test_av1_tile_policy
-        SOURCES tests/test_av1_tiles.c
+        SOURCES tests/tiles/test_av1_tiles.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "unit;video;av1;performance"
+        LABELS "unit;video;av1;performance;tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.video_shadow_policy
         TARGET waydisplay_test_video_shadow_policy
-        SOURCES tests/test_video_shadow_policy.c
+        SOURCES tests/video/test_video_shadow_policy.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;video;tiles;recovery;performance"
     )
@@ -589,7 +600,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_capture_admission
         TARGET waydisplay_test_video_capture_admission
-        SOURCES tests/test_video_capture_admission.c src/server/wd_frame_pacing.c
+        SOURCES tests/video/test_video_capture_admission.c src/server/wd_frame_pacing.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;video;pacing;performance"
     )
@@ -597,7 +608,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_snapshot_admission
         TARGET waydisplay_test_video_snapshot_admission
-        SOURCES tests/test_video_snapshot_admission.c
+        SOURCES tests/video/test_video_snapshot_admission.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;video;pacing;telemetry"
     )
@@ -605,7 +616,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_observation
         TARGET waydisplay_test_video_observation
-        SOURCES tests/test_video_observation.c
+        SOURCES tests/video/test_video_observation.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;video;telemetry"
     )
@@ -613,15 +624,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_vaapi_quality_policy
         TARGET waydisplay_test_video_vaapi_quality_policy
-        SOURCES tests/test_video_vaapi_quality_policy.c
+        SOURCES tests/vaapi/test_video_vaapi_quality_policy.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
-        LABELS "unit;video;quality"
+        LABELS "unit;video;quality;vaapi"
     )
 
     waydisplay_add_test(
         NAME waydisplay.keyboard_state
         TARGET waydisplay_test_keyboard_state
-        SOURCES tests/test_keyboard_state.cpp
+        SOURCES tests/input/test_keyboard_state.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;input;server"
     )
@@ -630,7 +641,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.sdl_input
             TARGET waydisplay_test_sdl_input
-            SOURCES tests/test_sdl_input.cpp src/client/sdl_input.cpp
+            SOURCES tests/input/test_sdl_input.cpp src/client/sdl_input.cpp
             INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
             LIBRARIES PkgConfig::SDL3
             LABELS "unit;input;client;sdl"
@@ -640,7 +651,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             NAME waydisplay.sdl_direct_tile_upload_runtime
             TARGET waydisplay_test_sdl_direct_tile_upload_runtime
             SOURCES
-                tests/test_sdl_direct_tile_upload_runtime.cpp
+                tests/render/test_sdl_direct_tile_upload_runtime.cpp
                 src/client/sdl_direct_tile_upload.cpp
             INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
             LIBRARIES waydisplay_client_runtime PkgConfig::SDL3
@@ -652,7 +663,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.async_tcp_policy
         TARGET waydisplay_test_async_tcp_policy
-        SOURCES tests/test_async_tcp_policy.cpp
+        SOURCES tests/network/test_async_tcp_policy.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;network;threading"
     )
@@ -660,21 +671,22 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.cpp20_branch_hints
         TARGET waydisplay_test_cpp20_branch_hints
-        SOURCES tests/test_cpp20_branch_hints.cpp
-        LABELS "unit;build;cpp20"
+        SOURCES tests/common/test_cpp20_branch_hints.cpp
+        LABELS "unit;build;cpp20;common"
     )
 
     waydisplay_add_test(
         NAME waydisplay.client_config
         TARGET waydisplay_test_client_config
-        SOURCES tests/test_client_config.cpp
+        SOURCES tests/client/test_client_config.cpp
         LIBRARIES waydisplay_client_config
+        LABELS "client"
     )
 
     waydisplay_add_test(
         NAME waydisplay.client_cli
         TARGET waydisplay_test_client_cli
-        SOURCES tests/test_client_cli.cpp
+        SOURCES tests/client/test_client_cli.cpp
         LIBRARIES waydisplay_client_config
         LABELS "cli;client"
     )
@@ -682,14 +694,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.client_config_matrix
         TARGET waydisplay_test_client_config_matrix
-        SOURCES tests/test_client_config_matrix.cpp
+        SOURCES tests/client/test_client_config_matrix.cpp
         LIBRARIES waydisplay_client_config
+        LABELS "client"
     )
 
     waydisplay_add_test(
         NAME waydisplay.protocol_descriptor_matrix
         TARGET waydisplay_test_protocol_descriptor_matrix
-        SOURCES tests/test_protocol_descriptor_matrix.cpp
+        SOURCES tests/network/test_protocol_descriptor_matrix.cpp
         LIBRARIES waydisplay_common
         LABELS "unit;protocol;network"
     )
@@ -697,7 +710,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_adaptive_cadence
         TARGET waydisplay_test_video_adaptive_cadence
-        SOURCES tests/test_video_adaptive_cadence.cpp
+        SOURCES tests/video/test_video_adaptive_cadence.cpp
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;video;lifecycle"
@@ -708,7 +721,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_session_modes
         TARGET waydisplay_test_video_session_modes
-        SOURCES tests/test_video_session_modes.cpp
+        SOURCES tests/video/test_video_session_modes.cpp
         LIBRARIES waydisplay_server_runtime
         LABELS "unit;lifecycle;client;server;video"
     )
@@ -717,7 +730,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.video_control_unit
         TARGET waydisplay_test_video_control_unit
         SOURCES
-            tests/test_video_control_unit.cpp
+            tests/video/test_video_control_unit.cpp
             src/server/wd_video_transition.c
             src/client/video_decode_queue_policy.c
         INCLUDE_DIRECTORIES
@@ -730,7 +743,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_inplace_recovery
         TARGET waydisplay_test_video_inplace_recovery
-        SOURCES tests/test_video_inplace_recovery.cpp
+        SOURCES tests/video/test_video_inplace_recovery.cpp
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;video;lifecycle"
@@ -739,27 +752,27 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.planned_resize_resume
         TARGET waydisplay_test_planned_resize_resume
-        SOURCES tests/test_planned_resize_resume.cpp
+        SOURCES tests/session/test_planned_resize_resume.cpp
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "unit;video;lifecycle"
+        LABELS "unit;video;lifecycle;session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.resize_video_continuity
         TARGET waydisplay_test_resize_video_continuity
-        SOURCES tests/test_resize_video_continuity.cpp
+        SOURCES tests/session/test_resize_video_continuity.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "component;client;server;video;lifecycle"
+        LABELS "component;client;server;video;lifecycle;session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.video_feedback_protocol
         TARGET waydisplay_test_video_feedback_protocol
-        SOURCES tests/test_video_feedback_protocol.cpp
+        SOURCES tests/video/test_video_feedback_protocol.cpp
         LIBRARIES waydisplay_common
         LABELS "unit;protocol;video;network"
     )
@@ -767,7 +780,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_scrub_recovery
         TARGET waydisplay_test_video_scrub_recovery
-        SOURCES tests/test_video_scrub_recovery.cpp
+        SOURCES tests/video/test_video_scrub_recovery.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
@@ -778,14 +791,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_decode_overflow_recovery
         TARGET waydisplay_test_video_decode_overflow_recovery
-        SOURCES tests/test_video_decode_overflow_recovery.cpp
+        SOURCES tests/video/test_video_decode_overflow_recovery.cpp
         LIBRARIES waydisplay_client_runtime
+        LABELS "video"
     )
 
     waydisplay_add_test(
         NAME waydisplay.video_keyframe_recovery
         TARGET waydisplay_test_video_keyframe_recovery
-        SOURCES tests/test_video_keyframe_recovery.cpp
+        SOURCES tests/video/test_video_keyframe_recovery.cpp
         LIBRARIES waydisplay_client_runtime
         COMPILE_DEFINITIONS
             WAYDISPLAY_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
@@ -795,14 +809,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tile_protocol
         TARGET waydisplay_test_tile_protocol
-        SOURCES tests/test_tile_protocol.cpp
+        SOURCES tests/tiles/test_tile_protocol.cpp
         LIBRARIES waydisplay_common
+        LABELS "tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.selection_protocol
         TARGET waydisplay_test_selection_protocol
-        SOURCES tests/test_selection_protocol.cpp
+        SOURCES tests/clipboard/test_selection_protocol.cpp
         LIBRARIES waydisplay_common
         LABELS "clipboard;protocol"
     )
@@ -810,7 +825,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.selection_sync
         TARGET waydisplay_test_selection_sync
-        SOURCES tests/test_selection_sync.cpp
+        SOURCES tests/clipboard/test_selection_sync.cpp
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "clipboard;lifecycle"
@@ -820,7 +835,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.two_client_clipboard_topology
         TARGET waydisplay_test_two_client_clipboard_topology
         SOURCES
-            tests/test_two_client_clipboard_topology.cpp
+            tests/clipboard/test_two_client_clipboard_topology.cpp
             src/client/selection_sync.cpp
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
@@ -831,7 +846,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.selection_capture
         TARGET waydisplay_test_selection_capture
-        SOURCES tests/test_selection_capture.cpp
+        SOURCES tests/clipboard/test_selection_capture.cpp
         LIBRARIES waydisplay_server_support
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "clipboard;lifecycle"
@@ -840,7 +855,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.selection_delivery
         TARGET waydisplay_test_selection_delivery
-        SOURCES tests/test_selection_delivery.cpp
+        SOURCES tests/clipboard/test_selection_delivery.cpp
         LIBRARIES waydisplay_server_support
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "clipboard;lifecycle"
@@ -849,7 +864,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.clipboard_sync_lifecycle
         TARGET waydisplay_test_clipboard_sync_lifecycle
-        SOURCES tests/test_clipboard_sync_lifecycle.cpp
+        SOURCES tests/clipboard/test_clipboard_sync_lifecycle.cpp
         LIBRARIES waydisplay_common waydisplay_client_runtime waydisplay_server_support
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
@@ -860,14 +875,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tile_codec
         TARGET waydisplay_test_tile_codec
-        SOURCES tests/test_tile_codec.cpp
+        SOURCES tests/tiles/test_tile_codec.cpp
         LIBRARIES waydisplay_common
+        LABELS "tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.windows_tiles
         TARGET waydisplay_test_windows_tiles
-        SOURCES tests/test_windows_tiles.cpp
+        SOURCES tests/tiles/test_windows_tiles.cpp
         LIBRARIES waydisplay_client_config waydisplay_common
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/windows ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "client;tiles"
@@ -876,38 +892,48 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.tile_reassembly
         TARGET waydisplay_test_tile_reassembly
-        SOURCES tests/test_tile_reassembly.cpp
+        SOURCES tests/tiles/test_tile_reassembly.cpp
         LIBRARIES waydisplay_client_tile_reassembly
+        LABELS "tiles"
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.tile_repair
+        TARGET waydisplay_test_tile_repair
+        SOURCES tests/tiles/test_tile_repair.cpp
+        LIBRARIES waydisplay_client_runtime
+        LABELS "tiles;client;network;repair"
     )
 
     waydisplay_add_test(
         NAME waydisplay.tile_reassembly_edges
         TARGET waydisplay_test_tile_reassembly_edges
-        SOURCES tests/test_tile_reassembly_edges.cpp
+        SOURCES tests/tiles/test_tile_reassembly_edges.cpp
         LIBRARIES waydisplay_client_tile_reassembly
+        LABELS "tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.readback_regions
         TARGET waydisplay_test_readback_regions
-        SOURCES tests/test_readback_regions.c
+        SOURCES tests/compositor/test_readback_regions.c
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "scene;video"
+        LABELS "scene;video;compositor"
     )
 
     waydisplay_add_test(
         NAME waydisplay.readback_pixels
         TARGET waydisplay_test_readback_pixels
-        SOURCES tests/test_readback_pixels.c
+        SOURCES tests/compositor/test_readback_pixels.c
         LIBRARIES waydisplay_server_runtime
-        LABELS "unit;scene;server;render"
+        LABELS "unit;scene;server;render;compositor"
     )
 
     waydisplay_add_test(
         NAME waydisplay.bandwidth_plan
         TARGET waydisplay_test_bandwidth_plan
-        SOURCES tests/test_bandwidth_plan.cpp
+        SOURCES tests/network/test_bandwidth_plan.cpp
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;network;server;video"
@@ -916,14 +942,23 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.server_tile_policy
         TARGET waydisplay_test_server_tile_policy
-        SOURCES tests/test_server_tile_policy.cpp
+        SOURCES tests/tiles/test_server_tile_policy.cpp
         LIBRARIES waydisplay_server_runtime
+        LABELS "tiles"
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.pixel_buffer
+        TARGET waydisplay_test_pixel_buffer
+        SOURCES tests/common/test_pixel_buffer.c
+        LIBRARIES waydisplay_server_runtime
+        LABELS "unit;server;memory;common"
     )
 
     waydisplay_add_test(
         NAME waydisplay.tile_work_snapshot
         TARGET waydisplay_test_tile_work_snapshot
-        SOURCES tests/test_tile_work_snapshot.cpp
+        SOURCES tests/tiles/test_tile_work_snapshot.cpp
         LIBRARIES waydisplay_server_runtime
         LABELS "unit;server;tiles;performance"
     )
@@ -931,26 +966,27 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.client_session
         TARGET waydisplay_test_client_session
-        SOURCES tests/test_client_session.c
+        SOURCES tests/session/test_client_session.c
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
-        LABELS "client;lifecycle"
+        LABELS "client;lifecycle;session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.net_run_state
         TARGET waydisplay_test_net_run_state
-        SOURCES tests/test_net_run_state.c
+        SOURCES tests/network/test_net_run_state.c
         LIBRARIES Threads::Threads
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
+        LABELS "network"
     )
 
     waydisplay_add_test(
         NAME waydisplay.eventfd_wakeup
         TARGET waydisplay_test_eventfd_wakeup
-        SOURCES tests/test_eventfd_wakeup.c
+        SOURCES tests/common/test_eventfd_wakeup.c
         LIBRARIES waydisplay_common Threads::Threads
-        LABELS "lifecycle;network;threading"
+        LABELS "lifecycle;network;threading;common"
     )
 
     add_test(
@@ -978,7 +1014,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.control_handshake_runtime
         TARGET waydisplay_test_control_handshake_runtime
-        SOURCES tests/test_control_handshake_runtime.cpp
+        SOURCES tests/network/test_control_handshake_runtime.cpp
         LIBRARIES waydisplay_common waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "component;network;protocol;server"
@@ -999,35 +1035,48 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.net_listener
         TARGET waydisplay_test_net_listener
-        SOURCES tests/test_net_listener.c
+        SOURCES tests/network/test_net_listener.c
         LIBRARIES waydisplay_server_support
+        LABELS "network"
     )
 
     waydisplay_add_test(
         NAME waydisplay.process_spawn
         TARGET waydisplay_test_process_spawn
-        SOURCES tests/test_process_spawn.c
+        SOURCES tests/server/test_process_spawn.c
         LIBRARIES waydisplay_server_support
+        LABELS "server"
     )
 
     waydisplay_add_test(
         NAME waydisplay.server_cli
         TARGET waydisplay_test_server_cli
-        SOURCES tests/test_server_cli.c
+        SOURCES tests/server/test_server_cli.c
         LIBRARIES waydisplay_server_support
+        LABELS "server"
     )
 
     waydisplay_add_test(
         NAME waydisplay.dirty_region_scheduler
         TARGET waydisplay_test_dirty_region_scheduler
-        SOURCES tests/test_dirty_region_scheduler.cpp
+        SOURCES tests/server/test_dirty_region_scheduler.cpp
         LIBRARIES waydisplay_server_runtime
+        LABELS "server"
     )
+
+    waydisplay_add_test(
+        NAME waydisplay.encode_dispatch
+        TARGET waydisplay_test_encode_dispatch
+        SOURCES tests/server/test_encode_dispatch.c
+        LIBRARIES waydisplay_server_runtime Threads::Threads
+        LABELS "unit;server;tiles;threading;performance"
+    )
+    set_tests_properties(waydisplay.encode_dispatch PROPERTIES TIMEOUT 30)
 
     waydisplay_add_test(
         NAME waydisplay.encode_completion_queue
         TARGET waydisplay_test_encode_completion_queue
-        SOURCES tests/test_encode_completion_queue.cpp
+        SOURCES tests/server/test_encode_completion_queue.cpp
         LIBRARIES waydisplay_server_runtime
         LABELS "unit;server;tiles;threading;performance"
     )
@@ -1035,15 +1084,17 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.frame_pacing
         TARGET waydisplay_test_frame_pacing
-        SOURCES tests/test_frame_pacing.c
+        SOURCES tests/server/test_frame_pacing.c
         LIBRARIES waydisplay_server_runtime
+        LABELS "server"
     )
 
     waydisplay_add_test(
         NAME waydisplay.recovery_policy_edges
         TARGET waydisplay_test_recovery_policy_edges
-        SOURCES tests/test_recovery_policy_edges.cpp
+        SOURCES tests/tiles/test_recovery_policy_edges.cpp
         LIBRARIES waydisplay_server_runtime
+        LABELS "tiles"
     )
 
     add_test(
@@ -1082,7 +1133,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.socket_pin
         TARGET waydisplay_test_socket_pin
-        SOURCES tests/test_socket_pin.c
+        SOURCES tests/network/test_socket_pin.c
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
         LABELS "unit;network;lifecycle"
     )
@@ -1090,29 +1141,30 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.session_boundary_concurrency
         TARGET waydisplay_test_session_boundary_concurrency
-        SOURCES tests/test_session_boundary_concurrency.cpp
+        SOURCES tests/session/test_session_boundary_concurrency.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime Threads::Threads
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "integration;lifecycle;network;threading;client;server"
+        LABELS "integration;lifecycle;network;threading;client;server;session"
         TIMEOUT 30
     )
 
     waydisplay_add_test(
         NAME waydisplay.async_udp_accounting
         TARGET waydisplay_test_async_udp_accounting
-        SOURCES tests/test_async_udp_accounting.cpp
+        SOURCES tests/network/test_async_udp_accounting.cpp
         LIBRARIES waydisplay_server_runtime
+        LABELS "network"
     )
 
     waydisplay_add_test(
         NAME waydisplay.secure_tcp_queues
         TARGET waydisplay_test_secure_tcp_queues
-        SOURCES tests/test_secure_tcp_queues.cpp src/server/wd_async_tcp.c src/client/client_async_tcp.cpp
+        SOURCES tests/network/test_secure_tcp_queues.cpp src/server/wd_async_tcp.c src/client/client_async_tcp.cpp
         LIBRARIES waydisplay_common PkgConfig::LIBURING Threads::Threads
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server ${CMAKE_CURRENT_SOURCE_DIR}/src/client
-        LABELS "unit;security;network;ownership"
+        LABELS "unit;security;network;ownership;input"
         TIMEOUT 10
     )
 
@@ -1120,7 +1172,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.async_tcp_owned_payload
         TARGET waydisplay_test_async_tcp_owned_payload
         SOURCES
-            tests/test_async_tcp_owned_payload.c
+            tests/network/test_async_tcp_owned_payload.c
             src/server/wd_async_tcp.c
         LIBRARIES
             waydisplay_common
@@ -1137,7 +1189,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.async_udp_owned_payload
         TARGET waydisplay_test_async_udp_owned_payload
         SOURCES
-            tests/test_async_udp_owned_payload.c
+            tests/network/test_async_udp_owned_payload.c
             src/server/wd_async_udp.c
             src/server/wd_async_udp_accounting.c
         LIBRARIES
@@ -1150,13 +1202,13 @@ if(WAYDISPLAY_BUILD_TESTS)
         LABELS "unit;network;io_uring;ownership"
         TIMEOUT 10
     )
-    target_link_options(waydisplay_test_async_udp_owned_payload PRIVATE -Wl,--wrap=io_uring_queue_init -Wl,--wrap=sendmsg)
+    target_link_options(waydisplay_test_async_udp_owned_payload PRIVATE -Wl,--wrap=io_uring_queue_init -Wl,--wrap=sendmsg -Wl,--wrap=sendmmsg)
 
     waydisplay_add_test(
         NAME waydisplay.async_sender_shutdown
         TARGET waydisplay_test_async_sender_shutdown
         SOURCES
-            tests/test_async_sender_shutdown.c
+            tests/network/test_async_sender_shutdown.c
             src/server/wd_async_tcp.c
             src/server/wd_async_udp.c
             src/server/wd_async_udp_accounting.c
@@ -1175,9 +1227,18 @@ if(WAYDISPLAY_BUILD_TESTS)
 
 
     waydisplay_add_test(
+        NAME waydisplay.udp_receive
+        TARGET waydisplay_test_udp_receive
+        SOURCES tests/network/test_udp_receive.cpp src/client/client_async_udp.cpp
+        LIBRARIES waydisplay_common
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "integration;network;io_uring;client"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.udp_receive_fallback
         TARGET waydisplay_test_udp_receive_fallback
-        SOURCES tests/test_udp_receive_fallback.cpp src/client/client_async_udp.cpp
+        SOURCES tests/network/test_udp_receive_fallback.cpp src/client/client_async_udp.cpp
         LIBRARIES waydisplay_common
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "network;io_uring;client"
@@ -1190,7 +1251,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.client_async_sender_shutdown
         TARGET waydisplay_test_client_async_sender_shutdown
         SOURCES
-            tests/test_client_async_sender_shutdown.cpp
+            tests/network/test_client_async_sender_shutdown.cpp
             src/client/client_async_tcp.cpp
         LIBRARIES
             waydisplay_common
@@ -1208,7 +1269,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.client_async_sender_shutdown_default
         TARGET waydisplay_test_client_async_sender_shutdown_default
         SOURCES
-            tests/test_client_async_sender_shutdown.cpp
+            tests/network/test_client_async_sender_shutdown.cpp
             src/client/client_async_tcp.cpp
         LIBRARIES
             waydisplay_common
@@ -1224,7 +1285,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.audio_ring
         TARGET waydisplay_test_audio_ring
-        SOURCES tests/test_audio_ring.cpp
+        SOURCES tests/audio/test_audio_ring.cpp
         LIBRARIES waydisplay_server_runtime Threads::Threads
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
         LABELS "unit;audio;threading"
@@ -1233,15 +1294,16 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.audio_transport
         TARGET waydisplay_test_audio_transport
-        SOURCES tests/test_audio_transport.cpp
+        SOURCES tests/audio/test_audio_transport.cpp
         LIBRARIES waydisplay_server_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
+        LABELS "audio"
     )
 
     waydisplay_add_test(
         NAME waydisplay.audio_transition_stress
         TARGET waydisplay_test_audio_transition_stress
-        SOURCES tests/test_audio_transition_stress.cpp
+        SOURCES tests/audio/test_audio_transition_stress.cpp
         TIMEOUT 60
         LIBRARIES
             waydisplay_server_runtime
@@ -1250,12 +1312,13 @@ if(WAYDISPLAY_BUILD_TESTS)
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "audio"
     )
 
     waydisplay_add_test(
         NAME waydisplay.audio_startup_state
         TARGET waydisplay_test_audio_startup_state
-        SOURCES tests/test_audio_startup_state.cpp
+        SOURCES tests/audio/test_audio_startup_state.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;audio;video;client"
     )
@@ -1263,7 +1326,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.audio_startup_integration
         TARGET waydisplay_test_audio_startup_integration
-        SOURCES tests/test_audio_startup_integration.cpp
+        SOURCES tests/audio/test_audio_startup_integration.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
@@ -1276,7 +1339,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.audio_playback_runtime
             TARGET waydisplay_test_audio_playback_runtime
-            SOURCES tests/test_audio_playback_runtime.cpp src/client/audio_playback.cpp
+            SOURCES tests/audio/test_audio_playback_runtime.cpp src/client/audio_playback.cpp
             LIBRARIES waydisplay_client_runtime waydisplay_common PkgConfig::SDL3 PkgConfig::OPUS_AUDIO
             INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client ${CMAKE_CURRENT_SOURCE_DIR}/include
             COMPILE_DEFINITIONS WAYDISPLAY_HAVE_OPUS_AUDIO=1
@@ -1289,7 +1352,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.audio_playback_clock
         TARGET waydisplay_test_audio_playback_clock
-        SOURCES tests/test_audio_playback_clock.cpp
+        SOURCES tests/audio/test_audio_playback_clock.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;audio;client"
     )
@@ -1297,27 +1360,30 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.audio_video_sync
         TARGET waydisplay_test_audio_video_sync
-        SOURCES tests/test_audio_video_sync.cpp
+        SOURCES tests/audio/test_audio_video_sync.cpp
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "audio"
     )
 
     waydisplay_add_test(
         NAME waydisplay.audio_routing
         TARGET waydisplay_test_audio_routing
         SOURCES
-            tests/test_audio_routing.cpp
+            tests/audio/test_audio_routing.cpp
             src/server/wd_audio_routing.c
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
+        LABELS "audio"
     )
 
     waydisplay_add_test(
         NAME waydisplay.scene_policy
         TARGET waydisplay_test_scene_policy
-        SOURCES tests/test_scene_policy.cpp
+        SOURCES tests/compositor/test_scene_policy.cpp
         LIBRARIES waydisplay_server_runtime
+        LABELS "compositor"
     )
 
     if(TARGET waydisplay_server_wlroots)
@@ -1325,9 +1391,9 @@ if(WAYDISPLAY_BUILD_TESTS)
         if(Python3_Interpreter_FOUND)
             add_test(
                 NAME waydisplay.xdg_configure_guards
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xdg_configure_guard.py
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/compositor/test_xdg_configure_guard.py
             )
-            set_tests_properties(waydisplay.xdg_configure_guards PROPERTIES LABELS "wayland;wlroots;xdg;regression")
+            set_tests_properties(waydisplay.xdg_configure_guards PROPERTIES LABELS "wayland;wlroots;xdg;regression;compositor")
         endif()
         if(WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE AND WAYDISPLAY_HAVE_OPUS_AUDIO AND NOT WAYDISPLAY_LOG_LEVEL STREQUAL "OFF")
             add_test(
@@ -1344,28 +1410,28 @@ if(WAYDISPLAY_BUILD_TESTS)
             NAME waydisplay.wlroots_scene_graph
             TARGET waydisplay_test_wlroots_scene_graph
             SOURCES
-                tests/test_wlroots_scene_graph.c
+                tests/compositor/test_wlroots_scene_graph.c
                 src/server/wd_scene_graph.c
             LIBRARIES waydisplay_wlroots_dependencies
-            LABELS "wayland;wlroots;scene"
+            LABELS "wayland;wlroots;scene;compositor"
             TIMEOUT 30
         )
 
         waydisplay_add_test(
             NAME waydisplay.retained_capture
             TARGET waydisplay_test_retained_capture
-            SOURCES tests/test_retained_capture.c src/server/wd_gpu_capture.c
+            SOURCES tests/compositor/test_retained_capture.c src/server/wd_gpu_capture.c
             LIBRARIES waydisplay_wlroots_dependencies waydisplay_server_runtime
-            LABELS "wayland;wlroots;readback;lifecycle"
+            LABELS "wayland;wlroots;readback;lifecycle;compositor"
             TIMEOUT 10
         )
 
         waydisplay_add_test(
             NAME waydisplay.wlroots_scene_lifecycle
             TARGET waydisplay_test_wlroots_scene_lifecycle
-            SOURCES tests/test_wlroots_scene_lifecycle.c
+            SOURCES tests/compositor/test_wlroots_scene_lifecycle.c
             LIBRARIES waydisplay_wlroots_dependencies
-            LABELS "wayland;wlroots;scene;lifecycle"
+            LABELS "wayland;wlroots;scene;lifecycle;compositor"
             TIMEOUT 30
         )
     endif()
@@ -1391,16 +1457,17 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.transition_integrity
         TARGET waydisplay_test_transition_integrity
-        SOURCES tests/test_transition_integrity.cpp
+        SOURCES tests/session/test_transition_integrity.cpp
         LIBRARIES
             waydisplay_server_runtime
             waydisplay_client_runtime
+        LABELS "session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.client_runtime_linkage
         TARGET waydisplay_test_client_runtime_linkage
-        SOURCES tests/test_client_runtime_linkage.cpp
+        SOURCES tests/client/test_client_runtime_linkage.cpp
         LIBRARIES waydisplay_client_runtime
         LABELS "client;linkage;lifecycle"
     )
@@ -1408,7 +1475,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_decoder_conversion
         TARGET waydisplay_test_video_decoder_conversion
-        SOURCES tests/test_video_decoder_conversion.cpp
+        SOURCES tests/video/test_video_decoder_conversion.cpp
         LIBRARIES waydisplay_common
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
@@ -1419,7 +1486,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_plane_copy
         TARGET waydisplay_test_video_plane_copy
-        SOURCES tests/test_video_plane_copy.cpp
+        SOURCES tests/video/test_video_plane_copy.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;video;codec"
     )
@@ -1427,7 +1494,7 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_presentation_geometry
         TARGET waydisplay_test_video_presentation_geometry
-        SOURCES tests/test_video_presentation_geometry.cpp
+        SOURCES tests/video/test_video_presentation_geometry.cpp
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;video;render"
     )
@@ -1435,63 +1502,67 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.render_planning
         TARGET waydisplay_test_render_planning
-        SOURCES tests/test_render_planning.cpp
+        SOURCES tests/render/test_render_planning.cpp
         LIBRARIES waydisplay_client_runtime
+        LABELS "render"
     )
 
     waydisplay_add_test(
         NAME waydisplay.loopback_runtime
         TARGET waydisplay_test_loopback_runtime
-        SOURCES tests/test_loopback_runtime.cpp
+        SOURCES tests/session/test_loopback_runtime.cpp
         TIMEOUT 60
         LIBRARIES waydisplay_client_tile_reassembly
+        LABELS "session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.protocol_fuzz
         TARGET waydisplay_test_protocol_fuzz
-        SOURCES tests/test_protocol_fuzz.cpp
+        SOURCES tests/tiles/test_protocol_fuzz.cpp
         TIMEOUT 60
         LIBRARIES waydisplay_client_tile_reassembly
+        LABELS "tiles"
     )
 
     waydisplay_add_test(
         NAME waydisplay.mixed_mode_soak
         TARGET waydisplay_test_mixed_mode_soak
-        SOURCES tests/test_mixed_mode_soak.cpp
+        SOURCES tests/session/test_mixed_mode_soak.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "component;soak;lifecycle;client;server;video"
+        LABELS "component;soak;lifecycle;client;server;video;session"
         TIMEOUT 30
     )
 
     waydisplay_add_test(
         NAME waydisplay.stream_lifecycle_scenarios
         TARGET waydisplay_test_stream_lifecycle_scenarios
-        SOURCES tests/test_stream_lifecycle_scenarios.cpp
+        SOURCES tests/session/test_stream_lifecycle_scenarios.cpp
         LIBRARIES waydisplay_client_runtime waydisplay_server_runtime
         INCLUDE_DIRECTORIES
             ${CMAKE_CURRENT_SOURCE_DIR}/src/client
             ${CMAKE_CURRENT_SOURCE_DIR}/src/server
-        LABELS "component;lifecycle;client;server;video"
+        LABELS "component;lifecycle;client;server;video;session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.reconnect_render_lifecycle
         TARGET waydisplay_test_reconnect_render_lifecycle
-        SOURCES tests/test_reconnect_render_lifecycle.cpp
+        SOURCES tests/session/test_reconnect_render_lifecycle.cpp
         TIMEOUT 60
         LIBRARIES
             waydisplay_client_runtime
             waydisplay_server_runtime
+        LABELS "session"
     )
 
     waydisplay_add_test(
         NAME waydisplay.video_packet_validation
         TARGET waydisplay_test_video_packet_validation
-        SOURCES tests/test_video_packet_validation.cpp
+        SOURCES tests/video/test_video_packet_validation.cpp
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         LABELS "unit;client;video;protocol"
@@ -1500,30 +1571,33 @@ if(WAYDISPLAY_BUILD_TESTS)
     waydisplay_add_test(
         NAME waydisplay.video_present_queue
         TARGET waydisplay_test_video_present_queue
-        SOURCES tests/test_video_present_queue.cpp
+        SOURCES tests/video/test_video_present_queue.cpp
         LIBRARIES waydisplay_client_runtime
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "video"
     )
 
     waydisplay_add_test(
         NAME waydisplay.render_decisions
         TARGET waydisplay_test_render_decisions
-        SOURCES tests/test_render_decisions.cpp
+        SOURCES tests/render/test_render_decisions.cpp
         LIBRARIES
             waydisplay_client_runtime
             Threads::Threads
         INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/client
+        LABELS "render"
     )
 
     waydisplay_add_test(
         NAME waydisplay.transition_stress
         TARGET waydisplay_test_transition_stress
-        SOURCES tests/test_transition_stress.cpp
+        SOURCES tests/session/test_transition_stress.cpp
         TIMEOUT 60
         LIBRARIES
             waydisplay_client_config
             waydisplay_client_runtime
             waydisplay_server_runtime
+        LABELS "session"
     )
 
     if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
@@ -1531,7 +1605,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             NAME waydisplay.video_encoder
             CASES h264 hevc av1
             TARGET waydisplay_test_video_encoder
-            SOURCES tests/test_video_encoder.cpp
+            SOURCES tests/video/test_video_encoder.cpp
             LIBRARIES waydisplay_video_encoder
             COMPILE_DEFINITIONS
                 WAYDISPLAY_TEST_HAVE_H265_ENCODER=$<BOOL:${WAYDISPLAY_HAVE_H265_SERVER_ENCODER}>
@@ -1547,7 +1621,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.video_decoder
             TARGET waydisplay_test_video_decoder
-            SOURCES tests/test_video_decoder.cpp
+            SOURCES tests/video/test_video_decoder.cpp
             LIBRARIES waydisplay_video_decoder
             COMPILE_DEFINITIONS
                 WAYDISPLAY_TEST_HAVE_H265_DECODER=$<BOOL:${WAYDISPLAY_HAVE_H265_CLIENT_DECODER}>
@@ -1566,7 +1640,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.video_encoder_vaapi
             TARGET waydisplay_test_video_encoder_vaapi
-            SOURCES tests/test_video_encoder_vaapi.cpp
+            SOURCES tests/vaapi/test_video_encoder_vaapi.cpp
             LIBRARIES waydisplay_video_encoder
             SKIP_RETURN_CODE 77
             LABELS "video;codec;encoder;hardware;vaapi"
@@ -1583,7 +1657,7 @@ if(WAYDISPLAY_BUILD_TESTS)
                 waydisplay_add_test(
                     NAME waydisplay.vaapi_drm_prime_import
                     TARGET waydisplay_test_vaapi_drm_prime_import
-                    SOURCES tests/test_vaapi_drm_prime_import.cpp
+                    SOURCES tests/vaapi/test_vaapi_drm_prime_import.cpp
                     LIBRARIES
                         PkgConfig::WAYDISPLAY_TEST_GBM
                         PkgConfig::WAYDISPLAY_TEST_VA_DRM
@@ -1597,7 +1671,7 @@ if(WAYDISPLAY_BUILD_TESTS)
                 waydisplay_add_test(
                     NAME waydisplay.vaapi_drm_prime_vpp
                     TARGET waydisplay_test_vaapi_drm_prime_vpp
-                    SOURCES tests/test_vaapi_drm_prime_vpp.cpp
+                    SOURCES tests/vaapi/test_vaapi_drm_prime_vpp.cpp
                     LIBRARIES
                         PkgConfig::WAYDISPLAY_TEST_GBM
                         PkgConfig::WAYDISPLAY_TEST_VA_DRM
@@ -1612,7 +1686,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             waydisplay_add_test(
                 NAME waydisplay.video_encoder_drm_prime_same_device_vaapi
                 TARGET waydisplay_test_video_encoder_drm_prime_same_device_vaapi
-                SOURCES tests/test_video_encoder_drm_prime_same_device_vaapi.cpp
+                SOURCES tests/vaapi/test_video_encoder_drm_prime_same_device_vaapi.cpp
                 LIBRARIES
                     waydisplay_video_encoder
                     PkgConfig::WAYDISPLAY_TEST_GBM
@@ -1625,7 +1699,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             waydisplay_add_test(
                 NAME waydisplay.video_encoder_drm_prime_vaapi
                 TARGET waydisplay_test_video_encoder_drm_prime_vaapi
-                SOURCES tests/test_video_encoder_drm_prime_vaapi.cpp
+                SOURCES tests/vaapi/test_video_encoder_drm_prime_vaapi.cpp
                 LIBRARIES
                     waydisplay_video_encoder
                     PkgConfig::WAYDISPLAY_TEST_GBM
@@ -1641,7 +1715,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.video_hevc_vaapi_roundtrip
             TARGET waydisplay_test_video_hevc_vaapi_roundtrip
-            SOURCES tests/test_video_hevc_vaapi_roundtrip.cpp
+            SOURCES tests/vaapi/test_video_hevc_vaapi_roundtrip.cpp
             LIBRARIES
                 waydisplay_video_encoder
                 waydisplay_video_decoder
@@ -1660,7 +1734,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.video_decoder_vaapi
             TARGET waydisplay_test_video_decoder_vaapi
-            SOURCES tests/test_video_decoder_vaapi.cpp
+            SOURCES tests/vaapi/test_video_decoder_vaapi.cpp
             LIBRARIES waydisplay_video_decoder
             COMPILE_DEFINITIONS
                 WAYDISPLAY_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
@@ -1676,7 +1750,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         waydisplay_add_test(
             NAME waydisplay.video_resize_roundtrip
             TARGET waydisplay_test_video_resize_roundtrip
-            SOURCES tests/test_video_resize_roundtrip.cpp
+            SOURCES tests/video/test_video_resize_roundtrip.cpp
             LIBRARIES
                 waydisplay_video_encoder
                 waydisplay_video_decoder
@@ -1698,7 +1772,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             NAME waydisplay.video_codec_roundtrip
             CASES h264 hevc av1
             TARGET waydisplay_test_video_codec_roundtrip
-            SOURCES tests/test_video_codec_roundtrip.cpp
+            SOURCES tests/video/test_video_codec_roundtrip.cpp
             LIBRARIES
                 waydisplay_video_encoder
                 waydisplay_video_decoder

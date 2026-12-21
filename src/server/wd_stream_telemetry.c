@@ -60,9 +60,9 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     dst->compression_forced_choices += src->compression_forced_choices;
     dst->compression_ns += src->compression_ns;
     dst->compression_saved_wire_bytes += src->compression_saved_wire_bytes;
-    dst->candidate_prediction_evaluations += src->candidate_prediction_evaluations;
-    dst->candidate_prediction_skips += src->candidate_prediction_skips;
-    dst->candidate_prediction_probes += src->candidate_prediction_probes;
+    for (unsigned i = 0; i < WD_SUPPORTED_TILE_SIZE_COUNT; ++i)
+        dst->tile_attempts[i] += src->tile_attempts[i];
+    dst->tile_payload_splits += src->tile_payload_splits;
     dst->stream_mode_frame_samples += src->stream_mode_frame_samples;
     dst->stream_mode_changed_frame_samples += src->stream_mode_changed_frame_samples;
     dst->stream_mode_dirty_coverage_per_mille_sum += src->stream_mode_dirty_coverage_per_mille_sum;
@@ -477,6 +477,7 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     s.audio_queue_drops += wd_counter_delta(audio_stats.queue_drops, &net->audio_queue_drops_seen);
     s.audio_discontinuities += wd_counter_delta(audio_stats.discontinuities, &net->audio_discontinuities_seen);
     s.audio_encode_failures += wd_counter_delta(audio_stats.encode_failures, &net->audio_encode_failures_seen);
+    const char*         tile_transport                 = net->tile_transport == WD_TILE_TCP ? "tcp" : "udp";
     uint64_t            safe_link_kib_per_second       = net->stream_policy.safe_link_bytes_per_second / 1024ull;
     uint64_t            recent_link_kib_per_second     = net->stream_policy.recent_link_bytes_per_second / 1024ull;
     uint64_t            tile_media_rate_kib_per_second = net->stream_policy.tile_media_bytes_per_second / 1024ull;
@@ -519,16 +520,18 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
 
     pthread_mutex_unlock(&net->lock);
 
-    pthread_mutex_lock(&net->video_encoder_lock);
-    const bool video_encoder_available = wd_video_encoder_available(net->video_encoder);
-    pthread_mutex_unlock(&net->video_encoder_lock);
-
     struct wd_stats_log_state* stats_log = &server->stats_log;
     wd_stats_accumulate(&stats_log->totals, &s);
     if (!log_stats)
     {
         return;
     }
+
+    /* Only the log consumes availability. On other health ticks the
+     * compositor can proceed while the video worker encodes a frame. */
+    pthread_mutex_lock(&net->video_encoder_lock);
+    const bool video_encoder_available = wd_video_encoder_available(net->video_encoder);
+    pthread_mutex_unlock(&net->video_encoder_lock);
 
     s = stats_log->totals;
     memset(&stats_log->totals, 0, sizeof(stats_log->totals));
@@ -701,8 +704,8 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
         s.udp_async_send_failed != 0 || s.udp_async_queued != 0 || s.udp_async_completed != 0 || s.udp_async_transport_failed != 0 ||
         s.udp_async_sqe_exhausted != 0 || s.tile_choice_compressed != 0 || s.tile_choice_uncompressed != 0 || s.compression_attempts != 0 ||
         s.compression_entropy_skips != 0 || s.compression_adaptive_skips != 0 || s.compression_nonwins != 0 ||
-        s.compression_forced_choices != 0 || s.candidate_prediction_evaluations != 0 || s.candidate_prediction_skips != 0 ||
-        s.candidate_prediction_probes != 0 || s.dirty_queue_age_samples != 0 || s.retx_queue_age_samples != 0 ||
+        s.compression_forced_choices != 0 || s.tile_attempts[0] != 0 || s.tile_payload_splits != 0 ||
+        s.dirty_queue_age_samples != 0 || s.retx_queue_age_samples != 0 ||
         s.dirty_region_probes != 0 || s.dirty_region_hits != 0 || s.dirty_budget_blocked != 0 || s.partial_tile_sends != 0 ||
         s.dirty_detect_ns != 0 || s.framebuffer_diff_candidates != 0 || s.dirty_region_select_ns != 0 || s.tile_encode_ns != 0 ||
         s.summary_build_ns != 0 || s.udp_send_ns != 0 || s.encode_jobs_submitted != 0 || s.encode_jobs_completed != 0 ||
@@ -711,7 +714,7 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
     {
         uint64_t choices = s.tile_choice_compressed + s.tile_choice_uncompressed;
         WD_LOG_STATS(
-            "tile-stream/interval: dirty=%llu stale_skip=%llu udp_tiles=%llu fresh=%llu retx=%llu pkts=%llu kib=%.1f "
+            "tile-stream/interval: dirty=%llu stale_skip=%llu %s_tiles=%llu fresh=%llu retx=%llu pkts=%llu kib=%.1f "
             "fresh_kib=%.1f repair_kib=%.1f wire_avg_bytes=%.1f "
             "comp_sent=%llu uncomp_sent=%llu comp_payload_avg_bytes=%.1f uncomp_payload_avg_bytes=%.1f choice_comp=%llu choice_uncomp=%llu "
             "choice_comp_payload_avg_bytes=%.1f choice_raw_payload_avg_bytes=%.1f choice_comp_wire_avg_bytes=%.1f "
@@ -719,17 +722,18 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             "choice_chosen_wire_avg_bytes=%.1f choice_saved_kib=%.1f pressure_drops=%llu async_queued=%llu async_completed=%llu "
             "async_failed=%llu async_transport_failed=%llu async_fallback=%llu async_inflight_max=%llu submit_calls=%llu "
             "partial_submits=%llu pkts_per_submit=%.2f zstd_mode=%s zstd_attempts=%llu zstd_wins=%llu zstd_nonwins=%llu zstd_forced=%llu "
-            "zstd_entropy_skip=%llu zstd_adaptive_skip=%llu predict_eval=%llu predict_skip=%llu predict_probe=%llu "
-            "predict_skip_pct=%.1f predict_probe_pct=%.1f zstd_total_ms=%.2f zstd_saved_kib=%.1f "
+            "zstd_entropy_skip=%llu zstd_adaptive_skip=%llu tries_128x64=%llu tries_64x64=%llu tries_32x32=%llu "
+            "tries_16x16=%llu payload_splits=%llu zstd_total_ms=%.2f zstd_saved_kib=%.1f "
             "dirty_q_avg_ms=%.2f retx_q_avg_ms=%.2f "
             "dirty_region_probes=%llu dirty_region_hits=%llu dirty_budget_blocked=%llu dirty_budget_blocked_full_refresh=%llu "
             "partial_tiles=%llu partial_pkts=%llu detect_total_ms=%.2f diff_candidates=%llu diff_changed=%llu diff_unchanged=%llu "
             "diff_full=%llu "
-            "diff_total_ms=%.2f region_pick_total_ms=%.2f encode_total_ms=%.2f udp_send_total_ms=%.2f summary_total_ms=%.2f "
+            "diff_total_ms=%.2f region_pick_total_ms=%.2f encode_total_ms=%.2f %s_send_total_ms=%.2f summary_total_ms=%.2f "
             "tile_sizes=128x64:%llu,64x64:%llu,32x32:%llu,16x16:%llu encode_jobs=%llu/%llu stale=%llu encode_wait_total_ms=%.2f "
             "encode_worker_total_ms=%.2f encode_batches=%llu encode_batch_peak=%llu encode_workers_avg=%.1f encode_wakeups=%llu "
             "completion_q_avg=%.2f completion_q_peak=%llu completion_push_fail=%llu",
-            (unsigned long long)s.dirty_tiles, (unsigned long long)s.dirty_tiles_stale_skipped, (unsigned long long)s.udp_tiles_sent,
+            (unsigned long long)s.dirty_tiles, (unsigned long long)s.dirty_tiles_stale_skipped, tile_transport,
+            (unsigned long long)s.udp_tiles_sent,
             (unsigned long long)s.udp_fresh_tiles_sent, (unsigned long long)s.udp_retx_tiles_sent, (unsigned long long)s.udp_packets_sent,
             (double)s.udp_bytes_sent / 1024.0, (double)s.udp_fresh_bytes_sent / 1024.0, (double)s.udp_retx_bytes_sent / 1024.0,
             s.udp_tiles_sent ? (double)s.udp_bytes_sent / (double)s.udp_tiles_sent : 0.0, (unsigned long long)s.udp_compressed_tiles_sent,
@@ -751,12 +755,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             wd_tile_compression_benchmark_mode_name(compression_benchmark_mode), (unsigned long long)s.compression_attempts,
             (unsigned long long)s.compression_wins, (unsigned long long)s.compression_nonwins,
             (unsigned long long)s.compression_forced_choices, (unsigned long long)s.compression_entropy_skips,
-            (unsigned long long)s.compression_adaptive_skips, (unsigned long long)s.candidate_prediction_evaluations,
-            (unsigned long long)s.candidate_prediction_skips, (unsigned long long)s.candidate_prediction_probes,
-            s.candidate_prediction_evaluations ? (double)s.candidate_prediction_skips * 100.0 / (double)s.candidate_prediction_evaluations
-                                               : 0.0,
-            s.candidate_prediction_evaluations ? (double)s.candidate_prediction_probes * 100.0 / (double)s.candidate_prediction_evaluations
-                                               : 0.0,
+            (unsigned long long)s.compression_adaptive_skips, (unsigned long long)s.tile_attempts[0],
+            (unsigned long long)s.tile_attempts[1], (unsigned long long)s.tile_attempts[2], (unsigned long long)s.tile_attempts[3],
+            (unsigned long long)s.tile_payload_splits,
             (double)s.compression_ns / 1000000.0, (double)s.compression_saved_wire_bytes / 1024.0,
             wd_avg_ms(s.dirty_queue_age_sum_ns, s.dirty_queue_age_samples), wd_avg_ms(s.retx_queue_age_sum_ns, s.retx_queue_age_samples),
             (unsigned long long)s.dirty_region_probes, (unsigned long long)s.dirty_region_hits, (unsigned long long)s.dirty_budget_blocked,
@@ -765,7 +766,7 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             (unsigned long long)s.framebuffer_diff_candidates, (unsigned long long)s.framebuffer_diff_changed,
             (unsigned long long)s.framebuffer_diff_unchanged, (unsigned long long)s.framebuffer_diff_full_refreshes,
             (double)s.framebuffer_diff_ns / 1000000.0, (double)s.dirty_region_select_ns / 1000000.0, (double)s.tile_encode_ns / 1000000.0,
-            (double)s.udp_send_ns / 1000000.0, (double)s.summary_build_ns / 1000000.0, (unsigned long long)s.tile_size_128x64_sent,
+            tile_transport, (double)s.udp_send_ns / 1000000.0, (double)s.summary_build_ns / 1000000.0, (unsigned long long)s.tile_size_128x64_sent,
             (unsigned long long)s.tile_size_64x64_sent, (unsigned long long)s.tile_size_32x32_sent,
             (unsigned long long)s.tile_size_16x16_sent, (unsigned long long)s.encode_jobs_completed,
             (unsigned long long)s.encode_jobs_submitted, (unsigned long long)s.encode_jobs_stale, (double)s.encode_wait_ns / 1000000.0,
@@ -925,14 +926,14 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                            s.client_tile_present_overflow_fallbacks != 0 || s.client_lock_wait_samples != 0;
     if (client_activity)
     {
-        WD_LOG_STATS("client/interval: reports=%llu visible=%llu hidden=%llu gpu_capable=%llu/%llu completed=%llu udp_kib=%.1f "
+        WD_LOG_STATS("client/interval: reports=%llu visible=%llu hidden=%llu gpu_capable=%llu/%llu completed=%llu %s_kib=%.1f "
                      "partial_timeouts=%llu old_gen=%llu retx_req_tx=%llu interarrival_avg_ms=%.2f jitter_avg_ms=%.2f max_gap_ms=%.2f "
                      "remote_render_frames=%llu tile_presented=%llu tile_direct=%llu tile_fallback=%llu tile_q_peak=%u "
                      "present_avg_ms=%.2f present_max_ms=%.2f input_present_avg_ms=%.2f lock_wait_avg_us=%.2f lock_wait_max_us=%.2f",
                      (unsigned long long)s.client_stats_rx, (unsigned long long)s.client_render_visible_reports,
                      (unsigned long long)s.client_render_hidden_reports, (unsigned long long)s.client_gpu_present_capable_reports,
                      (unsigned long long)s.client_gpu_present_incapable_reports, (unsigned long long)s.client_tiles_completed,
-                     (double)s.client_udp_bytes_rx / 1024.0, (unsigned long long)s.client_partial_tiles_timed_out,
+                     tile_transport, (double)s.client_udp_bytes_rx / 1024.0, (unsigned long long)s.client_partial_tiles_timed_out,
                      (unsigned long long)s.client_old_generation_tiles, (unsigned long long)s.client_retx_requests_tx,
                      wd_avg_ms(s.client_udp_interarrival_sum_ns, s.client_udp_interarrival_samples),
                      wd_avg_ms(s.client_udp_interarrival_jitter_sum_ns, s.client_udp_interarrival_jitter_samples),

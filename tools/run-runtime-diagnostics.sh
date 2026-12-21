@@ -12,6 +12,10 @@ runner=$(dirname "$(realpath "$0")")/performance/live_runner.py
 mkdir -p "$out"
 printf 'Runtime diagnostic logs: %s\n' "$out"
 status=0
+udp=()
+if [[ -n ${WAYDISPLAY_DIAGNOSTIC_UDP_PORT:-} ]]; then
+    udp=(--udp-port "$WAYDISPLAY_DIAGNOSTIC_UDP_PORT")
+fi
 renderer=()
 if [[ -n ${WAYDISPLAY_DIAGNOSTIC_RENDERER:-} ]]; then
     renderer=(--compositor-renderer "$WAYDISPLAY_DIAGNOSTIC_RENDERER")
@@ -39,7 +43,7 @@ for diagnostic in memcheck sanitizers; do
                 --repeats 1 --display-size 640x480 --session-fps 15 --warmup 2 --duration 15 \
                 --startup-timeout 180 --shutdown-timeout 90 \
                 --tcp-port "${WAYDISPLAY_DIAGNOSTIC_TCP_PORT:-5000}" \
-                --udp-port "${WAYDISPLAY_DIAGNOSTIC_UDP_PORT:-6000}" \
+                "${udp[@]}" \
                 "${renderer[@]}" "${video[@]}" || status=1
         done
     done

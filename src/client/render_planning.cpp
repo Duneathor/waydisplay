@@ -218,87 +218,55 @@ void coalesce_dirty_texture_rects(std::vector<ClientDirtyRect>& rects, uint32_t 
         return;
     }
 
-    std::vector<ClientDirtyRect> clamped;
-    clamped.reserve(rects.size());
-    for (const ClientDirtyRect& rect : rects)
+    /* Compact in place so the renderer can reuse its vector across frames. */
+    size_t count = 0;
+    for (const auto& rect : rects)
     {
         ClientDirtyRect visible{};
         if (clamp_dirty_rect(rect, frame_width, frame_height, visible))
         {
-            clamped.push_back(visible);
+            rects[count++] = visible;
         }
     }
+    rects.resize(count);
 
-    if (clamped.empty())
-    {
-        rects.clear();
-        return;
-    }
-
-    std::sort(clamped.begin(), clamped.end(), [](const ClientDirtyRect& a, const ClientDirtyRect& b) {
-        if (a.y != b.y)
+    /* Merge touching spans horizontally, then vertically. The equality
+     * checks on the other axis prevent filling holes between dirty tiles. */
+    const auto merge = [&](auto pos, auto extent, auto cross, auto size) {
+        if (rects.size() < 2)
         {
-            return a.y < b.y;
+            return;
         }
-        if (a.h != b.h)
-        {
-            return a.h < b.h;
-        }
-        return a.x < b.x;
-    });
-
-    rects.clear();
-    rects.reserve(clamped.size());
-    for (const ClientDirtyRect& rect : clamped)
-    {
-        if (!rects.empty())
-        {
-            ClientDirtyRect& prev       = rects.back();
-            const uint32_t   prev_end_x = static_cast<uint32_t>(prev.x) + prev.w;
-            const uint32_t   rect_end_x = static_cast<uint32_t>(rect.x) + rect.w;
-            if (prev.y == rect.y && prev.h == rect.h && rect.x <= prev_end_x)
+        std::sort(rects.begin(), rects.end(), [=](const auto& a, const auto& b) {
+            if (a.*cross != b.*cross)
             {
-                prev.w = static_cast<uint16_t>(std::min<uint32_t>(std::max(prev_end_x, rect_end_x) - prev.x, UINT16_MAX));
-                continue;
+                return a.*cross < b.*cross;
             }
-        }
-        rects.push_back(rect);
-    }
-
-    /* Merge vertically adjacent row spans after the horizontal pass. */
-    if (rects.size() > 1)
-    {
-        std::vector<ClientDirtyRect> horizontal = std::move(rects);
-        std::sort(horizontal.begin(), horizontal.end(), [](const ClientDirtyRect& a, const ClientDirtyRect& b) {
-            if (a.x != b.x)
+            if (a.*size != b.*size)
             {
-                return a.x < b.x;
+                return a.*size < b.*size;
             }
-            if (a.w != b.w)
-            {
-                return a.w < b.w;
-            }
-            return a.y < b.y;
+            return a.*pos < b.*pos;
         });
-
-        rects.clear();
-        rects.reserve(horizontal.size());
-        for (const ClientDirtyRect& rect : horizontal)
+        size_t written = 0;
+        for (const auto rect : rects)
         {
-            if (!rects.empty())
+            if (written)
             {
-                ClientDirtyRect& prev       = rects.back();
-                const uint32_t   prev_end_y = static_cast<uint32_t>(prev.y) + prev.h;
-                const uint32_t   rect_end_y = static_cast<uint32_t>(rect.y) + rect.h;
-                if (prev.x == rect.x && prev.w == rect.w && rect.y <= prev_end_y)
+                auto& prev = rects[written - 1];
+                const uint32_t end = prev.*pos + prev.*extent;
+                if (prev.*cross == rect.*cross && prev.*size == rect.*size && rect.*pos <= end)
                 {
-                    prev.h = static_cast<uint16_t>(std::min<uint32_t>(std::max(prev_end_y, rect_end_y) - prev.y, UINT16_MAX));
+                    prev.*extent = static_cast<uint16_t>(std::max<uint32_t>(end, rect.*pos + rect.*extent) - prev.*pos);
                     continue;
                 }
             }
-            rects.push_back(rect);
+            rects[written++] = rect;
         }
-    }
+        rects.resize(written);
+    };
+    merge(&ClientDirtyRect::x, &ClientDirtyRect::w, &ClientDirtyRect::y, &ClientDirtyRect::h);
+    merge(&ClientDirtyRect::y, &ClientDirtyRect::h, &ClientDirtyRect::x, &ClientDirtyRect::w);
 }
 
 namespace {
@@ -357,8 +325,11 @@ uint64_t bounded_ewma(uint64_t current, uint64_t sample, uint32_t samples) {
     return (current * WD_CLIENT_RENDER_COST_EWMA_OLD_NUMERATOR + sample) / WD_CLIENT_RENDER_COST_EWMA_DENOMINATOR;
 }
 
-uint64_t upload_path_cost(const ClientTextureUploadCostModel& costs, uint64_t pixels, uint64_t fixed_call_cost_ns, uint64_t call_count) {
-    uint64_t cost = saturating_add(texture_pixel_cost_ns(costs, pixels), snapshot_pixel_cost_ns(costs, pixels));
+uint64_t upload_path_cost(const ClientTextureUploadCostModel& costs, uint64_t pixels, uint64_t fixed_call_cost_ns, uint64_t call_count,
+                          bool staged) {
+    uint64_t cost = texture_pixel_cost_ns(costs, pixels);
+    if (staged)
+        cost = saturating_add(cost, snapshot_pixel_cost_ns(costs, pixels));
     return saturating_add(cost, saturating_multiply(call_count, fixed_call_cost_ns));
 }
 
@@ -439,13 +410,13 @@ DirtyTextureUploadPlan plan_dirty_texture_upload(const std::vector<ClientDirtyRe
         return plan;
     }
 
-    uint64_t best_cost = upload_path_cost(costs, plan.source_pixels, update_call_cost_ns(costs), rects.size());
+    uint64_t best_cost = upload_path_cost(costs, plan.source_pixels, update_call_cost_ns(costs), rects.size(), true);
 
     const ClientDirtyRect bounds = bounding_dirty_rect(rects);
     if (bounds.w != 0 && bounds.h != 0)
     {
         const uint64_t bounds_pixels = static_cast<uint64_t>(bounds.w) * static_cast<uint64_t>(bounds.h);
-        const uint64_t bounds_cost   = upload_path_cost(costs, bounds_pixels, lock_call_cost_ns(costs), 1);
+        const uint64_t bounds_cost   = upload_path_cost(costs, bounds_pixels, lock_call_cost_ns(costs), 1, false);
         if (materially_cheaper(bounds_cost, best_cost, WD_CLIENT_BOUNDS_UPLOAD_MIN_SAVINGS_PERCENT))
         {
             plan.mode   = DirtyTextureUploadMode::Bounds;
@@ -454,7 +425,7 @@ DirtyTextureUploadPlan plan_dirty_texture_upload(const std::vector<ClientDirtyRe
         }
     }
 
-    const uint64_t full_cost = upload_path_cost(costs, frame_pixels, lock_call_cost_ns(costs), 1);
+    const uint64_t full_cost = upload_path_cost(costs, frame_pixels, lock_call_cost_ns(costs), 1, false);
     if (materially_cheaper(full_cost, best_cost, WD_CLIENT_FULL_UPLOAD_MIN_SAVINGS_PERCENT))
     {
         plan.mode = DirtyTextureUploadMode::Full;
@@ -531,46 +502,6 @@ void commit_tile_generation_updates(std::vector<uint64_t>& presented, const std:
             presented[update.tile_id] = update.generation;
         }
     }
-}
-
-bool summary_pending_index_add(std::vector<uint16_t>& active_tiles, std::vector<uint32_t>& positions, uint16_t tile_id) {
-    if (tile_id >= positions.size())
-    {
-        return false;
-    }
-    if (positions[tile_id] != UINT32_MAX)
-    {
-        return true;
-    }
-    if (active_tiles.size() >= UINT32_MAX)
-    {
-        return false;
-    }
-    positions[tile_id] = static_cast<uint32_t>(active_tiles.size());
-    active_tiles.push_back(tile_id);
-    return true;
-}
-
-bool summary_pending_index_remove(std::vector<uint16_t>& active_tiles, std::vector<uint32_t>& positions, uint16_t tile_id) {
-    if (tile_id >= positions.size())
-    {
-        return false;
-    }
-    const uint32_t position = positions[tile_id];
-    if (position == UINT32_MAX)
-    {
-        return true;
-    }
-    if (position >= active_tiles.size())
-    {
-        return false;
-    }
-    const uint16_t moved_tile = active_tiles.back();
-    active_tiles[position]    = moved_tile;
-    positions[moved_tile]     = position;
-    active_tiles.pop_back();
-    positions[tile_id] = UINT32_MAX;
-    return true;
 }
 
 bool should_collect_pending_tile_dirty(bool texture_needs_full_upload, bool video_frame_pending) {

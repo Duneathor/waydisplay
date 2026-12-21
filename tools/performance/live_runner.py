@@ -263,6 +263,7 @@ def interval_metrics(path, start_offset, end_offset):
     seen = set()
     totals = {}
     patterns = {
+        "tcp_tiles": re.compile(r"client-tcp-tiles/interval: pkts=(\d+)"),
         "udp_packets": re.compile(r"client-udp/interval: pkts=(\d+)"),
         "remote_presents": re.compile(r"client-render/interval: .*?\bremote_frames=(\d+)"),
     }
@@ -341,9 +342,10 @@ def compare_results(current, baseline):
             raise RunFailure(f"comparison mismatch in {key}")
     if current["options"].get("require_gpu_encode", False) != baseline["options"].get("require_gpu_encode", False):
         raise RunFailure("comparison mismatch in require_gpu_encode")
-    for key in ("scenario", "duration", "warmup", "input_timeout", "display_size", "session_fps", "video_mode", "video_codec",
-                "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "diagnostics"):
-        if current["options"].get(key) != baseline["options"].get(key):
+    for key in ("tile_transport", "link_cap_kib_per_sec", "measure_loopback", "scenario", "duration", "warmup", "input_timeout", "display_size", "session_fps", "video_mode", "video_codec",
+                "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "vaapi_video", "diagnostics"):
+        default = False if key == "measure_loopback" else None
+        if current["options"].get(key, default) != baseline["options"].get(key, default):
             raise RunFailure(f"comparison mismatch in {key}")
     rows = []
     for profile in current["profiles"]:
@@ -354,7 +356,7 @@ def compare_results(current, baseline):
             if not build.get("CMAKE_BUILD_TYPE") or not required.issubset(build):
                 raise RunFailure(f"missing build metadata for {profile}")
         config = builds[1]["CMAKE_BUILD_TYPE"].upper()
-        settings = required | {key for build in builds for key in build if key.startswith("WAYDISPLAY_ENABLE_")}
+        settings = required | {key for build in builds for key in build if key.startswith("WAYDISPLAY_ENABLE_") or key == "WAYDISPLAY_REGRESSION_TELEMETRY"}
         for flags in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS", "CMAKE_EXE_LINKER_FLAGS"):
             settings.update((flags, f"{flags}_{config}"))
         for key in sorted(settings):
@@ -364,7 +366,10 @@ def compare_results(current, baseline):
                   for report in (baseline, current)]
         if not all(groups):
             raise RunFailure(f"missing successful {profile} runs for comparison")
-        for key in ("remote_present_fps", "frame_interval_p99_ms", "input_p99_ms", "server_cpu_percent",
+        modes = [{r.get("tile_transport") for r in group} for group in groups]
+        if modes[0] != modes[1] or len(modes[0]) > 1:
+            raise RunFailure(f"comparison mismatch in {profile} negotiated tile transport")
+        for key in ("loopback_tx_kib_per_sec", "remote_present_fps", "frame_interval_p99_ms", "input_p99_ms", "server_cpu_percent",
                     "client_cpu_percent", "video_presents", "video_resize_recovery_ms", "audio_signal_packets"):
             samples = [[r[key] for r in group if r.get(key) is not None] for group in groups]
             if all(samples):
@@ -455,6 +460,11 @@ def measure_session(args, spec, profile, directory, run, env, password):
         before = {name: process_stats(pid) for name, pid in processes.items()}
         server_start = server.log.stat().st_size
         start_offset = client.log.stat().st_size
+        # The regression container has its own loopback interface. Count TX
+        # once (both directions), including control traffic and IP headers.
+        loopback = Path("/sys/class/net/lo/statistics/tx_bytes")
+        if args.measure_loopback:
+            bytes_before = int(loopback.read_text())
         start_ns = time.monotonic_ns()
         end_ns = start_ns + round(args.duration * 1e9)
         timeout_ns = round(args.input_timeout * 1e9)
@@ -462,8 +472,15 @@ def measure_session(args, spec, profile, directory, run, env, password):
             driver = Endpoint([str(args.input_driver), str(args.duration)], directory / "input.log", own_group=True,
                               env=dict(os.environ, WAYDISPLAY_CLIENT_PID=str(client.process.pid)))
         hold_until(end_ns)
+        if args.measure_loopback:
+            sent = int(loopback.read_text()) - bytes_before
+            seconds = (time.monotonic_ns() - start_ns) / 1e9
+            if sent <= 0:
+                raise RunFailure("loopback byte counter did not advance")
+            run.update(loopback_tx_bytes=sent, loopback_sample_s=seconds, loopback_tx_kib_per_sec=sent / 1024 / seconds)
         server_end = server.log.stat().st_size
         end_offset = client.log.stat().st_size
+        run["log_window_bytes"] = {server.log.name: [server_start, server_end], client.log.name: [start_offset, end_offset]}
         after = {name: process_stats(pid) for name, pid in processes.items()}
         elapsed = (time.monotonic_ns() - start_ns) / 1e9
         run.update(measurement_start_ns=start_ns, measurement_end_ns=end_ns, resource_sample_elapsed_s=elapsed)
@@ -529,8 +546,24 @@ def measure_session(args, spec, profile, directory, run, env, password):
                 raise RunFailure("\n".join(failures))
 
     server_text = server.log.read_text(errors="replace")
+    if args.tile_transport:
+        pattern = r"tile transport: selected=(tcp|udp)\b"
+        selections = re.findall(pattern, server_text)
+        viewers = [re.findall(pattern, viewer.log.read_text(errors="replace")) for viewer in clients]
+        if len(selections) != len(clients) or viewers != [[mode] for mode in selections] or len(set(selections)) != 1:
+            raise RunFailure(f"transport negotiation mismatch: server={selections}, clients={viewers}")
+        run.update(tile_transport=selections[0], requested_tile_transport=args.tile_transport)
+        if args.tile_transport not in ("auto", selections[0]):
+            raise RunFailure(f"server did not honor {args.tile_transport} tile transport")
     if ready := re.search(r"server ready: tcp=.*? output=(\d+x\d+) renderer=(\w+) video_encoder_policy=(\w+)", server_text):
         run.update(initial_output=ready[1], active_renderer=ready[2], encoder_policy=ready[3])
+    if args.vaapi_video:
+        run["vaapi_video"] = args.vaapi_video
+        if args.vaapi_video in ("encode", "both") and not re.search(
+                r"video encoder configured: backend=\w+_vaapi\b", server_text):
+            raise RunFailure("no configured VAAPI encoder found in the server log")
+        if args.vaapi_video in ("decode", "both") and "VAAPI video decode device initialized:" not in client.log.read_text(errors="replace"):
+            raise RunFailure("no VAAPI decoder device found in the viewer log")
     if any(run["exit_codes"].values()) or "server stopped" not in server_text:
         raise RunFailure(f"unclean endpoint shutdown {run['exit_codes']}")
     if server.workload_pid and Path(f"/proc/{server.workload_pid}").exists():
@@ -561,7 +594,11 @@ def options():
     parser.add_argument("--startup-timeout", type=float, default=60)
     parser.add_argument("--input-timeout", type=float, default=1, help="Correlation deadline in seconds")
     parser.add_argument("--tcp-port", type=int, default=5000)
-    parser.add_argument("--udp-port", type=int, default=6000, help="Local client UDP port")
+    parser.add_argument("--server-udp-port", type=int, help="Server tile source port (default: follow TCP, 0: automatic)")
+    parser.add_argument("--udp-port", type=int, help="Pin the local client UDP port (default: let the viewer choose)")
+    parser.add_argument("--tile-transport", choices=("auto", "udp", "tcp"), help="Request and verify a tile transport")
+    parser.add_argument("--measure-loopback", action="store_true", help="Count all loopback TX bytes in an isolated network namespace")
+    parser.add_argument("--link-cap-kib-per-sec", type=int, help="Client link budget in KiB/s")
     parser.add_argument("--display-size", default="1280x720")
     parser.add_argument("--session-fps", type=int, default=60)
     parser.add_argument("--video-mode", choices=("off", "auto", "force"), default="off")
@@ -575,10 +612,16 @@ def options():
     parser.add_argument("--compositor-renderer", choices=("auto", "pixman", "gles2", "vulkan"))
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument("--software-video", action="store_true")
+    backend.add_argument("--vaapi-video", choices=("encode", "decode", "both"),
+                         help="Force VAAPI on selected endpoints and software on the other endpoint")
     backend.add_argument("--require-gpu-encode", action="store_true",
                          help="Request VAAPI and require DRM PRIME export and encode counters in a complete interval")
     parser.add_argument("--require-video", action="store_true")
     args = parser.parse_args()
+    if args.link_cap_kib_per_sec is not None and not 1 <= args.link_cap_kib_per_sec <= 0xffffffff:
+        parser.error("link cap must be a positive uint32")
+    if args.vaapi_video and args.video_mode != "force":
+        parser.error("--vaapi-video requires --video-mode force")
     if args.require_gpu_encode and (args.video_mode != "force" or args.compositor_renderer == "pixman"):
         parser.error("--require-gpu-encode requires --video-mode force and a GPU compositor")
     if args.require_video and args.video_mode != "force":
@@ -599,8 +642,10 @@ def options():
     if (any(not math.isfinite(s) or s < 0 for s in durations)
             or min(durations[1:]) < 0.001 or args.repeats < 1):
         parser.error("use timings of at least 0.001 s and positive repeats. Warmup may be zero")
-    if any(not 1 <= port <= 65535 for port in (args.tcp_port, args.udp_port)):
-        parser.error("ports must be in 1..65535")
+    if not 1 <= args.tcp_port <= 65535 or (args.udp_port is not None and not 1 <= args.udp_port <= 65535):
+        parser.error("TCP and client UDP ports must be in 1..65535")
+    if args.server_udp_port is not None and not 0 <= args.server_udp_port <= 65535:
+        parser.error("server UDP port must be in 0..65535")
     return args
 
 
@@ -627,13 +672,21 @@ def profiles(args):
         command = "exec " + shlex.join(workload_args)
         server = [str(server_path), "-v", "--listen-ipv4", "127.0.0.1", "--tcp-port", str(args.tcp_port),
                   "--display-size", args.display_size, "--launch-command", command]
-        client = [str(client_path), "127.0.0.1", str(args.tcp_port), str(args.udp_port), "-v",
+        if args.server_udp_port is not None:
+            server.extend(("--udp-port", str(args.server_udp_port)))
+        client = [str(client_path), "127.0.0.1", str(args.tcp_port),
+                  *([str(args.udp_port)] if args.udp_port is not None else []), "-v",
                   "--display-size", args.display_size, "--session-fps", str(args.session_fps),
                   "--video-mode", args.video_mode, "--video-codec", args.video_codec]
+        if args.link_cap_kib_per_sec is not None:
+            client.extend(("--link-cap-kib-per-sec", str(args.link_cap_kib_per_sec)))
         if args.compositor_renderer:
             server.extend(("--compositor-renderer", args.compositor_renderer))
         if args.diagnostics != "off" and args.video_mode == "off":
             server.extend(("--video-encoder", "off"))
+        elif args.vaapi_video:
+            server.extend(("--video-encoder", "software" if args.vaapi_video == "decode" else "vaapi"))
+            client.extend(("--video-decoder", "software" if args.vaapi_video == "encode" else "vaapi"))
         elif args.require_gpu_encode:
             server.extend(("--video-encoder", "vaapi"))
         elif args.software_video:
@@ -642,6 +695,8 @@ def profiles(args):
             client.extend(("--video-decoder", "software"))
         if not args.audio:
             client.append("--no-audio")
+        if args.tile_transport:
+            client.extend(("--tile-transport", args.tile_transport))
         policy = "off" if profile == "plaintext" else profile
         server.extend(("--security", policy))
         client.extend(("--security", policy))

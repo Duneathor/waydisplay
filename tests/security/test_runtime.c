@@ -396,7 +396,7 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     struct wd_net_listener listener;
     wd_net_listener_init(&listener);
     struct in_addr loopback = {.s_addr = htonl(INADDR_LOOPBACK)};
-    WD_TEST_CHECK(wd_net_listener_open(&listener, 0, &loopback, NULL, NULL));
+    WD_TEST_CHECK(wd_net_listener_open(&listener, 0, 0, &loopback, NULL, NULL));
     struct wd_security_session_registry* r = NULL;
     WD_TEST_CHECK(!wd_security_session_registry_create(&r, NULL, NULL));
     struct wd_secure_admission a;

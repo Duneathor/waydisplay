@@ -7,3 +7,5 @@
 #define ID_PIN 107
 #define ID_NOTICE 108
 #define ID_FULLSCREEN 109
+#define ID_LOG 110
+#define ID_TRANSPORT 111

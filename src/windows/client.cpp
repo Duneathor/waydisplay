@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 #include "connection.hpp"
+#include "session_log.hpp"
 #include "sdl_input.hpp"
 #include <SDL3/SDL_main.h>
 #include "waydisplay/wd_input.h"
@@ -122,7 +123,9 @@ static void run(Settings& settings) {
     check(window != nullptr);
     if (settings.fullscreen) check(SDL_SetWindowFullscreen(window.get(), true));
     Input input(net);
-    bool dirty = true, first = true, received = false;
+    bool dirty = true, first = true;
+    const auto warnAt = SDL_GetTicks() + 5000;
+    bool waiting = settings.logging;
     uint64_t next = 0;
     for (;;) {
         SDL_Event event;
@@ -136,13 +139,22 @@ static void run(Settings& settings) {
         }
         const bool updated = net.pollNetwork(4);
         dirty |= updated;
-        received |= updated;
         const auto now = SDL_GetTicks();
+        if (waiting && !net.receivedTile && now >= warnAt) [[unlikely]] {
+            waiting = false;
+            if (net.surface.config.tile_transport == WD_TILE_TCP)
+                std::fprintf(stderr, "No complete TCP tile after 5 seconds. Check server capture and transport logs.\n");
+            else
+                std::fprintf(stderr, "No complete tile after 5 seconds. TCP connected, local UDP port %u, datagrams received: %llu. "
+                         "SSH -L forwards TCP only. Check UDP delivery from the server.\n",
+                         unsigned(settings.udp), static_cast<unsigned long long>(net.datagrams));
+        }
         if (dirty && now >= next && !(SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED)) {
             present(window.get(), net.surface);
             next = now + 16;
             dirty = false;
-            if (first && received) {
+            if (first && net.receivedTile) {
+                waiting = false;
                 std::puts("Presented first tile update using SDL3 software surfaces");
                 std::fflush(stdout);
                 first = false;
@@ -165,7 +177,15 @@ int main(int argc, char** argv) {
     bool gui = argc == 1;
     if (gui) {
         DWORD ids[2];
-        if (GetConsoleProcessList(ids, 2) == 1) FreeConsole();
+        // Hide only a private console. Keep its descriptors valid for logging
+        // and leave a calling terminal and its redirected output untouched.
+        if (GetConsoleProcessList(ids, 2) == 1) {
+            if (HWND console = GetConsoleWindow()) ShowWindow(console, SW_HIDE);
+        }
+        if (_fileno(stdout) < 0) std::freopen("NUL", "w", stdout);
+        if (_fileno(stderr) < 0) std::freopen("NUL", "w", stderr);
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
     } else {
         if (std::strlen(argv[1]) >= sizeof(settings.address)) return 2;
         std::memcpy(settings.address, argv[1], std::strlen(argv[1]) + 1);
@@ -180,22 +200,25 @@ int main(int argc, char** argv) {
                 break;
             }
         }
+        SessionLog log;
         try {
+            if (settings.logging) log.open();
             run(settings);
+            SDL_Quit();
+            if (settings.logging) std::puts("Viewer closed.");
             break;
         } catch (const std::exception& error) {
             settings.clear();
             SDL_Quit();
+            std::fprintf(stderr, "WayDisplay: %s\n", error.what());
             if (gui) {
                 MessageBoxA(nullptr, error.what(), "WayDisplay connection failed", MB_ICONERROR);
                 continue;
             }
-            std::fprintf(stderr, "WayDisplay: %s\n", error.what());
             status = 1;
             break;
         }
     }
-    SDL_Quit();
     WSACleanup();
     return status;
 }

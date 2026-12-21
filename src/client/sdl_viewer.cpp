@@ -1,3 +1,5 @@
+#include "waydisplay/wd_lock_trace.h"
+#include "waydisplay/wd_branch.h"
 #include "sdl_viewer.hpp"
 
 #include "audio_video_sync.h"
@@ -95,40 +97,6 @@ uint16_t client_local_present_fps(const ClientState& state) {
 
 uint64_t client_local_present_interval_ns(const ClientState& state) {
     return WD_NSEC_PER_SEC / client_local_present_fps(state);
-}
-
-bool client_local_present_due(const ClientState& state, uint64_t last_present_ns, uint64_t now_ns) {
-    if (last_present_ns == 0)
-    {
-        return true;
-    }
-
-    return now_ns - last_present_ns >= client_local_present_interval_ns(state);
-}
-
-uint32_t client_present_delay_ms(const ClientState& state, uint64_t last_present_ns, uint64_t now_ns) {
-    if (last_present_ns == 0)
-    {
-        return 1;
-    }
-
-    const uint64_t interval_ns = client_local_present_interval_ns(state);
-    const uint64_t elapsed_ns  = now_ns - last_present_ns;
-    if (elapsed_ns >= interval_ns)
-    {
-        return 0;
-    }
-
-    uint64_t remaining_ms = (interval_ns - elapsed_ns + WD_NSEC_PER_MSEC - 1ull) / WD_NSEC_PER_MSEC;
-    if (remaining_ms == 0)
-    {
-        remaining_ms = 1;
-    }
-    if (remaining_ms > WD_CLIENT_FRAME_DELAY_MS)
-    {
-        remaining_ms = WD_CLIENT_FRAME_DELAY_MS;
-    }
-    return static_cast<uint32_t>(remaining_ms);
 }
 
 void update_window_size(SDL_Window* window);
@@ -1183,13 +1151,15 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
     std::vector<uint64_t> new_pending_present_generation(config.total_tiles, 0);
     std::vector<ClientPendingTileTelemetry> new_pending_tile_telemetry(config.total_tiles);
     std::vector<uint64_t>                   new_retx_queued_generation(config.total_tiles, 0);
+    std::vector<uint8_t>                    new_retx_retry_shift(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_last_requested_generation(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_last_request_ns(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_inflight_generation(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_inflight_since_ns(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_summary_pending_generation(config.total_tiles, 0);
     std::vector<uint64_t>                   new_retx_summary_pending_since_ns(config.total_tiles, 0);
-    std::vector<uint32_t>                   new_retx_summary_pending_position(config.total_tiles, UINT32_MAX);
+    ClientRepairQueue                       new_retx_queue(config.total_tiles);
+    ClientRepairQueue                       new_summary_queue(config.total_tiles);
     std::vector<uint8_t> new_udp_recv_buffer(WD_UDP_TILE_HEADER_MAX_SIZE + config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
     ClientDirtyTileGrid  new_dirty_tiles;
     if (!configure_client_dirty_tile_grid(new_dirty_tiles, config.width, config.height, config.tile_width, config.tile_height))
@@ -1253,17 +1223,16 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
             std::lock_guard<std::mutex> present_lock(state.present_mutex);
             state.pending_tile_telemetry = std::move(new_pending_tile_telemetry);
         }
-        state.retx_queue.clear();
+        state.retx_queue                      = std::move(new_retx_queue);
         state.retx_queued_generation          = std::move(new_retx_queued_generation);
+        state.retx_retry_shift                = std::move(new_retx_retry_shift);
         state.retx_last_requested_generation  = std::move(new_retx_last_requested_generation);
         state.retx_last_request_ns            = std::move(new_retx_last_request_ns);
         state.retx_inflight_generation        = std::move(new_retx_inflight_generation);
         state.retx_inflight_since_ns          = std::move(new_retx_inflight_since_ns);
         state.retx_summary_pending_generation = std::move(new_retx_summary_pending_generation);
         state.retx_summary_pending_since_ns   = std::move(new_retx_summary_pending_since_ns);
-        state.retx_summary_pending_tiles.clear();
-        state.retx_summary_pending_position      = std::move(new_retx_summary_pending_position);
-        state.retx_summary_pending_count         = 0;
+        state.retx_summary_due_queue             = std::move(new_summary_queue);
         state.next_summary_promote_ns            = 0;
         state.summary_large_repair_not_before_ns = 0;
         state.summary_repair_loss_signal_until_ns.store(0, std::memory_order_relaxed);
@@ -1331,36 +1300,27 @@ bool apply_pending_server_config(ClientState& state, SDL_Window* window, SDL_Ren
     return true;
 }
 
-bool upload_argb_texture_locked(SDL_Texture* texture, const SDL_Rect* rect, const uint32_t* source, int source_pitch, uint32_t width,
-                                uint32_t height) {
-    if (!texture || !source || width == 0 || height == 0 || source_pitch <= 0)
-    {
+// Acquire SDL's write-only storage before taking the framebuffer mutex.
+// No driver call is allowed inside the framebuffer critical section.
+bool upload_argb_texture_locked(ClientState& state, SDL_Texture* texture, const SDL_Rect& rect, uint32_t frame_width,
+                                uint32_t frame_height, uint64_t& wait_ns, uint64_t& hold_ns) {
+    void* pixels = nullptr;
+    int pitch = 0;
+    if (WD_UNLIKELY(!texture || texture->w != static_cast<int>(frame_width) || texture->h != static_cast<int>(frame_height) ||
+                    !SDL_LockTexture(texture, &rect, &pixels, &pitch)))
         return false;
-    }
 
-    void* locked_pixels = nullptr;
-    int   locked_pitch  = 0;
-    if (!SDL_LockTexture(texture, rect, &locked_pixels, &locked_pitch))
-    {
-        return false;
-    }
-
-    const size_t row_bytes = static_cast<size_t>(width) * WD_BYTES_PER_PIXEL;
-    if (locked_pitch < 0 || static_cast<size_t>(locked_pitch) < row_bytes || static_cast<size_t>(source_pitch) < row_bytes)
-    {
-        SDL_UnlockTexture(texture);
-        return false;
-    }
-
-    const auto* src = reinterpret_cast<const uint8_t*>(source);
-    auto*       dst = static_cast<uint8_t*>(locked_pixels);
-    for (uint32_t y = 0; y < height; ++y)
-    {
-        std::memcpy(dst + static_cast<size_t>(y) * locked_pitch, src + static_cast<size_t>(y) * source_pitch, row_bytes);
-    }
-
+    const uint64_t start = wd_now_ns();
+    std::unique_lock<std::mutex> lock(state.framebuffer_mutex);
+    const uint64_t acquired = wd_now_ns();
+    const bool ok = state.framebuffer.size() >= static_cast<size_t>(frame_width) * frame_height &&
+                    copy_frame_region(pixels, pitch, state.framebuffer.data(), frame_width, frame_height, rect);
+    const uint64_t copied = wd_now_ns();
+    lock.unlock();
     SDL_UnlockTexture(texture);
-    return true;
+    wait_ns = acquired - start;
+    hold_ns = copied - acquired;
+    return ok;
 }
 
 bool update_argb_texture(SDL_Texture* texture, const SDL_Rect& rect, const uint32_t* source, int source_pitch, uint32_t width,
@@ -1389,7 +1349,9 @@ void record_texture_upload_stats(ClientState& state, uint64_t started_ns, uint64
 
 void record_texture_call_cost(ClientState& state, ClientTextureUploadCostModel& costs, bool texture_lock, uint64_t started_ns,
                               uint64_t pixels) {
-    observe_texture_upload_call(costs, texture_lock, wd_now_ns() - started_ns, pixels);
+    const uint64_t end_ns = wd_now_ns();
+    wd_trace_span(WD_TRACE_TEXTURE_UPLOAD, started_ns, end_ns);
+    observe_texture_upload_call(costs, texture_lock, end_ns - started_ns, pixels);
     state.stats.sdl_texture_model_update_call_ns.store(costs.update_call_cost_ns, std::memory_order_relaxed);
     state.stats.sdl_texture_model_lock_call_ns.store(costs.lock_call_cost_ns, std::memory_order_relaxed);
     state.stats.sdl_texture_model_pixel_cost_q16.store(costs.pixel_cost_q16, std::memory_order_relaxed);
@@ -1421,49 +1383,26 @@ void record_framebuffer_lock_stats(ClientState& state, uint64_t wait_ns, uint64_
     state.framebuffer_lock_wait_ewma_ns.store(next_ewma, std::memory_order_relaxed);
 }
 
-bool snapshot_full_framebuffer(ClientState& state, uint32_t frame_width, uint32_t frame_height, std::vector<uint32_t>& staging,
-                               ClientTextureUploadCostModel& costs) {
-    const size_t expected_pixels = static_cast<size_t>(frame_width) * static_cast<size_t>(frame_height);
-    if (frame_width == 0 || frame_height == 0 || expected_pixels == 0)
-    {
-        return false;
-    }
-    staging.resize(expected_pixels);
-    const uint64_t               started_ns      = wd_now_ns();
-    const uint64_t               lock_started_ns = wd_now_ns();
-    std::unique_lock<std::mutex> framebuffer_lock(state.framebuffer_mutex);
-    const uint64_t               lock_acquired_ns = wd_now_ns();
-    if (state.framebuffer.size() < expected_pixels)
-    {
-        return false;
-    }
-    std::memcpy(staging.data(), state.framebuffer.data(), expected_pixels * sizeof(uint32_t));
-    const uint64_t lock_released_ns = wd_now_ns();
-    framebuffer_lock.unlock();
-    record_framebuffer_lock_stats(state, lock_acquired_ns - lock_started_ns, lock_released_ns - lock_acquired_ns);
-    record_framebuffer_snapshot_stats(state, costs, started_ns, expected_pixels);
-    return true;
-}
-
-bool upload_full_texture(ClientState& state, SDL_Texture* texture, uint32_t frame_width, uint32_t frame_height,
-                         std::vector<uint32_t>& staging, ClientTextureUploadCostModel& costs) {
+bool upload_frame_region(ClientState& state, SDL_Texture* texture, uint32_t width, uint32_t height, const SDL_Rect& rect,
+                         bool full, ClientTextureUploadCostModel& costs) {
     const uint64_t started_ns = wd_now_ns();
-    if (!snapshot_full_framebuffer(state, frame_width, frame_height, staging, costs))
-    {
+    const uint64_t pixels = static_cast<uint64_t>(rect.w) * rect.h;
+    uint64_t wait_ns = 0, hold_ns = 0;
+    if (WD_UNLIKELY(!upload_argb_texture_locked(state, texture, rect, width, height, wait_ns, hold_ns)))
         return false;
-    }
-    const uint64_t call_started_ns = wd_now_ns();
-    const bool     ok = upload_argb_texture_locked(texture, nullptr, staging.data(), static_cast<int>(frame_width * WD_BYTES_PER_PIXEL),
-                                                   frame_width, frame_height);
-    record_texture_call_cost(state, costs, true, call_started_ns, static_cast<uint64_t>(frame_width) * frame_height);
-    if (ok)
-    {
-        state.stats.framebuffer_staged_uploads.fetch_add(1, std::memory_order_relaxed);
+    record_texture_call_cost(state, costs, true, started_ns, pixels);
+    record_framebuffer_lock_stats(state, wait_ns, hold_ns);
+    state.stats.framebuffer_direct_uploads.fetch_add(1, std::memory_order_relaxed);
+    state.stats.sdl_texture_lock_calls.fetch_add(1, std::memory_order_relaxed);
+    if (full)
         state.stats.sdl_texture_full_uploads.fetch_add(1, std::memory_order_relaxed);
-        state.stats.sdl_texture_lock_calls.fetch_add(1, std::memory_order_relaxed);
-        record_texture_upload_stats(state, started_ns, static_cast<uint64_t>(frame_width) * frame_height);
+    else
+    {
+        state.stats.sdl_texture_partial_uploads.fetch_add(1, std::memory_order_relaxed);
+        state.stats.sdl_texture_dirty_rects.fetch_add(1, std::memory_order_relaxed);
     }
-    return ok;
+    record_texture_upload_stats(state, started_ns, pixels);
+    return true;
 }
 
 struct VideoPresentInfo {
@@ -1658,7 +1597,6 @@ struct StagedTextureRect {
     size_t   pixel_offset     = 0;
     uint32_t width            = 0;
     uint32_t height           = 0;
-    bool     use_texture_lock = false;
 };
 
 bool upload_dirty_texture_rects_staged(ClientState& state, SDL_Texture* texture, const std::vector<ClientDirtyRect>& rects,
@@ -1669,7 +1607,7 @@ bool upload_dirty_texture_rects_staged(ClientState& state, SDL_Texture* texture,
     staged_rects.clear();
     uint64_t total_pixels = 0;
 
-    const auto add_rect = [&](const ClientDirtyRect& rect, bool use_texture_lock) {
+    const auto add_rect = [&](const ClientDirtyRect& rect) {
         if (rect.w == 0 || rect.h == 0 || rect.x >= frame_width || rect.y >= frame_height)
         {
             return true;
@@ -1690,29 +1628,21 @@ bool upload_dirty_texture_rects_staged(ClientState& state, SDL_Texture* texture,
         staged.pixel_offset     = static_cast<size_t>(total_pixels);
         staged.width            = width;
         staged.height           = height;
-        staged.use_texture_lock = use_texture_lock;
         staged_rects.push_back(staged);
         total_pixels += pixels;
         return true;
     };
 
-    staged_rects.reserve(plan.mode == DirtyTextureUploadMode::Bounds ? 1u : rects.size());
     if (plan.mode == DirtyTextureUploadMode::Bounds)
     {
-        if (!add_rect(plan.bounds, true))
-        {
-            return false;
-        }
+        const auto& r = plan.bounds;
+        return upload_frame_region(state, texture, frame_width, frame_height, {r.x, r.y, r.w, r.h}, false, costs);
     }
-    else
+    staged_rects.reserve(rects.size());
+    for (const auto& rect : rects)
     {
-        for (const ClientDirtyRect& rect : rects)
-        {
-            if (!add_rect(rect, false))
-            {
-                return false;
-            }
-        }
+        if (!add_rect(rect)) [[unlikely]]
+            return false;
     }
     staging.resize(static_cast<size_t>(total_pixels));
 
@@ -1741,37 +1671,21 @@ bool upload_dirty_texture_rects_staged(ClientState& state, SDL_Texture* texture,
     record_framebuffer_lock_stats(state, lock_acquired_ns - lock_started_ns, lock_released_ns - lock_acquired_ns);
     record_framebuffer_snapshot_stats(state, costs, snapshot_started_ns, total_pixels);
 
-    uint64_t texture_lock_calls   = 0;
-    uint64_t texture_update_calls = 0;
     for (const StagedTextureRect& staged : staged_rects)
     {
         const uint32_t* source          = staging.data() + staged.pixel_offset;
         const int       source_pitch    = static_cast<int>(staged.width * WD_BYTES_PER_PIXEL);
         const uint64_t  call_started_ns = wd_now_ns();
-        const bool uploaded = staged.use_texture_lock
-                                  ? upload_argb_texture_locked(texture, &staged.rect, source, source_pitch, staged.width, staged.height)
-                                  : update_argb_texture(texture, staged.rect, source, source_pitch, staged.width, staged.height);
-        record_texture_call_cost(state, costs, staged.use_texture_lock, call_started_ns,
-                                 static_cast<uint64_t>(staged.width) * staged.height);
-        if (!uploaded)
-        {
+        const bool uploaded = update_argb_texture(texture, staged.rect, source, source_pitch, staged.width, staged.height);
+        record_texture_call_cost(state, costs, false, call_started_ns, static_cast<uint64_t>(staged.width) * staged.height);
+        if (!uploaded) [[unlikely]]
             return false;
-        }
-        if (staged.use_texture_lock)
-        {
-            ++texture_lock_calls;
-        }
-        else
-        {
-            ++texture_update_calls;
-        }
     }
 
     state.stats.framebuffer_staged_uploads.fetch_add(1, std::memory_order_relaxed);
     state.stats.sdl_texture_partial_uploads.fetch_add(1, std::memory_order_relaxed);
     state.stats.sdl_texture_dirty_rects.fetch_add(staged_rects.size(), std::memory_order_relaxed);
-    state.stats.sdl_texture_lock_calls.fetch_add(texture_lock_calls, std::memory_order_relaxed);
-    state.stats.sdl_texture_update_calls.fetch_add(texture_update_calls, std::memory_order_relaxed);
+    state.stats.sdl_texture_update_calls.fetch_add(staged_rects.size(), std::memory_order_relaxed);
     record_texture_upload_stats(state, started_ns, total_pixels);
     return true;
 }
@@ -1780,15 +1694,13 @@ bool upload_dirty_texture_rects(ClientState& state, SDL_Texture* texture, const 
                                 const DirtyTextureUploadPlan& plan, uint32_t frame_width, uint32_t frame_height,
                                 std::vector<uint32_t>& staging, std::vector<StagedTextureRect>& staged_rects,
                                 ClientTextureUploadCostModel& costs) {
-    /* Never call into SDL while the network producer's framebuffer mutex is
-     * held. Even a small SDL_UpdateTexture() can block in a driver or backend.
-     * Snapshot the selected pixels first, then perform all renderer calls after
-     * releasing the model lock. */
+    /* Multiple updates share one snapshot. Bounds and full frames can
+     * copy directly into a single locked SDL region. */
     return upload_dirty_texture_rects_staged(state, texture, rects, plan, frame_width, frame_height, staging, staged_rects, costs);
 }
 
 bool client_send_keyboard_key_checked(ClientState& state, uint16_t evdev_key_code, bool pressed) {
-    if (client_send_keyboard_key(state, evdev_key_code, pressed))
+    if (client_send_keyboard_key(state, evdev_key_code, pressed)) [[likely]]
     {
         return true;
     }
@@ -1847,7 +1759,7 @@ void release_forwarded_pointer_buttons(ClientState& state) {
             pointer.button_state        = WD_POINTER_BUTTON_RELEASED;
             pointer.modifiers           = current_pointer_modifiers();
 
-            if (!client_send_pointer_event(state, pointer))
+            if (!client_send_pointer_event(state, pointer)) [[unlikely]]
             {
                 WD_LOG_ERROR("failed to release forwarded pointer button=%u", linux_button);
             }
@@ -1975,7 +1887,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
         pointer.y                   = map_mouse_coord_y(event.motion.y);
         pointer.modifiers           = current_pointer_modifiers();
 
-        if (!client_send_pointer_event(state, pointer))
+        if (!client_send_pointer_event(state, pointer)) [[unlikely]]
         {
             WD_LOG_ERROR("failed to send pointer motion");
             state.session.running.store(false, std::memory_order_relaxed);
@@ -2050,7 +1962,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
         pointer.button_state        = pressed ? WD_POINTER_BUTTON_PRESSED : WD_POINTER_BUTTON_RELEASED;
         pointer.modifiers           = current_pointer_modifiers();
 
-        if (!client_send_pointer_event(state, pointer))
+        if (!client_send_pointer_event(state, pointer)) [[unlikely]]
         {
             WD_LOG_ERROR("failed to send pointer button");
             state.session.running.store(false, std::memory_order_relaxed);
@@ -2085,7 +1997,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
              */
             pointer.axis_value = static_cast<int32_t>(-event.wheel.y * WD_CLIENT_WHEEL_AXIS_STEP);
 
-            if (!client_send_pointer_event(state, pointer))
+            if (!client_send_pointer_event(state, pointer)) [[unlikely]]
             {
                 WD_LOG_ERROR("failed to send vertical pointer axis");
                 state.session.running.store(false, std::memory_order_relaxed);
@@ -2105,7 +2017,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
             pointer.axis_value          = static_cast<int32_t>(event.wheel.x * WD_CLIENT_WHEEL_AXIS_STEP);
             pointer.modifiers           = current_pointer_modifiers();
 
-            if (!client_send_pointer_event(state, pointer))
+            if (!client_send_pointer_event(state, pointer)) [[unlikely]]
             {
                 WD_LOG_ERROR("failed to send horizontal pointer axis");
                 state.session.running.store(false, std::memory_order_relaxed);
@@ -2119,21 +2031,12 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
 bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* texture, const ContextMenu& context_menu,
                        bool remote_texture_updated, const VideoPresentInfo& video_present,
                        const ClientPresentTelemetryBatch& tile_telemetry, uint64_t& last_present_ns) {
-    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255))
-    {
-        return log_sdl_error("SDL_SetRenderDrawColor");
-    }
-
-    if (!SDL_RenderClear(renderer))
-    {
-        return log_sdl_error("SDL_RenderClear");
-    }
-
     /* SDL's window size is logical; the renderer destination is in output
      * pixels. Recalculate on presentation, including high-DPI display moves. */
     int output_width  = g_window_width;
     int output_height = g_window_height;
-    if (!SDL_GetRenderOutputSize(renderer, &output_width, &output_height))
+    const bool have_size = SDL_GetRenderOutputSize(renderer, &output_width, &output_height);
+    if (!have_size) [[unlikely]]
     {
         log_sdl_warning("SDL_GetRenderOutputSize");
         output_width  = g_window_width;
@@ -2141,6 +2044,15 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     }
     const ClientVideoPresentationRect rect = client_video_presentation_rect(
         output_width, output_height, g_client_config ? g_client_config->width : 0, g_client_config ? g_client_config->height : 0);
+    /* The frame texture is opaque. Clear only when the draw may leave
+     * uncovered pixels, including letterboxing and failed size queries. */
+    if (!have_size || !client_frame_covers_output(rect, output_width, output_height))
+    {
+        if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255)) [[unlikely]]
+            return log_sdl_error("SDL_SetRenderDrawColor");
+        if (!SDL_RenderClear(renderer)) [[unlikely]]
+            return log_sdl_error("SDL_RenderClear");
+    }
     const SDL_FRect render_rect{static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.w),
                                 static_cast<float>(rect.h)};
     /* Log only geometry changes: confirm physical 1:1 versus genuine scaling
@@ -2152,7 +2064,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     const uint32_t  source_width         = g_client_config ? g_client_config->width : 0;
     const uint32_t  source_height        = g_client_config ? g_client_config->height : 0;
     if (output_width != logged_output_width || output_height != logged_output_height || source_width != logged_source_width ||
-        source_height != logged_source_height)
+        source_height != logged_source_height) [[unlikely]]
     {
         WD_LOG_DEBUG("SDL presentation geometry: source=%ux%u output=%dx%d destination=%d,%d %dx%d pixel_exact=%s", source_width,
                      source_height, output_width, output_height, rect.x, rect.y, rect.w, rect.h, rect.pixel_exact ? "yes" : "no");
@@ -2161,7 +2073,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         logged_source_width  = source_width;
         logged_source_height = source_height;
     }
-    if (!SDL_RenderTexture(renderer, texture, nullptr, &render_rect))
+    if (!SDL_RenderTexture(renderer, texture, nullptr, &render_rect)) [[unlikely]]
     {
         return log_sdl_error("SDL_RenderTexture");
     }
@@ -2169,22 +2081,31 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
     render_context_menu(renderer, context_menu);
 
     const uint64_t present_started_ns = wd_now_ns();
-    if (!SDL_RenderPresent(renderer))
+    if (!SDL_RenderPresent(renderer)) [[unlikely]]
     {
         return log_sdl_error("SDL_RenderPresent");
     }
 
     const uint64_t present_ns         = wd_now_ns();
     const uint64_t present_elapsed_ns = present_ns - present_started_ns;
+    wd_trace_span(WD_TRACE_PRESENT, present_started_ns, present_ns);
+    wd_trace_span(WD_TRACE_PRESENT_GAP, last_present_ns, present_ns);
     state.stats.sdl_render_frames.fetch_add(1, std::memory_order_relaxed);
     if (remote_texture_updated)
     {
         state.stats.sdl_remote_frames.fetch_add(1, std::memory_order_relaxed);
-        if (state.stream_config.performance_trace)
-            wd_log_status("perf-frame: presented_ns=%llu size=%ux%u epoch=%llu tiles=%llu",
+        if (state.stream_config.performance_trace) [[unlikely]]
+            wd_log_status("perf-frame: presented_ns=%llu size=%ux%u epoch=%llu tiles=%llu oldest_ns=%llu newest_ns=%llu claimed_ns=%llu "
+                          "present_start_ns=%llu completions=%llu claim_age_sum_ns=%llu",
                           static_cast<unsigned long long>(present_ns), (unsigned)state.config.width, (unsigned)state.config.height,
-                          (unsigned long long)(video_present.valid ? video_present.content_epoch : tile_telemetry.content_epoch),
-                          (unsigned long long)tile_telemetry.tile_count);
+                          static_cast<unsigned long long>(video_present.valid ? video_present.content_epoch : tile_telemetry.content_epoch),
+                          static_cast<unsigned long long>(tile_telemetry.tile_count),
+                          static_cast<unsigned long long>(tile_telemetry.oldest_completion_ns),
+                          static_cast<unsigned long long>(tile_telemetry.newest_completion_ns),
+                          static_cast<unsigned long long>(tile_telemetry.claimed_ns),
+                          static_cast<unsigned long long>(present_started_ns),
+                          static_cast<unsigned long long>(tile_telemetry.completion_count),
+                          static_cast<unsigned long long>(tile_telemetry.completion_age_sum_ns));
         if (!video_present.valid)
         {
             state.stats.tile_frames_presented.fetch_add(1, std::memory_order_relaxed);
@@ -2369,6 +2290,8 @@ int run_sdl_viewer(ClientState& state) {
     uint16_t                                pending_resize_height     = 0;
     uint64_t                                pending_resize_since_ns   = 0;
     uint64_t                                last_present_ns           = 0;
+    uint64_t                                last_frame_start_ns       = 0;
+    uint64_t                                last_repair_frame_ns      = 0;
     ContextMenu                             context_menu;
     ClientTilePresentation                  tiles;
     ClientVideoFrameBuffer                  video_upload_frame;
@@ -2503,15 +2426,26 @@ int run_sdl_viewer(ClientState& state) {
         bool       remote_frame_dirty     = false;
         bool       remote_texture_updated = false;
         uint32_t   video_hold_wait_ms     = 0;
+        bool       waiting_for_surface    = false;
 
-        const bool video_frame_pending  = state.pending_video_frame_dirty.load(std::memory_order_acquire);
-        const bool remote_dirty_pending = video_frame_pending || state.pending_dirty_rect_count.load(std::memory_order_acquire) != 0 ||
-                                          state.pending_tile_upload_count.load(std::memory_order_acquire) != 0;
-        if (local_frame_dirty || remote_dirty_pending)
+        const bool     video_frame_pending  = state.pending_video_frame_dirty.load(std::memory_order_acquire);
+        const bool     dirty_grid_pending   = state.pending_dirty_rect_count.load(std::memory_order_acquire) != 0;
+        const uint64_t queued_uploads       = state.pending_tile_upload_count.load(std::memory_order_acquire);
+        const bool     remote_dirty_pending = video_frame_pending || dirty_grid_pending || queued_uploads != 0;
+        const uint64_t frame_start_ns       = (local_frame_dirty || remote_dirty_pending) ? wd_now_ns() : 0;
+        const bool repair_ready = !video_frame_pending && state.pending_repair_present.load(std::memory_order_acquire);
+        remote_frame_dirty = remote_dirty_pending &&
+            (local_frame_dirty || client_remote_frame_wait_ns(last_frame_start_ns, last_repair_frame_ns, frame_start_ns,
+                                                              client_local_present_interval_ns(state), repair_ready) == 0);
+
+        uint64_t burst_wait_ns = 0;
+        if (remote_frame_dirty && !local_frame_dirty && !video_frame_pending && !dirty_grid_pending &&
+            !texture_needs_full_upload && !repair_ready)
         {
-            const uint64_t present_check_ns = wd_now_ns();
-            remote_frame_dirty =
-                remote_dirty_pending && (local_frame_dirty || client_local_present_due(state, last_present_ns, present_check_ns));
+            burst_wait_ns = client_tile_burst_wait_ns(queued_uploads, state.tile_burst_start_ns.load(std::memory_order_relaxed),
+                                                      frame_start_ns, WD_CLIENT_TILE_BURST_NS,
+                                                      state.stats.latest_input_event_timestamp_ns.load(std::memory_order_relaxed) != 0);
+            remote_frame_dirty = burst_wait_ns == 0;
         }
 
         if (local_frame_dirty || remote_frame_dirty)
@@ -2522,6 +2456,7 @@ int run_sdl_viewer(ClientState& state) {
 
             VideoPresentInfo video_present;
             tiles.generations.clear();
+            tiles.includes_repair = false;
             tiles.telemetry.clear();
             struct wd_client_content_ownership_snapshot uploaded_ownership{};
             bool                                        content_texture_updated = false;
@@ -2572,10 +2507,11 @@ int run_sdl_viewer(ClientState& state) {
                         wd_client_stream_ownership_snapshot(&state.stream_ownership);
                     const bool stale_video_needs_tile_restore = video_result_stale && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES;
                     bool       pending_surface_tile_ready     = true;
-                    if (fallback_texture && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES)
+                    if (fallback_texture && ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES) [[unlikely]]
                     {
                         std::lock_guard<std::mutex> generation_lock(state.generation_mutex);
                         pending_surface_tile_ready = client_tile_frame_complete(state.received_generation);
+                        waiting_for_surface        = !pending_surface_tile_ready;
                     }
                     const bool allow_tile_upload =
                         pending_surface_tile_ready && (!video_result_stale || ownership.owner == WD_CLIENT_CONTENT_OWNER_TILES);
@@ -2583,23 +2519,26 @@ int run_sdl_viewer(ClientState& state) {
                     bool direct_tile_updated = false;
                     if (allow_tile_upload)
                     {
-                        tiles.claim(state, texture_needs_full_upload || stale_video_needs_tile_restore);
+                        const bool force_full = texture_needs_full_upload || stale_video_needs_tile_restore;
+                        tiles.claim(state, force_full);
                         uploaded_ownership   = tiles.ownership;
                         upload_has_ownership = true;
-                        const bool direct_upload_ok = upload_completed_tiles_direct(state, texture, tiles.uploads, tiles.direct_rects);
+                        const auto path = tiles.prepare_uploads(state, force_full, texture_upload_costs);
+                        const bool direct_upload_ok = path == TileUploadPath::Staged ||
+                            (path == TileUploadPath::Direct && upload_completed_tiles_direct(state, texture, tiles.uploads, tiles.direct_rects));
                         recycle_direct_tile_upload_buffers(state, tiles.uploads);
-                        if (!direct_upload_ok)
+                        if (!direct_upload_ok) [[unlikely]]
                         {
                             tiles.finish(state, false);
-                            WD_LOG_ERROR("failed to upload completed tile directly: %s", SDL_GetError());
+                            WD_LOG_ERROR("failed to prepare or upload completed tiles: %s", SDL_GetError());
                             state.session.running.store(false, std::memory_order_relaxed);
                             break;
                         }
-                        direct_tile_updated = !tiles.direct_rects.empty();
+                        direct_tile_updated = path == TileUploadPath::Direct && !tiles.direct_rects.empty();
                     }
 
                     const auto& dirty_rects = tiles.dirty_rects;
-                    const uint64_t                        source_dirty_rect_count = dirty_rects.size();
+                    const uint64_t                        source_dirty_rect_count = allow_tile_upload ? dirty_rects.size() : 0;
                     const ClientRemoteTilePresentDecision tile_present_decision =
                         client_remote_tile_present_decide(remote_frame_dirty, direct_tile_updated, texture_needs_full_upload,
                                                           stale_video_needs_tile_restore, source_dirty_rect_count);
@@ -2638,7 +2577,9 @@ int run_sdl_viewer(ClientState& state) {
                     if (upload_full)
                     {
                         tile_texture_updated =
-                            upload_full_texture(state, texture, frame_width, frame_height, tile_upload_pixels, texture_upload_costs);
+                            upload_frame_region(state, texture, frame_width, frame_height,
+                                               {0, 0, static_cast<int>(frame_width), static_cast<int>(frame_height)}, true,
+                                               texture_upload_costs);
                     }
                     else if (allow_tile_upload && source_dirty_rect_count != 0)
                     {
@@ -2681,7 +2622,7 @@ int run_sdl_viewer(ClientState& state) {
             }
 
             const bool should_present = !upload_stale && (local_frame_dirty || remote_texture_updated);
-            if (should_present)
+            if (should_present) [[likely]]
             {
                 if (!present_sdl_frame(state, renderer, active_texture, context_menu, remote_texture_updated, video_present,
                                        tiles.telemetry, last_present_ns))
@@ -2699,6 +2640,11 @@ int run_sdl_viewer(ClientState& state) {
                     fallback_texture = nullptr;
                 }
 
+                last_frame_start_ns = frame_start_ns;
+                if (tiles.includes_repair) [[unlikely]]
+                {
+                    last_repair_frame_ns = frame_start_ns;
+                }
                 tiles.finish(state, true);
                 frame_dirty = false;
                 if (content_texture_updated && !upload_stale)
@@ -2730,11 +2676,25 @@ int run_sdl_viewer(ClientState& state) {
         }
         else if (!frame_dirty)
         {
-            wait_ms = video_hold_wait_ms != 0 ? video_hold_wait_ms : client_present_delay_ms(state, last_present_ns, wd_now_ns());
+            if (video_hold_wait_ms != 0) [[unlikely]]
+            {
+                wait_ms = video_hold_wait_ms;
+            }
+            else
+            {
+                const uint64_t wait_start_ns = wd_now_ns();
+                const bool repair_pending = state.pending_repair_present.load(std::memory_order_acquire) &&
+                                            !state.pending_video_frame_dirty.load(std::memory_order_acquire);
+                const uint64_t remaining_ns = burst_wait_ns != 0 && !repair_pending
+                    ? client_frame_wait_ns(frame_start_ns, wait_start_ns, burst_wait_ns)
+                    : client_remote_frame_wait_ns(last_frame_start_ns, last_repair_frame_ns, wait_start_ns,
+                                                  client_local_present_interval_ns(state), repair_pending);
+                wait_ms = client_present_wait_ms(remaining_ns, WD_CLIENT_FRAME_DELAY_MS, waiting_for_surface || last_frame_start_ns == 0);
+            }
         }
         if (wait_ms != 0)
         {
-            if (render_wake_uses_sdl)
+            if (render_wake_uses_sdl) [[likely]]
             {
                 SDL_Event wait_event{};
                 if (SDL_WaitEventTimeout(&wait_event, static_cast<Sint32>(wait_ms)) && wait_event.type != render_wake_event_type)

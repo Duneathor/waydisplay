@@ -1,19 +1,38 @@
 # Connect two computers
 
-Use two Linux computers on the same private network or connected through a trusted VPN. Start with the [secure connection instructions](../README.md#connect-securely) if both builds support full mode.
+Run the server on Linux and the viewer on Linux or [Windows](../packaging/windows/README.md). Use [full security](../README.md#connect-securely) for authenticated encryption. Choose the same security mode on both endpoints. Protocol v4 supports UDP and TCP tiles in all three modes.
 
 ## Find the server address
 
-On the server, open its network settings and look for the IPv4 address of the wired or Wi-Fi connection. You can also run `ip -4 -brief addr show scope global` in a terminal. If you see `192.168.1.50/24`, use just `192.168.1.50`. With a VPN, use the server’s VPN address. Use `127.0.0.1` only when both programs run on the same computer.
+On the server, run `ip -4 -brief addr show scope global`. For an entry such as `192.168.1.50/24`, enter `192.168.1.50` in the viewer. For a VPN use the server’s VPN address. The default server bind address `0.0.0.0` covers all IPv4 interfaces. Restrict it with `--listen-ipv4` when appropriate.
+
+## Ports and firewall rules
+
+Allow only the intended peers. TCP and UDP use separate firewall rules even when their port numbers match.
+
+| Traffic | Source | Destination |
+| --- | --- | --- |
+| Control, input, selection and optional media channels | Client TCP connections | Server TCP 5000 |
+| UDP throughput probe and tiles | Server UDP 5000 | Viewer UDP 5000 by default |
+| Optional path MTU probe | Temporary server UDP port | Same viewer UDP port |
+| Full-mode UDP path validation | Server challenge and viewer reply | Each offered UDP endpoint and its return path |
+
+The server announces its main UDP source port in the configuration. A rule restricting the server source to UDP 5000 can block the separate MTU probe. The main path can still work with a conservative payload size. The MTU probe never needs a second fixed viewer port.
+
+- **Server.** `--tcp-port 5500` moves the TCP listener and main UDP sender to 5500. To choose a separate source, use `--udp-port 5501`. A value of zero requests an OS-assigned port for that socket. Check `tcp=` and `udp_sender=` in the `server ready` line. The server binds both sockets at startup, even for TCP-only viewers.
+- **Linux viewer.** The two optional numbers after the address are the server TCP port and the viewer's local UDP port. If the local default is busy, Linux chooses a free port before the handshake. This commonly happens on a single machine. To require a predictable destination for firewall rules, choose a free port explicitly, for example `waydisplay-client 192.168.1.50 5000 6500 --tile-transport udp`.
+- **Windows viewer.** Enter the listener port in **TCP port** and the viewer's own receive port in **Local UDP port**. If UDP 5000 is occupied, choose another free local port or use **TCP only**.
+
+## TCP-only connections
+
+Auto prefers UDP and selects TCP if UDP setup fails. A TCP-only connection needs just the server TCP listener through the firewall. For an authorized SSH local forward use the forwarded TCP port and `127.0.0.1` in the viewer. Select **TCP only** or `--tile-transport tcp` to skip probes. A local TCP forward cannot forward UDP, even on the same port number. With full security, verify the actual WayDisplay server fingerprint for the address and TCP port used by the viewer.
 
 ## If the connection fails
 
-- Leave the server terminal open and wait for `server ready`. Run the client from a different terminal or computer.
-- Check the address, port, and security mode on both sides. The default server TCP port is 5000 and the default client UDP port is 6000.
-- If there is a firewall, ask its administrator to allow the client to reach the server’s TCP port and allow UDP between the two hosts. The server chooses its UDP port at startup and prints it on the `server ready` line. A TCP-only tunnel cannot carry tiles.
-- If the server reports a graphics error, try adding `--compositor-renderer pixman` to its command. If the viewer connects but stays blank, try `--video-mode off` on the client to use tile streaming.
-- A message ending in `using nonblocking sockets` means that endpoint fell back after io_uring setup or probing failed. Check for `server ready` and a remote frame before diagnosing a connection failure. Run as a normal user. Only the [ring-specific benchmarks](security/benchmarks.md) require a working ring.
+1. Wait for `server ready`. A TCP or UDP bind failure means that socket could not start. Check local listeners with `ss -lntu` and choose an available port. Run the server under a normal Linux login with a user runtime directory.
+2. Check the server address, TCP port, protocol version and security mode. Authentication errors end the connection. See [security troubleshooting](security/runtime-configuration.md).
+3. Enable `-v` or **Write log**. Check for `selected=udp` or `selected=tcp`. If UDP stops working after setup, reconnect to renegotiate. Try TCP only to isolate UDP delivery problems.
+4. If the viewer is blank, check that the launched app is installed. Konsole is the default. Try another app with `--launch-command`, software capture with `--compositor-renderer pixman`, or tiles only with `--video-mode off` on Linux.
+5. A message ending in `using nonblocking sockets` describes the I/O backend. It can appear with either transport. Only [ring-specific benchmarks](security/benchmarks.md) require a working io_uring backend.
 
-For a server without an attached monitor, use an ordinary Linux login session so it has a user runtime directory. The first launched app defaults to Konsole. Pick a different installed app with `--launch-command` if needed.
-
-See [command-line examples](command-line.md) and [security troubleshooting](security/runtime-configuration.md).
+See the [command-line examples](command-line.md#addresses-and-ports) for independent overrides.

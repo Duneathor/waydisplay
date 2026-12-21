@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
 
 #include <stdbool.h>
@@ -11,19 +12,19 @@
 extern "C" {
 #endif
 
-#define WD_PROTOCOL_VERSION 2u
+#define WD_PROTOCOL_VERSION 4u
 
 #if defined(_MSC_VER) && defined(_M_X64)
 /* MSVC x64 is little endian and does not define the GNU byte-order macros. */
 #elif !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "WayDisplay protocol version 2 requires a little-endian host"
+#error "WayDisplay protocol version 3 requires a little-endian host"
 #endif
 
 /*
- * Protocol version 2 requires little-endian peers.
+ * Protocol version 3 requires little-endian peers.
  * Fixed-width packed C structures are the wire ABI. One-byte packing,
  * the asserted structure sizes below, and little-endian field order are part
- * of the protocol-v2 contract.
+ * of the protocol-v3 contract.
  */
 #define WD_TCP_MAGIC                    0x54434457u
 #define WD_TCP_HEADER_WIRE_SIZE         12u
@@ -31,7 +32,7 @@ extern "C" {
 #define WD_UDP_TILE_ID_MTU_PROBE        0xffffu
 #define WD_UDP_TILE_ID_THROUGHPUT_PROBE 0xfffeu
 
-/* Security profile v1 wraps, but does not change, application protocol v2.
+/* Security profile v1 wraps, but does not change, application protocol v3.
  * These constants are fixed wire/profile values, not policy knobs. All
  * multi-byte security fields are encoded explicitly in little-endian order.
  * The byte-array layouts document offsets without alignment assumptions or
@@ -207,6 +208,7 @@ enum wd_message_type {
     WD_MSG_LAUNCH_COMMAND          = 29,
     WD_MSG_CLIPBOARD_PASTE         = 30,
     WD_MSG_PRIMARY_PASTE           = 31,
+    WD_MSG_TCP_TILE                = 32,
 };
 
 enum wd_protocol_error_code {
@@ -341,6 +343,19 @@ struct wd_tcp_header {
     uint32_t payload_size;
 };
 
+/* Only the offer may use AUTO. TCP carries one complete encoded tile per
+ * frame, including the normal tile header and optional input sequence. */
+enum wd_tile_transport {
+    WD_TILE_UDP  = 0,
+    WD_TILE_AUTO = 1,
+    WD_TILE_TCP  = 2,
+};
+#define WD_TCP_TILE_PAYLOAD_MAX 49152u
+
+static inline bool wd_tile_transport_matches(uint8_t requested, uint8_t selected) {
+    return (selected == WD_TILE_UDP || selected == WD_TILE_TCP) && (requested == WD_TILE_AUTO || requested == selected);
+}
+
 struct wd_client_hello_payload {
     uint16_t client_udp_port;
 
@@ -401,6 +416,12 @@ struct wd_client_hello_payload {
     uint8_t  audio_max_channels;
     uint8_t  audio_reserved;
     uint16_t audio_target_latency_ms;
+
+    /* Protocol v3. Hardware is a subset of the effective offer. CPU count is
+     * rounded down to 1, 2, 4 or 8 (8+), or zero if unknown or unused. */
+    uint8_t video_hw_codecs;
+    uint8_t video_decode_cpus;
+    uint8_t tile_transport;
 };
 
 enum wd_server_capability {
@@ -461,6 +482,7 @@ struct wd_server_config_payload {
     uint16_t tile_reassembly_timeout_ms;
     uint16_t active_summary_interval_ms;
     uint16_t clean_summary_interval_ms;
+    uint8_t  tile_transport;
 };
 
 struct wd_link_probe_payload {
@@ -604,7 +626,7 @@ struct wd_client_stats_payload {
     uint32_t audio_video_sync_hold_current_ms;
     uint32_t audio_video_sync_hold_max_ms;
 
-    /* Protocol v2 performance telemetry. These are interval deltas except the
+    /* Protocol v3 performance telemetry. These are interval deltas except the
      * depth/max fields, which describe the reporting interval. */
     uint64_t video_gpu_frames_presented;
     uint64_t video_gpu_present_failures;
@@ -765,7 +787,7 @@ enum wd_tile_size {
     WD_TILE_16x16  = 3,
 };
 
-/* Protocol v2 uses one canonical base header for every tile fragment.
+/* Protocol v3 uses one canonical base header for every tile fragment.
  * tile_payload_size is the total compressed or uncompressed tile payload.
  * The optional input sequence extension is legal only on packet zero. */
 struct wd_udp_tile_packet_header {
@@ -930,7 +952,7 @@ static inline bool wd_udp_tile_packet_encode_header(void* destination, size_t de
 }
 
 static inline bool wd_udp_tile_packet_decode(const void* packet, size_t packet_size, struct wd_udp_tile_packet_decoded* out) {
-    if (!packet || !out || packet_size < sizeof(struct wd_udp_tile_packet_header))
+    if (WD_UNLIKELY(!packet || !out || packet_size < sizeof(struct wd_udp_tile_packet_header)))
     {
         return false;
     }
@@ -940,10 +962,10 @@ static inline bool wd_udp_tile_packet_decode(const void* packet, size_t packet_s
     const uint16_t header_size = wd_udp_tile_header_size_for_flags(wire.flags);
     uint16_t       tile_width  = 0;
     uint16_t       tile_height = 0;
-    if (header_size == 0 || packet_size < header_size || wire.session_id == 0 || wire.connection_token == 0 || wire.content_epoch == 0 ||
-        wire.reserved != 0 || wire.tile_pkt_count == 0 || wire.tile_pkt_id >= wire.tile_pkt_count || wire.payload_size == 0 ||
-        wire.tile_payload_size == 0 || wire.payload_size > wire.tile_payload_size || wire.tile_generation == 0 ||
-        !wd_tile_dimensions_for_size_code(wire.tile_size, &tile_width, &tile_height))
+    if (WD_UNLIKELY(header_size == 0 || packet_size < header_size || wire.session_id == 0 || wire.connection_token == 0 ||
+                    wire.content_epoch == 0 || wire.reserved != 0 || wire.tile_pkt_count == 0 || wire.tile_pkt_id >= wire.tile_pkt_count ||
+                    wire.payload_size == 0 || wire.tile_payload_size == 0 || wire.payload_size > wire.tile_payload_size ||
+                    wire.tile_generation == 0 || !wd_tile_dimensions_for_size_code(wire.tile_size, &tile_width, &tile_height)))
     {
         return false;
     }
@@ -980,6 +1002,13 @@ static inline bool wd_udp_tile_packet_decode(const void* packet, size_t packet_s
     return (size_t)header_size + (size_t)out->payload_size == packet_size;
 }
 
+static inline bool wd_tcp_tile_valid(const void* packet, size_t size) {
+    struct wd_udp_tile_packet_decoded h;
+    return wd_udp_tile_packet_decode(packet, size, &h) && h.tile_pkt_count == 1 &&
+           h.payload_size == h.tile_payload_size && h.payload_size <= WD_TCP_TILE_PAYLOAD_MAX &&
+           size == (size_t)h.header_size + h.payload_size;
+}
+
 static inline bool wd_udp_tile_fragment_layout_valid(const struct wd_udp_tile_packet_decoded* header, size_t packet_size,
                                                      uint16_t udp_payload_target, uint32_t total_payload_size) {
     if (!header || udp_payload_target == 0 || total_payload_size == 0 || total_payload_size != header->tile_payload_size)
@@ -993,8 +1022,8 @@ static inline bool wd_udp_tile_fragment_layout_valid(const struct wd_udp_tile_pa
     }
 
     const uint32_t expected_packet_count = (total_payload_size + (uint32_t)udp_payload_target - 1u) / (uint32_t)udp_payload_target;
-    if (expected_packet_count == 0 || expected_packet_count > UINT8_MAX || header->tile_pkt_count != expected_packet_count ||
-        header->tile_pkt_id >= expected_packet_count)
+    if (WD_UNLIKELY(expected_packet_count == 0 || expected_packet_count > UINT8_MAX || header->tile_pkt_count != expected_packet_count ||
+                    header->tile_pkt_id >= expected_packet_count))
     {
         return false;
     }
@@ -1130,8 +1159,8 @@ static_assert(WD_SECURITY_UDP_REKEY_HARD_PACKETS <= WD_SECURITY_UDP_PACKET_NUMBE
 static_assert(sizeof(struct wd_tcp_header) == WD_TCP_HEADER_WIRE_SIZE, "unexpected wd_tcp_header size");
 static_assert(sizeof(struct wd_udp_tile_packet_header) == 36, "unexpected wd_udp_tile_packet_header size");
 static_assert(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "unexpected maximum wd_udp_tile_packet_header size");
-static_assert(sizeof(struct wd_client_hello_payload) == 44, "unexpected wd_client_hello_payload size");
-static_assert(sizeof(struct wd_server_config_payload) == 101, "unexpected wd_server_config_payload size");
+static_assert(sizeof(struct wd_client_hello_payload) == 47, "unexpected wd_client_hello_payload size");
+static_assert(sizeof(struct wd_server_config_payload) == 102, "unexpected wd_server_config_payload size");
 static_assert(sizeof(struct wd_tile_generation_entry) == 10, "unexpected wd_tile_generation_entry size");
 static_assert(sizeof(struct wd_tile_summary_payload_header) == 28, "unexpected wd_tile_summary_payload_header size");
 static_assert(sizeof(struct wd_tile_repair_request_payload_header) == 19, "unexpected wd_tile_repair_request_payload_header size");
@@ -1176,8 +1205,8 @@ _Static_assert(WD_SECURITY_UDP_REKEY_HARD_PACKETS <= WD_SECURITY_UDP_PACKET_NUMB
 _Static_assert(sizeof(struct wd_tcp_header) == WD_TCP_HEADER_WIRE_SIZE, "unexpected wd_tcp_header size");
 _Static_assert(sizeof(struct wd_udp_tile_packet_header) == 36, "unexpected wd_udp_tile_packet_header size");
 _Static_assert(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "unexpected maximum wd_udp_tile_packet_header size");
-_Static_assert(sizeof(struct wd_client_hello_payload) == 44, "unexpected wd_client_hello_payload size");
-_Static_assert(sizeof(struct wd_server_config_payload) == 101, "unexpected wd_server_config_payload size");
+_Static_assert(sizeof(struct wd_client_hello_payload) == 47, "unexpected wd_client_hello_payload size");
+_Static_assert(sizeof(struct wd_server_config_payload) == 102, "unexpected wd_server_config_payload size");
 _Static_assert(sizeof(struct wd_tile_generation_entry) == 10, "unexpected wd_tile_generation_entry size");
 _Static_assert(sizeof(struct wd_tile_summary_payload_header) == 28, "unexpected wd_tile_summary_payload_header size");
 _Static_assert(sizeof(struct wd_tile_repair_request_payload_header) == 19, "unexpected wd_tile_repair_request_payload_header size");
@@ -1293,7 +1322,10 @@ static inline bool wd_tile_repair_count_is_valid(uint16_t request_count, uint16_
 
 static inline bool wd_client_hello_payload_is_valid(const struct wd_client_hello_payload* hello, uint32_t payload_size) {
     if (!hello || !wd_fixed_payload_size_is_valid(payload_size, sizeof(*hello)) || (hello->capabilities & ~WD_CLIENT_CAP_MASK) != 0 ||
-        (hello->video_codecs & ~WD_VIDEO_CODEC_MASK) != 0 || hello->video_reserved != 0 ||
+        hello->tile_transport > WD_TILE_TCP || (hello->video_codecs & ~WD_VIDEO_CODEC_MASK) != 0 || hello->video_reserved != 0 ||
+        (hello->video_hw_codecs & ~hello->video_codecs) != 0 ||
+        (hello->video_decode_cpus != 0 && hello->video_decode_cpus != 1 && hello->video_decode_cpus != 2 &&
+         hello->video_decode_cpus != 4 && hello->video_decode_cpus != 8) ||
         (hello->audio_codecs & ~WD_AUDIO_CODEC_MASK) != 0 || hello->audio_reserved != 0 || hello->video_mode > WD_VIDEO_MODE_FORCE ||
         hello->video_min_dirty_percent > WD_VIDEO_MIN_DIRTY_PERCENT_MAX ||
         hello->video_exit_dirty_percent > WD_VIDEO_EXIT_DIRTY_PERCENT_MAX || hello->video_enter_seconds > WD_VIDEO_ENTER_SECONDS_MAX ||
@@ -1316,7 +1348,7 @@ static inline bool wd_client_hello_payload_is_valid(const struct wd_client_hello
             return false;
         }
     }
-    else if (hello->video_codecs != 0 || hello->video_transport != 0)
+    else if (hello->video_codecs != 0 || hello->video_transport != 0 || hello->video_decode_cpus != 0)
     {
         return false;
     }

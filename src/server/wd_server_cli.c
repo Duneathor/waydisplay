@@ -178,6 +178,7 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
     memset(options, 0, sizeof(*options));
     options->security_policy       = wd_security_policy_default();
     bool security_explicit         = false;
+    bool udp_port_explicit         = false;
     options->app_command           = WD_SERVER_DEFAULT_APP_COMMAND;
     options->tcp_port              = WD_DEFAULT_TCP_PORT;
     options->output_scale          = WD_SERVER_DEFAULT_OUTPUT_SCALE;
@@ -242,6 +243,15 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
                 return WD_SERVER_CLI_ERROR;
             }
         }
+        else if (strcmp(argument, "--udp-port") == 0)
+        {
+            if (++i >= argc || !wd_server_cli_parse_u16(argv[i], 0, UINT16_MAX, &options->udp_port))
+            {
+                wd_server_cli_set_error(error_message, error_message_size, "invalid --udp-port value, expected 0 through %u", UINT16_MAX);
+                return WD_SERVER_CLI_ERROR;
+            }
+            udp_port_explicit = true;
+        }
         else if (strcmp(argument, "--display-size") == 0)
         {
             uint32_t width  = 0;
@@ -295,6 +305,8 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
         }
     }
 
+    if (!udp_port_explicit)
+        options->udp_port = options->tcp_port;
     const char* security_error = wd_security_policy_startup_error(options->security_policy);
     if (security_error)
     {

@@ -24,23 +24,43 @@ struct Connection {
     std::array<uint8_t, WD_IPV4_UDP_PAYLOAD_MAX> buffer{};
     std::vector<uint8_t> stream;
     uint64_t nextRepair = 0;
+    uint64_t datagrams = 0;
+    uint8_t requested = WD_TILE_AUTO;
+    bool receivedTile = false;
+    bool tcpDirty = false;
+    bool logging = false;
 
     void start(Settings& settings) {
+        logging = settings.logging;
+        if (logging) std::printf("Server %s TCP %u, local UDP %u, security %s, protocol %u\n",
+            settings.address, unsigned(settings.tcp), unsigned(settings.udp),
+            settings.mode == Mode::Off ? "off" : settings.mode == Mode::Lite ? "lite" : "full", unsigned(WD_PROTOCOL_VERSION));
         server.sin_family = AF_INET;
         server.sin_port = htons(settings.tcp);
         if (inet_pton(AF_INET, settings.address, &server.sin_addr) != 1) throw std::runtime_error("Expected server IPv4 address");
-        udp.open(SOCK_DGRAM);
-        int capacity = 4 * 1024 * 1024;
-        setsockopt(udp.fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&capacity), sizeof(capacity));
-        sockaddr_in local{};
-        local.sin_family = AF_INET;
-        local.sin_port = htons(settings.udp);
-        if (bind(udp.fd, reinterpret_cast<sockaddr*>(&local), sizeof(local))) throw std::runtime_error("Cannot bind local UDP port");
-        // Handling a control probe can drain UDP after select reported it ready.
-        u_long nonblocking = 1;
-        require(!ioctlsocket(udp.fd, FIONBIO, &nonblocking), "Cannot configure UDP socket");
+        requested = settings.tileTransport;
+        if (requested != WD_TILE_TCP) {
+            try {
+                udp.open(SOCK_DGRAM);
+                int capacity = 4 * 1024 * 1024;
+                setsockopt(udp.fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&capacity), sizeof(capacity));
+                sockaddr_in local{};
+                local.sin_family = AF_INET;
+                local.sin_port = htons(settings.udp);
+                if (bind(udp.fd, reinterpret_cast<sockaddr*>(&local), sizeof(local))) throw std::runtime_error("Cannot bind local UDP port");
+                // Handling a control probe can drain UDP after select reported it ready.
+                u_long nonblocking = 1;
+                require(!ioctlsocket(udp.fd, FIONBIO, &nonblocking), "Cannot configure UDP socket");
+            } catch (const std::runtime_error&) {
+                if (requested != WD_TILE_AUTO) throw;
+                std::puts("UDP socket unavailable, requesting TCP tiles");
+                requested = WD_TILE_TCP;
+            }
+        }
         control.tcp(server);
+        if (logging) std::puts("TCP control connection established.");
         wd_client_hello_payload hello{};
+        hello.tile_transport = requested;
         hello.client_udp_port = settings.udp;
         hello.video_mode = WD_VIDEO_MODE_OFF;
         security.start(control, settings);
@@ -161,6 +181,8 @@ struct Connection {
             ++packets;
             bytes += wireSize;
         }
+        if (logging) std::printf("UDP %s probe: %u valid packets, %llu bytes\n",
+            mtu ? "MTU" : "throughput", unsigned(packets), static_cast<unsigned long long>(bytes));
         if (mtu) control.message(WD_MSG_MTU_PROBE_RESULT, wd_mtu_probe_result_payload{session, token, largest});
         else control.message(WD_MSG_THROUGHPUT_PROBE_RESULT,
                              wd_throughput_probe_result_payload{session, token, bytes, packets, duration});
@@ -168,12 +190,17 @@ struct Connection {
 
     void configure(wd_server_config_payload c) {
         const bool initial = surface.config.session_id == 0;
+        require(wd_tile_transport_matches(requested, c.tile_transport), "Unrequested tile transport");
         if (!surface.configure(c)) throw std::runtime_error("Unsupported server configuration");
         if (initial) {
-            auto remote = server;
-            remote.sin_port = htons(c.server_udp_port);
-            if (security.keys) require(paths[0].ready && c.server_udp_port == paths[0].port, "Unverified UDP endpoint");
-            udp.connectTo(remote);
+            if (logging) std::printf("Tile transport: selected=%s\n", c.tile_transport == WD_TILE_TCP ? "tcp" : "udp");
+            if (c.tile_transport == WD_TILE_UDP) {
+                auto remote = server;
+                remote.sin_port = htons(c.server_udp_port);
+                if (security.keys) require(paths[0].ready && c.server_udp_port == paths[0].port, "Unverified UDP endpoint");
+                udp.connectTo(remote);
+                if (logging) std::printf("Expecting tile datagrams from server UDP port %u\n", unsigned(c.server_udp_port));
+            }
             input.tcp(server);
             security.bindChannel(input, WD_SECURITY_CHANNEL_INPUT);
             security.hello(input, WD_MSG_INPUT_CHANNEL_HELLO, wd_input_channel_hello_payload{c.session_id, c.connection_token});
@@ -216,12 +243,19 @@ struct Connection {
             if (stream.size() - pos < sizeof(h) + h.payload_size) break;
             const auto* data = stream.data() + pos + sizeof(h);
             switch (h.message_type) {
+            case WD_MSG_TCP_TILE:
+                require(surface.config.tile_transport == WD_TILE_TCP && wd_tcp_tile_valid(data, h.payload_size),
+                        "Unexpected or malformed TCP tile");
+                if (surface.packet(data, h.payload_size)) tcpDirty = receivedTile = true;
+                break;
             case WD_MSG_MTU_PROBE_START: {
+                require(requested != WD_TILE_TCP, "Unexpected UDP probe");
                 auto p = decode<wd_mtu_probe_start_payload>(data);
                 probe(p.session_id, p.connection_token, p.probe_count, 0, 0, true);
                 break;
             }
             case WD_MSG_THROUGHPUT_PROBE_START: {
+                require(requested != WD_TILE_TCP, "Unexpected UDP probe");
                 auto p = decode<wd_throughput_probe_start_payload>(data);
                 probe(p.session_id, p.connection_token, p.probe_count, p.payload_size, p.duration_ms, false);
                 break;
@@ -240,11 +274,11 @@ struct Connection {
     bool pollNetwork(int waitMs) {
         fd_set read{};
         FD_SET(control.fd, &read);
-        if (security.keys && !surface.config.session_id) FD_SET(udp.fd, &read);
+        if (requested != WD_TILE_TCP && security.keys && !surface.config.session_id) FD_SET(udp.fd, &read);
         if (surface.config.session_id) {
             FD_SET(selection.fd, &read);
             FD_SET(input.fd, &read);
-            FD_SET(udp.fd, &read);
+            if (surface.config.tile_transport == WD_TILE_UDP) FD_SET(udp.fd, &read);
         }
         timeval timeout{0, waitMs * 1000};
         if (select(0, &read, nullptr, nullptr, &timeout) < 0) throw std::runtime_error("Socket wait failed");
@@ -256,10 +290,10 @@ struct Connection {
             ready = false;
         }
         if (!surface.config.session_id) {
-            if (security.keys && FD_ISSET(udp.fd, &read)) challenge();
+            if (requested != WD_TILE_TCP && security.keys && FD_ISSET(udp.fd, &read)) challenge();
             return false;
         }
-        if (security.keys) {
+        if (surface.config.tile_transport == WD_TILE_UDP && security.keys) {
             rotate(paths[0].rx);
             rotate(paths[0].tx);
         }
@@ -270,13 +304,19 @@ struct Connection {
             while (socket->read(buffer.data(), int(buffer.size()), readable)) readable = false;
         }
         bool dirty = epoch != surface.config.config_epoch;
+        if (surface.config.tile_transport == WD_TILE_TCP) {
+            dirty |= tcpDirty;
+            tcpDirty = false;
+            return dirty;
+        }
         if (FD_ISSET(udp.fd, &read)) {
             for (int i = 0; i < 256; ++i) {
                 int n = recv(udp.fd, reinterpret_cast<char*>(buffer.data()), int(buffer.size()), 0);
                 if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) break;
                 if (n < 0) throw std::runtime_error("UDP receive failed");
+                ++datagrams;
                 if (security.keys) n = openPacket(paths[0], n, WD_SECURITY_UDP_TILE);
-                if (n && surface.packet(security.keys ? plain.data() : buffer.data(), n)) dirty = true;
+                if (n && surface.packet(security.keys ? plain.data() : buffer.data(), n)) dirty = receivedTile = true;
             }
         }
         auto now = GetTickCount64();

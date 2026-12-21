@@ -1,6 +1,9 @@
+#include "waydisplay/wd_lock_trace.h"
+#include "waydisplay/wd_branch.h"
 #include "sdl_direct_tile_upload.hpp"
 
 #include "client_state.hpp"
+#include "repair_policy.hpp"
 #include "tile_recovery_image.hpp"
 #include "tile_upload_epoch.hpp"
 #include "waydisplay/wd_time.h"
@@ -63,9 +66,11 @@ void ClientTilePresentation::claim(ClientState& state, bool full) {
     std::scoped_lock locks(state.dirty_rect_mutex, state.tile_present_mutex, state.generation_mutex, state.present_mutex);
     ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);
     uploads.clear();
+    direct_rects.clear();
     dirty_rects.clear();
     generations.clear();
     telemetry.clear();
+    includes_repair = false;
     state.tile_present_queue.drain(uploads);
     state.pending_tile_upload_count.store(0, std::memory_order_release);
     if (ownership.owner != WD_CLIENT_CONTENT_OWNER_TILES)
@@ -80,7 +85,6 @@ void ClientTilePresentation::claim(ClientState& state, bool full) {
     else
     {
         state.pending_dirty_tiles.take_rects(dirty_rects);
-        direct_rects.clear();
         for (const auto& upload : uploads)
         {
             if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership))
@@ -95,8 +99,56 @@ void ClientTilePresentation::claim(ClientState& state, bool full) {
     state.pending_dirty_rect_count.store(0, std::memory_order_release);
     if (!generations.empty())
     {
+        // The ownership lock also serializes receive publication. A repair
+        // arriving during SDL calls will set the flag for the next claim.
+        if (state.pending_repair_present.load(std::memory_order_acquire)) [[unlikely]]
+        {
+            includes_repair = true;
+            state.pending_repair_present.store(false, std::memory_order_release);
+        }
         claim_tile_present_telemetry(state.pending_tile_telemetry, generations, state.remote_content_epoch, wd_now_ns(), telemetry);
     }
+}
+
+TileUploadPath ClientTilePresentation::prepare_uploads(ClientState& state, bool full, const ClientTextureUploadCostModel& costs) {
+    if (ownership.owner != WD_CLIENT_CONTENT_OWNER_TILES || uploads.empty() || (!full && uploads.size() == 1 && dirty_rects.empty()))
+    {
+        return TileUploadPath::Direct;
+    }
+
+    /* claim() already collected the valid upload and fallback rectangles
+     * under the ownership fence. Sort geometry only, never the pixel writes. */
+    if (!full)
+    {
+        const size_t original = direct_rects.size();
+        coalesce_dirty_texture_rects(direct_rects, state.config.width, state.config.height);
+        if (direct_rects.size() == original && dirty_rects.empty() &&
+            plan_dirty_texture_upload(direct_rects, state.config.width, state.config.height, costs).mode == DirtyTextureUploadMode::Rects)
+        {
+            return TileUploadPath::Direct;
+        }
+    }
+
+    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner))
+    {
+        return TileUploadPath::Direct;
+    }
+    {
+        std::lock_guard<std::mutex> guard(state.framebuffer_mutex);
+        for (const auto& upload : uploads)
+        {
+            if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership) &&
+                !client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload))
+            {
+                return TileUploadPath::Failed;
+            }
+        }
+    }
+    if (!full)
+    {
+        dirty_rects.swap(direct_rects);
+    }
+    return TileUploadPath::Staged;
 }
 
 void ClientTilePresentation::finish(ClientState& state, bool presented) {
@@ -110,12 +162,24 @@ void ClientTilePresentation::finish(ClientState& state, bool presented) {
     {
         return;
     }
-    if (!presented)
+    if (!presented) [[unlikely]]
     {
         requeue_tile_generation_updates(state.pending_present_generation, generations);
+        if (includes_repair)
+        {
+            state.pending_repair_present.store(true, std::memory_order_release);
+        }
         return;
     }
     commit_tile_generation_updates(state.presented_generation, generations);
+    if (includes_repair) [[unlikely]]
+    {
+        std::lock_guard<std::mutex> repair_lock(state.retx_mutex);
+        for (const auto& update : generations)
+        {
+            client_commit_repair_locked(state, update.tile_id, update.generation);
+        }
+    }
     commit_tile_present_telemetry(state.pending_tile_telemetry, generations, telemetry.content_epoch);
 }
 
@@ -151,18 +215,22 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture, std
     const auto ownership = wd_client_stream_ownership_snapshot(&state.stream_ownership);
     for (ClientTileUpload& upload : uploads)
     {
-        if (!upload.valid() || !client_tile_upload_matches_ownership(upload, ownership))
+        if (WD_UNLIKELY(!upload.valid() || !client_tile_upload_matches_ownership(upload, ownership)))
         {
             continue;
         }
 
         SDL_Rect rect{static_cast<int>(upload.rect.x), static_cast<int>(upload.rect.y), static_cast<int>(upload.rect.w),
                       static_cast<int>(upload.rect.h)};
-        if (!SDL_UpdateTexture(texture, &rect, upload.pixels.data(), static_cast<int>(upload.source_pitch)))
+#ifdef WD_LOCK_TRACING
+        const uint64_t upload_started_ns = wd_now_ns();
+#endif
+        if (!SDL_UpdateTexture(texture, &rect, upload.pixels.data(), static_cast<int>(upload.source_pitch))) [[unlikely]]
         {
             publish_batch();
             return false;
         }
+        wd_trace_span(WD_TRACE_TEXTURE_UPLOAD, upload_started_ns, wd_now_ns());
         ++direct_present_count;
 
         {

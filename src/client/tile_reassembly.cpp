@@ -1,4 +1,5 @@
 #include "tile_reassembly.hpp"
+#include "repair_policy.hpp"
 
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
@@ -26,7 +27,7 @@ constexpr uint64_t TILE_REASSEMBLY_TIMEOUT_MIN_NS     = WD_LINK_TILE_REASSEMBLY_
 constexpr uint64_t TILE_REASSEMBLY_TIMEOUT_DEFAULT_NS = WD_LINK_TILE_REASSEMBLY_DEFAULT_NS;
 constexpr uint64_t TILE_REASSEMBLY_TIMEOUT_MAX_NS     = WD_LINK_TILE_REASSEMBLY_MAX_NS;
 
-size_t max_recycled_compressed_capacity() {
+size_t max_recycled_payload_capacity() {
     constexpr size_t max_tile_bytes =
         static_cast<size_t>(WD_WIRE_TILE_MAX_WIDTH) * static_cast<size_t>(WD_WIRE_TILE_MAX_HEIGHT) * WD_BYTES_PER_PIXEL;
     return wd_zstd_compress_bound(max_tile_bytes);
@@ -126,9 +127,7 @@ void reduce_tile_reassembly_timeout_after_loss(ClientState& state) {
     }
 }
 
-void clear_retx_inflight(ClientState& state, uint16_t tile_id, uint64_t generation) {
-    std::lock_guard<std::mutex> lock(state.retx_mutex);
-
+void clear_retx_inflight_locked(ClientState& state, uint16_t tile_id, uint64_t generation) {
     if (state.retx_inflight_generation.size() == state.config.total_tiles &&
         state.retx_inflight_since_ns.size() == state.config.total_tiles && tile_id < state.retx_inflight_generation.size() &&
         state.retx_inflight_generation[tile_id] == generation)
@@ -138,9 +137,7 @@ void clear_retx_inflight(ClientState& state, uint16_t tile_id, uint64_t generati
     }
 }
 
-bool enqueue_retx_for_partial_timeout(ClientState& state, uint16_t tile_id, uint64_t generation) {
-    std::scoped_lock generation_retx_lock(state.generation_mutex, state.retx_mutex);
-
+bool enqueue_retx_for_partial_timeout_locked(ClientState& state, uint16_t tile_id, uint64_t generation) {
     const uint16_t total_tiles = state.config.total_tiles;
     if (total_tiles == 0 || tile_id >= total_tiles || state.received_generation.size() != total_tiles)
     {
@@ -177,15 +174,15 @@ bool enqueue_retx_for_partial_timeout(ClientState& state, uint16_t tile_id, uint
         state.retx_inflight_since_ns.assign(total_tiles, 0);
     }
 
-    if (state.retx_queued_generation[tile_id] == 0)
+    if (state.retx_queue.tile_count() != total_tiles) [[unlikely]]
     {
-        state.retx_queue.push_back(tile_id);
+        state.retx_queue = ClientRepairQueue(total_tiles);
     }
-
-    if (state.retx_queued_generation[tile_id] < generation)
+    if (state.retx_retry_shift.size() != total_tiles) [[unlikely]]
     {
-        state.retx_queued_generation[tile_id] = generation;
+        state.retx_retry_shift.assign(total_tiles, 0);
     }
+    client_queue_repair_locked(state, tile_id, generation);
 
     if (state.retx_inflight_generation[tile_id] == generation)
     {
@@ -250,11 +247,16 @@ void for_each_base_tile_covered(const wd_udp_tile_packet_decoded& header, const 
     }
 }
 
-void clear_entry_retx_inflight(ClientState& state, uint16_t tile_id, uint8_t tile_size, uint64_t generation) {
+void clear_entry_retx_inflight(ClientState& state, uint16_t tile_id, uint8_t tile_size, uint64_t generation, uint64_t epoch) {
     wd_udp_tile_packet_decoded header{};
     header.tile_id   = tile_id;
     header.tile_size = tile_size;
-    for_each_base_tile_covered(header, state.config, [&](uint16_t base_id) { clear_retx_inflight(state, base_id, generation); });
+    std::lock_guard<std::mutex> lock(state.retx_mutex);
+    if (state.retx_content_epoch != 0 && state.retx_content_epoch != epoch) [[unlikely]]
+    {
+        return;
+    }
+    for_each_base_tile_covered(header, state.config, [&](uint16_t base_id) { clear_retx_inflight_locked(state, base_id, generation); });
 }
 
 TilePacketValidationResult packet_header_validation_result(const wd_udp_tile_packet_decoded& header, size_t packet_size,
@@ -377,7 +379,7 @@ size_t TileReassembler::activate_entry(uint8_t tile_size, uint16_t tile_id) {
     entry.compressed_size    = 0;
     entry.compressed_payload = true;
     entry.first_packet_ns    = 0;
-    entry.compressed.clear();
+    entry.payload.clear();
     entry.received_bitmap.fill(0);
     entry.received_count = 0;
 
@@ -386,11 +388,11 @@ size_t TileReassembler::activate_entry(uint8_t tile_size, uint16_t tile_id) {
 }
 
 void TileReassembler::recycle_entry(Entry&& entry) {
-    entry.compressed.clear();
+    entry.payload.clear();
     entry.received_bitmap.fill(0);
-    if (entry.compressed.capacity() > max_recycled_compressed_capacity())
+    if (entry.payload.capacity() > max_recycled_payload_capacity())
     {
-        std::vector<uint8_t>().swap(entry.compressed);
+        std::vector<uint8_t>().swap(entry.payload);
     }
     if (recycled_entries_.size() < WD_CLIENT_TILE_REASSEMBLY_MAX_RECYCLED_ENTRIES)
     {
@@ -405,9 +407,9 @@ void TileReassembler::remove_entry(size_t entry_index) {
     }
 
     Entry retired = std::move(active_entries_[entry_index]);
-    if (active_payload_bytes_ >= retired.compressed.size())
+    if (active_payload_bytes_ >= retired.compressed_size)
     {
-        active_payload_bytes_ -= retired.compressed.size();
+        active_payload_bytes_ -= retired.compressed_size;
     }
     else
     {
@@ -436,13 +438,13 @@ std::vector<uint8_t> TileReassembler::acquire_completed_tile_buffer(size_t size)
         buffer = std::move(recycled_completed_buffers_.back());
         recycled_completed_buffers_.pop_back();
     }
+    /* Both raw assembly and decompression overwrite every byte before
+     * publishing. Keeping the recycled size avoids clearing it again. */
     buffer.resize(size);
-    std::fill(buffer.begin(), buffer.end(), 0);
     return buffer;
 }
 
 void TileReassembler::recycle_completed_tile_buffer(std::vector<uint8_t>&& buffer) {
-    buffer.clear();
     constexpr size_t max_tile_bytes =
         static_cast<size_t>(WD_WIRE_TILE_MAX_WIDTH) * static_cast<size_t>(WD_WIRE_TILE_MAX_HEIGHT) * WD_BYTES_PER_PIXEL;
     if (buffer.capacity() > max_tile_bytes || recycled_completed_buffers_.size() >= WD_CLIENT_TILE_REASSEMBLY_MAX_RECYCLED_BUFFERS)
@@ -507,6 +509,12 @@ void TileReassembler::expire_entry(ClientState& state, size_t entry_index) {
 }
 
 void TileReassembler::queue_entry_repair(ClientState& state, const Entry& entry) {
+    // A wire tile can cover many base tiles. Validate and queue all of them under one lock.
+    std::scoped_lock generation_retx_lock(state.generation_mutex, state.retx_mutex);
+    if (state.retx_content_epoch != 0 && state.retx_content_epoch != entry.content_epoch) [[unlikely]]
+    {
+        return;
+    }
     const uint64_t now_ns = wd_now_ns();
     state.summary_repair_loss_signal_until_ns.store(now_ns + WD_LINK_LARGE_SUMMARY_REPAIR_LOSS_SIGNAL_NS, std::memory_order_relaxed);
 
@@ -517,13 +525,13 @@ void TileReassembler::queue_entry_repair(ClientState& state, const Entry& entry)
 
     bool queued_any = false;
     for_each_base_tile_covered(header, state.config, [&](uint16_t base_id) {
-        if (enqueue_retx_for_partial_timeout(state, base_id, entry.generation))
+        if (enqueue_retx_for_partial_timeout_locked(state, base_id, entry.generation))
         {
             queued_any = true;
         }
         else
         {
-            clear_retx_inflight(state, base_id, entry.generation);
+            clear_retx_inflight_locked(state, base_id, entry.generation);
         }
     });
     if (queued_any)
@@ -605,43 +613,34 @@ void TileReassembler::expire_stale_entries(ClientState& state) {
     }
 }
 
-CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint8_t* packet, size_t packet_size) {
-    CompletedTile completed{};
-
+std::optional<ValidatedTilePacket> ValidatedTilePacket::parse(ClientState& state, const uint8_t* packet, size_t packet_size) {
     if (!packet || packet_size < WD_UDP_TILE_HEADER_MIN_SIZE) [[unlikely]]
     {
         state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
         state.stats.udp_invalid_short.fetch_add(1, std::memory_order_relaxed);
-        return completed;
+        return std::nullopt;
     }
 
-    wd_udp_tile_packet_decoded header{};
-    if (!wd_udp_tile_packet_decode(packet, packet_size, &header)) [[unlikely]]
+    wd_udp_tile_packet_decoded udp_header{};
+    if (!wd_udp_tile_packet_decode(packet, packet_size, &udp_header)) [[unlikely]]
     {
         state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
         state.stats.udp_invalid_header.fetch_add(1, std::memory_order_relaxed);
-        return completed;
+        return std::nullopt;
     }
 
-    uint16_t udp_payload_target = state.config.udp_payload_target;
-    if (udp_payload_target == 0)
+    if (udp_header.tile_id == WD_UDP_TILE_ID_MTU_PROBE || udp_header.tile_id == WD_UDP_TILE_ID_THROUGHPUT_PROBE)
     {
-        udp_payload_target = WD_UDP_PAYLOAD_TARGET;
+        state.stats.udp_ignored_probe.fetch_add(1, std::memory_order_relaxed);
+        return std::nullopt;
     }
 
-    uint16_t packet_tile_width  = 0;
-    uint16_t packet_tile_height = 0;
-    if (!tile_dimensions_from_header(header, packet_tile_width, packet_tile_height)) [[unlikely]]
-    {
-        state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
-        state.stats.udp_invalid_geometry.fetch_add(1, std::memory_order_relaxed);
-        return completed;
-    }
-
-    const size_t uncompressed_tile_bytes =
-        static_cast<size_t>(packet_tile_width) * static_cast<size_t>(packet_tile_height) * WD_BYTES_PER_PIXEL;
-
-    const TilePacketValidationResult validation = validate_tile_packet_header(header, packet_size, udp_payload_target, state.config);
+    /* Both config application paths hold udp_processing_mutex, as does
+     * the entire receive drain. Validate before advancing content ownership. */
+    const auto& config = state.config;
+    const uint16_t udp_payload_target = config.udp_payload_target ? config.udp_payload_target : WD_UDP_PAYLOAD_TARGET;
+    const auto validation = config.session_id ? validate_tile_packet_header(udp_header, packet_size, udp_payload_target, config)
+                                              : TilePacketValidationResult::Identity;
     if (validation != TilePacketValidationResult::Valid) [[unlikely]]
     {
         if (validation == TilePacketValidationResult::Identity)
@@ -660,8 +659,32 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
                 state.stats.udp_invalid_fragment.fetch_add(1, std::memory_order_relaxed);
             }
         }
+        return std::nullopt;
+    }
+
+    return ValidatedTilePacket(udp_header, packet + udp_header.header_size, udp_payload_target);
+}
+
+CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint8_t* packet, size_t packet_size) {
+    const auto parsed = ValidatedTilePacket::parse(state, packet, packet_size);
+    return parsed ? process_validated_packet(state, *parsed, wd_now_ns()) : CompletedTile{};
+}
+
+CompletedTile TileReassembler::process_validated_packet(ClientState& state, const ValidatedTilePacket& packet, uint64_t now_ns) {
+    CompletedTile  completed{};
+    const auto&    header             = packet.header;
+    const uint16_t udp_payload_target = packet.payload_target;
+    uint16_t       packet_tile_width  = 0;
+    uint16_t       packet_tile_height = 0;
+    if (!tile_dimensions_from_header(header, packet_tile_width, packet_tile_height)) [[unlikely]]
+    {
+        state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
+        state.stats.udp_invalid_geometry.fetch_add(1, std::memory_order_relaxed);
         return completed;
     }
+
+    const size_t uncompressed_tile_bytes =
+        static_cast<size_t>(packet_tile_width) * static_cast<size_t>(packet_tile_height) * WD_BYTES_PER_PIXEL;
 
     {
         std::lock_guard<std::mutex> lock(state.generation_mutex);
@@ -692,8 +715,7 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
         return completed;
     }
 
-    size_t         entry_index = find_entry_index(header.tile_size, header.tile_id);
-    const uint64_t now_ns      = wd_now_ns();
+    size_t entry_index = find_entry_index(header.tile_size, header.tile_id);
 
     if (entry_index != SIZE_MAX && active_entries_[entry_index].content_epoch == header.content_epoch &&
         header.tile_generation < active_entries_[entry_index].generation)
@@ -716,7 +738,7 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
         if (entry_index != SIZE_MAX)
         {
             const Entry& old_entry = active_entries_[entry_index];
-            clear_entry_retx_inflight(state, old_entry.tile_id, old_entry.tile_size, old_entry.generation);
+            clear_entry_retx_inflight(state, old_entry.tile_id, old_entry.tile_size, old_entry.generation, old_entry.content_epoch);
             remove_entry(entry_index);
         }
 
@@ -746,7 +768,11 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
         uint64_t retx_response_ns = 0;
         {
             std::lock_guard<std::mutex> lock(state.retx_mutex);
-
+            if (state.retx_content_epoch != 0 && state.retx_content_epoch != entry.content_epoch) [[unlikely]]
+            {
+                remove_entry(entry_index);
+                return completed;
+            }
             for_each_base_tile_covered(header, state.config, [&](uint16_t base_id) {
                 if (base_id >= state.config.total_tiles)
                 {
@@ -786,10 +812,17 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
             update_tile_reassembly_timeout(state, retx_response_ns, true);
         }
 
-        entry.compressed.assign(header.tile_payload_size, 0);
-        active_payload_bytes_ += entry.compressed.size();
-        entry.received_bitmap.fill(0);
-        entry.received_count = 0;
+        /* Raw fragments go directly into the eventual upload buffer.
+         * A complete compressed datagram stays borrowed only for this call. */
+        if (!entry.compressed_payload)
+        {
+            entry.payload = acquire_completed_tile_buffer(uncompressed_tile_bytes);
+        }
+        else if (entry.packet_count > 1)
+        {
+            entry.payload.resize(header.tile_payload_size);
+        }
+        active_payload_bytes_ += entry.compressed_size;
     }
 
     Entry& entry = active_entries_[entry_index];
@@ -813,39 +846,39 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
         return completed;
     }
 
-    const uint32_t offset  = static_cast<uint32_t>(header.tile_pkt_id) * udp_payload_target;
-    const uint8_t* payload = packet + header.header_size;
-
-    const size_t   bitmap_word = header.tile_pkt_id >> 6u;
-    const uint64_t bitmap_mask = 1ull << (header.tile_pkt_id & 63u);
-    if ((entry.received_bitmap[bitmap_word] & bitmap_mask) == 0) [[likely]]
+    const uint8_t* payload = packet.payload;
+    const bool     direct  = entry.compressed_payload && entry.packet_count == 1;
+    if (!direct)
     {
-        std::memcpy(entry.compressed.data() + offset, payload, header.payload_size);
-        entry.received_bitmap[bitmap_word] |= bitmap_mask;
-        entry.received_count++;
-    }
-    else if (std::memcmp(entry.compressed.data() + offset, payload, header.payload_size) != 0)
-    {
-        state.stats.tile_fragment_conflicts.fetch_add(1, std::memory_order_relaxed);
-        state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
-        queue_entry_repair(state, entry);
-        remove_entry(entry_index);
-        return completed;
-    }
+        const uint32_t offset      = static_cast<uint32_t>(header.tile_pkt_id) * udp_payload_target;
+        const size_t   bitmap_word = header.tile_pkt_id >> 6u;
+        const uint64_t bitmap_mask = 1ull << (header.tile_pkt_id & 63u);
+        if ((entry.received_bitmap[bitmap_word] & bitmap_mask) == 0) [[likely]]
+        {
+            std::memcpy(entry.payload.data() + offset, payload, header.payload_size);
+            entry.received_bitmap[bitmap_word] |= bitmap_mask;
+            entry.received_count++;
+        }
+        else if (std::memcmp(entry.payload.data() + offset, payload, header.payload_size) != 0)
+        {
+            state.stats.tile_fragment_conflicts.fetch_add(1, std::memory_order_relaxed);
+            state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
+            queue_entry_repair(state, entry);
+            remove_entry(entry_index);
+            return completed;
+        }
 
-    if (entry.received_count != entry.packet_count)
-    {
-        return completed;
+        if (entry.received_count != entry.packet_count)
+        {
+            return completed;
+        }
     }
-
-    completed.tile_bytes = acquire_completed_tile_buffer(uncompressed_tile_bytes);
 
     if (entry.compressed_payload)
     {
-        const bool ok = wd_zstd_decompress(entry.compressed.data(), entry.compressed.size(), completed.tile_bytes.data(),
-                                           completed.tile_bytes.size(), uncompressed_tile_bytes);
-
-        if (!ok) [[unlikely]]
+        completed.tile_bytes = acquire_completed_tile_buffer(uncompressed_tile_bytes);
+        const auto* source = direct ? payload : entry.payload.data();
+        if (!decompressor_.decompress(source, entry.compressed_size, completed.tile_bytes.data(), uncompressed_tile_bytes)) [[unlikely]]
         {
             WD_LOG_ERROR("failed to decompress tile %u generation %llu", entry.tile_id, static_cast<unsigned long long>(entry.generation));
             state.stats.tile_decompress_failures.fetch_add(1, std::memory_order_relaxed);
@@ -857,16 +890,9 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
     }
     else
     {
-        if (entry.compressed.size() != uncompressed_tile_bytes)
-        {
-            state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
-            queue_entry_repair(state, entry);
-            recycle_completed_tile_buffer(std::move(completed.tile_bytes));
-            remove_entry(entry_index);
-            return completed;
-        }
-
-        std::memcpy(completed.tile_bytes.data(), entry.compressed.data(), uncompressed_tile_bytes);
+        /* Fragment validation enforces the exact raw size and canonical
+         * offsets. All distinct fragments have now arrived. */
+        completed.tile_bytes = std::move(entry.payload);
     }
 
     completed.valid                  = true;
@@ -886,7 +912,7 @@ CompletedTile TileReassembler::process_udp_packet(ClientState& state, const uint
         update_tile_reassembly_timeout(state, completed.completed_timestamp_ns - completed.first_packet_ns, false);
     }
 
-    clear_entry_retx_inflight(state, entry.tile_id, entry.tile_size, entry.generation);
+    clear_entry_retx_inflight(state, entry.tile_id, entry.tile_size, entry.generation, entry.content_epoch);
     remove_entry(entry_index);
 
     return completed;

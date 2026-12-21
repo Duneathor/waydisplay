@@ -3,6 +3,7 @@
 #include "waydisplay/wd_buffer.h"
 #include "waydisplay/wd_frame.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_video_caps.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -52,7 +53,7 @@ void wd_video_encoder_reset(struct wd_video_encoder* encoder);
  * lock; they are not safe to call merely because a separate session lock is held. */
 bool        wd_video_encoder_available(const struct wd_video_encoder* encoder);
 uint32_t    wd_video_encoder_supported_codecs(const struct wd_video_encoder* encoder);
-uint32_t    wd_video_encoder_choose_codec(struct wd_video_encoder* encoder, uint32_t client_codecs);
+struct wd_video_caps wd_video_encoder_capabilities(struct wd_video_encoder* encoder);
 const char* wd_video_encoder_backend_name(const struct wd_video_encoder* encoder);
 const char* wd_video_encoder_vaapi_device_path(const struct wd_video_encoder* encoder);
 

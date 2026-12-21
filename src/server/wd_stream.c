@@ -1,3 +1,5 @@
+#include "waydisplay/wd_lock_trace.h"
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_media_clock.h"
 #include "waydisplay/wd_net.h"
 #include "waydisplay/wd_tile.h"
@@ -14,7 +16,7 @@
 #include "wd_async_udp_accounting.h"
 #include "wd_audio_stream.h"
 #include "wd_dirty_region_scheduler.h"
-#include "wd_encode_completion_queue.h"
+#include "wd_encode_dispatch.h"
 #include "wd_frame_pacing.h"
 #include "wd_input_correlation.h"
 #include "wd_server_compositor.h"
@@ -115,40 +117,6 @@ static uint64_t wd_stream_byte_burst_cap_for_rate(uint64_t bytes_per_second) {
     return cap ? cap : bytes_per_second;
 }
 
-static uint64_t wd_stream_clamp_link_rate(uint64_t bytes_per_second) {
-    if (bytes_per_second == 0)
-    {
-        bytes_per_second = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
-    }
-
-    if (bytes_per_second < WD_UDP_RATE_MIN_BYTES_PER_SECOND)
-    {
-        bytes_per_second = WD_UDP_RATE_MIN_BYTES_PER_SECOND;
-    }
-
-    if (bytes_per_second > WD_UDP_RATE_MAX_BYTES_PER_SECOND)
-    {
-        bytes_per_second = WD_UDP_RATE_MAX_BYTES_PER_SECOND;
-    }
-
-    return bytes_per_second;
-}
-
-static uint64_t wd_stream_link_rate_from_kib(uint32_t kib_per_second) {
-    if (kib_per_second == 0)
-    {
-        return 0;
-    }
-
-    uint64_t bytes_per_second = (uint64_t)kib_per_second * 1024ull;
-    if (bytes_per_second / 1024ull != (uint64_t)kib_per_second)
-    {
-        bytes_per_second = WD_UDP_RATE_MAX_BYTES_PER_SECOND;
-    }
-
-    return wd_stream_clamp_link_rate(bytes_per_second);
-}
-
 void wd_stream_policy_rebuild_bandwidth_plan_locked(struct wd_stream_policy* policy, enum wd_bandwidth_mode mode) {
     if (!policy)
     {
@@ -164,7 +132,7 @@ void wd_stream_policy_rebuild_bandwidth_plan_locked(struct wd_stream_policy* pol
     {
         link_rate = WD_UDP_RATE_DEFAULT_BYTES_PER_SECOND;
     }
-    link_rate = wd_stream_clamp_link_rate(link_rate);
+    link_rate = wd_bandwidth_clamp_link_rate(link_rate);
 
     const struct wd_bandwidth_plan plan =
         wd_bandwidth_plan_build(link_rate, mode, policy->bandwidth_audio_enabled, policy->bandwidth_audio_bitrate);
@@ -367,18 +335,8 @@ void wd_stream_policy_apply_client_hello(struct wd_stream_policy* policy, const 
         policy->recent_link_bytes_per_second = policy->safe_link_bytes_per_second;
     }
 
-    const uint64_t requested_link_cap = wd_stream_link_rate_from_kib(hello->link_cap_kib_per_second);
-    if (requested_link_cap != 0)
-    {
-        if (policy->safe_link_bytes_per_second > requested_link_cap)
-        {
-            policy->safe_link_bytes_per_second = requested_link_cap;
-        }
-        if (policy->recent_link_bytes_per_second > requested_link_cap)
-        {
-            policy->recent_link_bytes_per_second = requested_link_cap;
-        }
-    }
+    policy->safe_link_bytes_per_second   = wd_bandwidth_session_rate(policy->safe_link_bytes_per_second, hello->link_cap_kib_per_second);
+    policy->recent_link_bytes_per_second = wd_bandwidth_session_rate(policy->recent_link_bytes_per_second, hello->link_cap_kib_per_second);
     wd_stream_policy_rebuild_bandwidth_plan_locked(policy, WD_BANDWIDTH_MODE_TILES);
 
     policy->multipacket_loss_cooldown_seconds = 0;
@@ -853,7 +811,7 @@ void wd_stream_policy_set_link_rate(struct wd_stream_policy* policy, uint64_t by
         return;
     }
 
-    const uint64_t rate                  = wd_stream_clamp_link_rate(bytes_per_second);
+    const uint64_t rate                  = wd_bandwidth_clamp_link_rate(bytes_per_second);
     policy->safe_link_bytes_per_second   = rate;
     policy->recent_link_bytes_per_second = rate;
     policy->bandwidth_audio_enabled      = audio_enabled;
@@ -870,7 +828,7 @@ static uint64_t wd_stream_policy_tile_media_rate_floor(const struct wd_stream_po
     {
         floor = WD_UDP_RATE_MIN_BYTES_PER_SECOND;
     }
-    return wd_stream_clamp_link_rate(floor);
+    return wd_bandwidth_clamp_link_rate(floor);
 }
 
 static uint64_t wd_stream_policy_tile_media_rate_ceiling(const struct wd_stream_policy* policy) {
@@ -879,7 +837,7 @@ static uint64_t wd_stream_policy_tile_media_rate_ceiling(const struct wd_stream_
     {
         ceiling = WD_UDP_RATE_MAX_BYTES_PER_SECOND;
     }
-    return wd_stream_clamp_link_rate(ceiling);
+    return wd_bandwidth_clamp_link_rate(ceiling);
 }
 
 static void wd_stream_policy_set_tile_media_rate_locked(struct wd_stream_policy* policy, uint64_t rate) {
@@ -891,7 +849,7 @@ static void wd_stream_policy_set_tile_media_rate_locked(struct wd_stream_policy*
     uint64_t floor   = wd_stream_policy_tile_media_rate_floor(policy);
     uint64_t ceiling = wd_stream_policy_tile_media_rate_ceiling(policy);
 
-    rate = wd_stream_clamp_link_rate(rate);
+    rate = wd_bandwidth_clamp_link_rate(rate);
     if (rate < floor)
     {
         rate = floor;
@@ -1111,7 +1069,7 @@ static void wd_stream_policy_update_tile_media_rate_locked(struct wd_stream_poli
     }
 
     const bool useful_tile_activity = stats->udp_tiles_sent != 0 || stats->dirty_tiles != 0 || stats->client_tiles_completed != 0;
-    uint64_t   old_rate             = wd_stream_clamp_link_rate(policy->tile_media_bytes_per_second);
+    uint64_t   old_rate             = wd_bandwidth_clamp_link_rate(policy->tile_media_bytes_per_second);
     uint64_t   new_rate             = old_rate;
 
     if (rate_pressure)
@@ -1804,7 +1762,7 @@ static void wd_stream_mark_summary_dirty_locked(struct wd_server* server, uint16
 
     struct wd_net_state* net = &server->net;
 
-    if (!net->summary_dirty_tiles || !net->summary_dirty_queue)
+    if (net->tile_transport == WD_TILE_TCP || !net->summary_dirty_tiles || !net->summary_dirty_queue)
     {
         return;
     }
@@ -1827,14 +1785,6 @@ static uint32_t wd_stream_tile_wire_bytes_for_payload(uint32_t payload_size, uin
     udp_payload_target = wd_tile_normalize_udp_payload_target(udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
     return wd_tile_wire_bytes_for_payload(payload_size, udp_payload_target, WD_UDP_TILE_HEADER_MIN_SIZE,
                                           input_sequence ? WD_UDP_TILE_HEADER_MAX_SIZE : WD_UDP_TILE_HEADER_MIN_SIZE);
-}
-
-static bool wd_stream_use_compressed_tile_payload(uint32_t compressed_size, uint32_t uncompressed_size, uint16_t udp_payload_target,
-                                                  uint64_t input_sequence) {
-    udp_payload_target = wd_tile_normalize_udp_payload_target(udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
-    return wd_tile_compression_is_worthwhile(compressed_size, uncompressed_size, udp_payload_target, WD_UDP_TILE_HEADER_MIN_SIZE,
-                                             input_sequence ? WD_UDP_TILE_HEADER_MAX_SIZE : WD_UDP_TILE_HEADER_MIN_SIZE,
-                                             WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_BYTES, WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT);
 }
 
 static void wd_stream_note_tile_choice_locked(struct wd_net_state* net, uint32_t compressed_size, uint32_t uncompressed_size,
@@ -2196,7 +2146,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
     }
 
     struct wd_udp_tile_delivery* delivery = calloc(1, sizeof(*delivery));
-    if (!delivery)
+    if (WD_UNLIKELY(!delivery))
     {
         return false;
     }
@@ -2222,7 +2172,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
     const uint16_t udp_payload_target =
         wd_tile_normalize_udp_payload_target(net->udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
     const uint16_t packet_count = wd_tile_packet_count_for_payload(tile_payload_size, udp_payload_target);
-    if (packet_count == 0 || packet_count > UINT8_MAX || tile_payload_size > UINT16_MAX)
+    if (WD_UNLIKELY(packet_count == 0 || packet_count > UINT8_MAX || tile_payload_size > UINT16_MAX))
     {
         if (delivery)
         {
@@ -2256,7 +2206,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         memset(header_buf, 0, sizeof(header_buf));
 
         uint8_t tile_size = 0;
-        if (!wd_tile_size_code_for_dimensions(tile_width, tile_height, &tile_size))
+        if (WD_UNLIKELY(!wd_tile_size_code_for_dimensions(tile_width, tile_height, &tile_size)))
         {
             WD_LOG_ERROR("refusing to send unsupported tile geometry %ux%u", tile_width, tile_height);
             fatal_send_failure = true;
@@ -2282,7 +2232,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         header.tile_payload_size = (uint16_t)tile_payload_size;
         header.tile_generation   = generation;
         header.header_size       = wd_udp_tile_header_size_for_flags(header.flags);
-        if (!wd_udp_tile_packet_encode_header(header_buf, sizeof(header_buf), &header))
+        if (WD_UNLIKELY(!wd_udp_tile_packet_encode_header(header_buf, sizeof(header_buf), &header)))
         {
             fatal_send_failure = true;
             break;
@@ -2295,6 +2245,23 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
             wd_tile_delivery_status_add(&delivery->status);
         }
         enum wd_async_udp_send_status async_status;
+        if (net->tile_transport == WD_TILE_TCP)
+        {
+            // Leave queue space for control traffic. Only complete tiles go
+            // on TCP. Saturation uses the normal dirty-tile retry path.
+            const uint64_t limit = WD_SERVER_CONTROL_TX_PENDING_BYTES / 8u;
+            packet_wire_size += WD_TCP_HEADER_WIRE_SIZE;
+            if (WD_UNLIKELY(packet_count != 1 || !net->control_tx))
+                async_status = WD_ASYNC_UDP_SEND_FAILED;
+            else if (net->config_update_pending ||
+                     wd_async_tcp_sender_pending_bytes(net->control_tx) + packet_wire_size > limit)
+                async_status = WD_ASYNC_UDP_SEND_SATURATED;
+            else
+                async_status = wd_async_tcp_send_owned_message_ex(net->control_tx, net->tcp_fd, WD_MSG_TCP_TILE,
+                    header_buf, header_size, delivery->encoded_payload, offset, payload_size,
+                    wd_stream_udp_tile_packet_completion, delivery) ? WD_ASYNC_UDP_SEND_QUEUED : WD_ASYNC_UDP_SEND_FAILED;
+        }
+        else
 #if WD_SECURITY_BACKEND_BUILT
         if (net->security)
             async_status = wd_stream_send_secure_tile_locked(net, &header, delivery, &packet_wire_size);
@@ -2304,7 +2271,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
                                                           delivery->encoded_payload, offset, payload_size,
                                                           wd_stream_udp_tile_packet_completion, delivery);
         const bool async_queued = async_status == WD_ASYNC_UDP_SEND_QUEUED;
-        if (!async_queued && delivery)
+        if (WD_UNLIKELY(!async_queued && delivery))
         {
             bool ignored_failed = false;
             (void)wd_tile_delivery_status_complete(&delivery->status, async_status == WD_ASYNC_UDP_SEND_FAILED, &ignored_failed);
@@ -2321,7 +2288,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
             }
             break;
         }
-        if (!async_queued)
+        if (WD_UNLIKELY(!async_queued))
         {
             net->stats.udp_async_send_failed++;
             fatal_send_failure = true;
@@ -2342,7 +2309,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
 
     const bool delivery_incomplete = fatal_send_failure || packets_sent != packet_count;
     wd_stream_seal_udp_tile_delivery(delivery, delivery_incomplete);
-    if (fatal_send_failure)
+    if (WD_UNLIKELY(fatal_send_failure))
     {
         net->stats.udp_send_ns += wd_now_ns() - udp_send_start_ns;
         return false;
@@ -2645,7 +2612,7 @@ static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server,
 }
 
 static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* server, uint16_t tile_id, bool force_changed) {
-    if (!server || !server->framebuffer_xrgb8888 || !server->framebuffer_shadow_xrgb8888 || tile_id >= server->total_base_tiles ||
+    if (!server || !server->frames.live.pixels || !server->frames.shadow.pixels || tile_id >= server->total_base_tiles ||
         server->base_tiles_x == 0)
     {
         return true;
@@ -2653,18 +2620,18 @@ static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* serv
 
     const uint32_t tile_x = (uint32_t)(tile_id % server->base_tiles_x) * server->base_tile_width;
     const uint32_t tile_y = (uint32_t)(tile_id / server->base_tiles_x) * server->base_tile_height;
-    if (tile_x >= server->display_width || tile_y >= server->display_height)
+    if (WD_UNLIKELY(tile_x >= server->display_width || tile_y >= server->display_height))
     {
         return false;
     }
 
     uint32_t width  = server->base_tile_width;
     uint32_t height = server->base_tile_height;
-    if (tile_x + width > server->display_width)
+    if (WD_UNLIKELY(tile_x + width > server->display_width))
     {
         width = server->display_width - tile_x;
     }
-    if (tile_y + height > server->display_height)
+    if (WD_UNLIKELY(tile_y + height > server->display_height))
     {
         height = server->display_height - tile_y;
     }
@@ -2674,9 +2641,9 @@ static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* serv
     {
         for (uint32_t row = 0; row < height; ++row)
         {
-            const uint32_t* current = server->framebuffer_xrgb8888 + (size_t)(tile_y + row) * server->display_width + tile_x;
-            const uint32_t* shadow  = server->framebuffer_shadow_xrgb8888 + (size_t)(tile_y + row) * server->display_width + tile_x;
-            if (memcmp(current, shadow, (size_t)width * sizeof(*current)) != 0)
+            const uint32_t* current = server->frames.live.pixels + (size_t)(tile_y + row) * server->display_width + tile_x;
+            const uint32_t* shadow  = server->frames.shadow.pixels + (size_t)(tile_y + row) * server->display_width + tile_x;
+            if (wd_tile_xrgb_row_changed(current, shadow, width))
             {
                 changed = true;
                 break;
@@ -2688,8 +2655,8 @@ static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* serv
     {
         for (uint32_t row = 0; row < height; ++row)
         {
-            const uint32_t* current = server->framebuffer_xrgb8888 + (size_t)(tile_y + row) * server->display_width + tile_x;
-            uint32_t*       shadow  = server->framebuffer_shadow_xrgb8888 + (size_t)(tile_y + row) * server->display_width + tile_x;
+            const uint32_t* current = server->frames.live.pixels + (size_t)(tile_y + row) * server->display_width + tile_x;
+            uint32_t*       shadow  = server->frames.shadow.pixels + (size_t)(tile_y + row) * server->display_width + tile_x;
             memcpy(shadow, current, (size_t)width * sizeof(*current));
         }
     }
@@ -2794,7 +2761,7 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
         }
     }
 
-    if (server->framebuffer_shadow_xrgb8888)
+    if (server->frames.shadow.pixels)
     {
         server->framebuffer_shadow_valid = true;
     }
@@ -2919,7 +2886,7 @@ struct wd_parallel_encode_job {
     uint64_t                          framebuffer_generation;
     uint16_t                          udp_payload_target;
     uint8_t                           compression_benchmark_mode;
-    bool                              network_happy;
+    bool                              compare_damage_extent;
     struct wd_tile_work_snapshot      work_snapshot;
     uint64_t                          compression_attempts;
     uint64_t                          compression_wins;
@@ -2929,43 +2896,45 @@ struct wd_parallel_encode_job {
     uint64_t                          compression_forced_choices;
     uint64_t                          compression_ns;
     uint64_t                          compression_saved_wire_bytes;
-    uint64_t                          candidate_prediction_evaluations;
-    uint64_t                          candidate_prediction_skips;
-    uint64_t                          candidate_prediction_probes;
+    uint64_t                          tile_attempts[WD_SUPPORTED_TILE_SIZE_COUNT];
+    uint64_t                          tile_payload_splits;
     struct wd_parallel_encode_result* result;
     uint16_t                          result_capacity;
     uint16_t                          result_count;
 };
 
+enum { WD_WORKER_PAYLOAD_SLOTS = 16 };
+
 struct wd_encoder_worker_state {
-    struct wd_encoder_pool*            pool;
-    uint16_t                           worker_index;
+    _Alignas(64) struct wd_encoder_pool* pool;
+    struct wd_buffer*                  payload_slots[WD_WORKER_PAYLOAD_SLOTS];
+    unsigned                           payload_cursor;
     pthread_t                          thread;
     uint8_t*                           tile_bytes;
     uint8_t*                           compressed_tile;
     size_t                             compressed_capacity;
     struct wd_zstd_compressor*         compressor;
-    struct wd_tile_compression_advisor compression_advisors[WD_SUPPORTED_TILE_SIZE_COUNT];
-    struct wd_tile_payload_predictor   payload_predictors[WD_SUPPORTED_TILE_SIZE_COUNT];
+    struct wd_tile_compression_advisor base_advisor;
+    /* Keep the accepted single-packet payload while pricing a smaller square. */
+    uint8_t original_payload[WD_WIRE_TILE_MAX_WIDTH * WD_WIRE_TILE_MAX_HEIGHT * WD_BYTES_PER_PIXEL];
 };
 
 struct wd_parallel_encode_batch {
-    struct wd_parallel_encode_job*    jobs;
-    uint16_t                          job_count;
-    uint16_t                          next_job;
-    uint16_t                          completed_jobs;
-    struct wd_encode_completion_queue completions;
-    uint64_t                          completion_depth_samples;
-    uint64_t                          completion_depth_sum;
-    uint16_t                          completion_depth_peak;
-    uint16_t                          completion_push_failures;
-    bool                              active;
+    struct wd_parallel_encode_job* jobs;
+    uint16_t                       job_count;
+#ifdef WD_LOCK_TRACING
+    uint64_t                       published_ns;
+#endif
+    /* Keep the network-lock budget at four completions per drain. */
+    uint16_t ready[4];
+    uint16_t ready_count;
+    uint16_t ready_index;
 };
 
 struct wd_encoder_pool {
     pthread_mutex_t                  lock;
     pthread_cond_t                   work_cond;
-    pthread_cond_t                   done_cond;
+    struct wd_encode_dispatch        dispatch;
     bool                             running;
     uint16_t                         thread_count;
     struct wd_parallel_encode_batch* batch;
@@ -2976,7 +2945,6 @@ struct wd_encode_workspace {
     uint16_t                          tile_capacity;
     uint16_t                          batch_capacity;
     uint16_t*                         regions;
-    uint16_t*                         completion_indices;
     struct wd_parallel_encode_job*    jobs;
     struct wd_parallel_encode_result* results;
 };
@@ -2987,7 +2955,6 @@ static void wd_stream_encode_workspace_free(struct wd_encode_workspace* workspac
         return;
     }
     free(workspace->regions);
-    free(workspace->completion_indices);
     free(workspace->jobs);
     free(workspace->results);
     free(workspace);
@@ -3024,10 +2991,9 @@ static struct wd_encode_workspace* wd_stream_encode_workspace_ensure(struct wd_s
         next->tile_capacity      = next_tile_capacity;
         next->batch_capacity     = next_batch_capacity;
         next->regions            = calloc(next_tile_capacity, sizeof(*next->regions));
-        next->completion_indices = calloc(next_batch_capacity, sizeof(*next->completion_indices));
         next->jobs               = calloc(next_batch_capacity, sizeof(*next->jobs));
         next->results            = calloc((size_t)next_batch_capacity * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB, sizeof(*next->results));
-        if (!next->regions || !next->completion_indices || !next->jobs || !next->results)
+        if (!next->regions || !next->jobs || !next->results)
         {
             wd_stream_encode_workspace_free(next);
             return NULL;
@@ -3037,8 +3003,8 @@ static struct wd_encode_workspace* wd_stream_encode_workspace_ensure(struct wd_s
         workspace                    = next;
     }
 
-    memset(workspace->jobs, 0, (size_t)batch_capacity * sizeof(*workspace->jobs));
-    memset(workspace->results, 0, (size_t)batch_capacity * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB * sizeof(*workspace->results));
+    /* Each admitted job initializes itself and owns only result_count
+     * payloads. Leave the unused split capacity untouched. */
     return workspace;
 }
 
@@ -3086,6 +3052,10 @@ static void wd_stream_encoder_pool_destroy(struct wd_server* server) {
     for (uint16_t i = 0; i < pool->thread_count; ++i)
     {
         pthread_join(pool->workers[i].thread, NULL);
+        for (unsigned slot = 0; slot < WD_WORKER_PAYLOAD_SLOTS; ++slot)
+        {
+            wd_buffer_release(pool->workers[i].payload_slots[slot]);
+        }
         free(pool->workers[i].tile_bytes);
         pool->workers[i].tile_bytes = NULL;
         free(pool->workers[i].compressed_tile);
@@ -3094,7 +3064,7 @@ static void wd_stream_encoder_pool_destroy(struct wd_server* server) {
         pool->workers[i].compressor = NULL;
     }
 
-    pthread_cond_destroy(&pool->done_cond);
+    wd_encode_dispatch_destroy(&pool->dispatch);
     pthread_cond_destroy(&pool->work_cond);
     pthread_mutex_destroy(&pool->lock);
     free(pool);
@@ -3111,23 +3081,25 @@ static bool wd_stream_encoder_pool_ensure(struct wd_server* server) {
         return true;
     }
 
-    struct wd_encoder_pool* pool = calloc(1, sizeof(*pool));
+    struct wd_encoder_pool* pool = aligned_alloc(_Alignof(struct wd_encoder_pool), sizeof(*pool));
     if (!pool)
     {
         return false;
     }
+    memset(pool, 0, sizeof(*pool));
     if (pthread_mutex_init(&pool->lock, NULL) != 0)
     {
         free(pool);
         return false;
     }
+    wd_trace_register(WD_LOCK_ENCODE_POOL, &pool->lock);
     if (pthread_cond_init(&pool->work_cond, NULL) != 0)
     {
         pthread_mutex_destroy(&pool->lock);
         free(pool);
         return false;
     }
-    if (pthread_cond_init(&pool->done_cond, NULL) != 0)
+    if (!wd_encode_dispatch_init(&pool->dispatch))
     {
         pthread_cond_destroy(&pool->work_cond);
         pthread_mutex_destroy(&pool->lock);
@@ -3148,7 +3120,6 @@ static bool wd_stream_encoder_pool_ensure(struct wd_server* server) {
     for (uint16_t i = 0; i < pool->thread_count; ++i)
     {
         pool->workers[i].pool                = pool;
-        pool->workers[i].worker_index        = i;
         pool->workers[i].compressed_capacity = compressed_capacity;
         pool->workers[i].tile_bytes          = malloc(max_wire_tile_bytes);
         pool->workers[i].compressed_tile     = malloc(compressed_capacity);
@@ -3171,35 +3142,43 @@ static bool wd_stream_encoder_pool_ensure(struct wd_server* server) {
     return true;
 }
 
-static bool wd_stream_encoder_pool_start(struct wd_server* server, struct wd_parallel_encode_batch* batch, uint16_t* completion_storage,
+static bool wd_stream_encoder_pool_start(struct wd_server* server, struct wd_parallel_encode_batch* batch,
                                          uint16_t* out_worker_threads) {
     if (out_worker_threads)
     {
         *out_worker_threads = 0;
     }
-    if (!server || !batch || batch->job_count == 0 || !completion_storage || !wd_stream_encoder_pool_ensure(server))
+    if (!server || !batch || batch->job_count == 0 || !wd_stream_encoder_pool_ensure(server))
     {
         return false;
     }
 
     struct wd_encoder_pool* pool = server->net.encoder_pool;
     pthread_mutex_lock(&pool->lock);
-    if (!pool->running || pool->batch)
+    if (!pool->running || pool->batch || !wd_encode_dispatch_start(&pool->dispatch, batch->job_count))
     {
         pthread_mutex_unlock(&pool->lock);
         return false;
     }
 
-    batch->next_job       = 0;
-    batch->completed_jobs = 0;
-    batch->active         = true;
-    wd_encode_completion_queue_init(&batch->completions, completion_storage, batch->job_count);
+    batch->ready_index = batch->ready_count = 0;
+#ifdef WD_LOCK_TRACING
+    batch->published_ns = wd_now_ns();
+#endif
     pool->batch = batch;
     if (out_worker_threads)
     {
         *out_worker_threads = pool->thread_count;
     }
-    pthread_cond_broadcast(&pool->work_cond);
+    if (batch->job_count >= pool->thread_count)
+    {
+        pthread_cond_broadcast(&pool->work_cond);
+    }
+    else
+    {
+        for (uint16_t i = 0; i < batch->job_count; ++i)
+            pthread_cond_signal(&pool->work_cond);
+    }
     pthread_mutex_unlock(&pool->lock);
     return true;
 }
@@ -3212,15 +3191,13 @@ static bool wd_stream_encoder_pool_wait_completion(struct wd_server* server, str
     }
 
     struct wd_encoder_pool* pool = server->net.encoder_pool;
-    pthread_mutex_lock(&pool->lock);
-    while (pool->running && pool->batch == batch && batch->completions.count == 0 && batch->active)
-    {
-        pthread_cond_wait(&pool->done_cond, &pool->lock);
-    }
-
-    const bool have_completion = wd_encode_completion_queue_pop(&batch->completions, out_job_index);
-    pthread_mutex_unlock(&pool->lock);
-    return have_completion;
+    batch->ready_index = 0;
+    batch->ready_count = wd_encode_dispatch_drain(&pool->dispatch, batch->ready,
+                                                  sizeof(batch->ready) / sizeof(batch->ready[0]));
+    if (!batch->ready_count)
+        return false;
+    *out_job_index = batch->ready[batch->ready_index++];
+    return true;
 }
 
 static void wd_stream_encoder_pool_finish(struct wd_server* server, struct wd_parallel_encode_batch* batch) {
@@ -3230,11 +3207,12 @@ static void wd_stream_encoder_pool_finish(struct wd_server* server, struct wd_pa
     }
 
     struct wd_encoder_pool* pool = server->net.encoder_pool;
-    pthread_mutex_lock(&pool->lock);
-    while (pool->running && pool->batch == batch && batch->active)
+    /* Normally already empty. Early exits must still retire every producer
+     * before the caller frees payloads or reuses the job workspace. */
+    while (wd_encode_dispatch_drain(&pool->dispatch, batch->ready, sizeof(batch->ready) / sizeof(batch->ready[0])))
     {
-        pthread_cond_wait(&pool->done_cond, &pool->lock);
     }
+    pthread_mutex_lock(&pool->lock);
     if (pool->batch == batch)
     {
         pool->batch = NULL;
@@ -3431,54 +3409,16 @@ static void wd_stream_maybe_clear_dirty_top_region_for_base_locked(struct wd_ser
     }
 }
 
-static bool wd_stream_candidate_allowed_for_region_locked(struct wd_server* server, const struct wd_wire_tile_candidate* candidate,
-                                                          uint64_t remaining_byte_budget, bool network_happy, bool prefer_one_packet) {
-    if (!server || !candidate || candidate->wire_size == 0 || candidate->wire_size > remaining_byte_budget)
-    {
-        return false;
-    }
-
-    const uint32_t one_packet_budget = (uint32_t)server->net.udp_payload_target + WD_UDP_TILE_HEADER_MAX_SIZE;
-    const bool     is_max_tile       = candidate->width == WD_WIRE_TILE_MAX_WIDTH && candidate->height == WD_WIRE_TILE_MAX_HEIGHT;
-    if (candidate->width == server->tile_width && candidate->height == server->tile_height)
-    {
-        return true;
-    }
-    if (prefer_one_packet)
-    {
-        return candidate->wire_size <= one_packet_budget;
-    }
-    if (is_max_tile && network_happy)
-    {
-        return true;
-    }
-    return candidate->wire_size <= one_packet_budget;
-}
-
-static bool wd_stream_candidate_allowed_for_job(const struct wd_parallel_encode_job* job, const struct wd_wire_tile_candidate* candidate) {
-    if (!job || !candidate || candidate->wire_size == 0 || candidate->wire_size > job->remaining_byte_budget)
-    {
-        return false;
-    }
-
-    const uint32_t one_packet_budget = (uint32_t)job->udp_payload_target + WD_UDP_TILE_HEADER_MAX_SIZE;
-    const bool     is_max_tile       = candidate->width == WD_WIRE_TILE_MAX_WIDTH && candidate->height == WD_WIRE_TILE_MAX_HEIGHT;
-    if (candidate->width == job->tile_width && candidate->height == job->tile_height)
-    {
-        return true;
-    }
-    /* The first damage after input is latency-sensitive. Prefer a tile that
-     * fits in one UDP datagram so the client can present it without waiting for
-     * multi-packet reassembly or repair. */
-    if (job->input_sequence != 0)
-    {
-        return candidate->wire_size <= one_packet_budget;
-    }
-    if (is_max_tile && job->network_happy)
-    {
-        return true;
-    }
-    return candidate->wire_size <= one_packet_budget;
+/* Recheck the current path and header at send time. The probed payload
+ * limit or the input sequence may have changed since worker dispatch. */
+static bool wd_stream_result_fits_locked(const struct wd_server* server, const struct wd_parallel_encode_result* result,
+                                         uint64_t remaining_bytes, uint64_t input_sequence) {
+    const struct wd_wire_tile_candidate* candidate = &result->candidate;
+    const uint16_t target =
+        wd_tile_normalize_udp_payload_target(server->net.udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
+    const uint32_t wire = wd_stream_tile_wire_bytes_for_payload(result->payload_size, target, input_sequence, candidate->compressed_payload);
+    const bool base = candidate->width == server->tile_width && candidate->height == server->tile_height;
+    return wd_tile_candidate_fits(result->payload_size, target, wire, remaining_bytes, base);
 }
 
 static bool wd_stream_job_collect_wire_tile_base_ids(const struct wd_parallel_encode_job* job, uint16_t tile_id, uint16_t tile_width,
@@ -3571,8 +3511,8 @@ static bool wd_stream_snapshot_region_has_dirty(const struct wd_parallel_encode_
     return wd_tile_work_snapshot_any_selected(&job->work_snapshot, out_ids, *out_count);
 }
 
-static uint8_t wd_stream_compression_advisor_index(uint16_t tile_width, uint16_t tile_height) {
-    if (tile_width == WD_TILE_SIZE_LARGE_WIDTH && tile_height == WD_TILE_SIZE_LARGE_HEIGHT)
+static uint8_t wd_stream_tile_bucket(uint16_t tile_width, uint16_t tile_height) {
+    if (WD_LIKELY(tile_width == WD_TILE_SIZE_LARGE_WIDTH && tile_height == WD_TILE_SIZE_LARGE_HEIGHT))
     {
         return 0;
     }
@@ -3591,16 +3531,9 @@ static bool wd_stream_try_encode_candidate_for_snapshot(struct wd_parallel_encod
                                                         uint16_t wire_tile_id, uint16_t tile_width, uint16_t tile_height,
                                                         bool allow_compression, uint8_t* tile_bytes, uint8_t* compressed_tile,
                                                         size_t compressed_capacity, struct wd_wire_tile_candidate* out,
-                                                        uint64_t* out_epochs) {
-    if (!job || !worker || !job->server || !job->framebuffer_xrgb8888 || !tile_bytes || !compressed_tile || !out || !out_epochs)
-    {
-        return false;
-    }
-
-    uint16_t covered_count = 0;
-    uint16_t covered_ids[WD_WIRE_TILE_MAX_BASE_TILES];
-    if (!wd_stream_job_collect_wire_tile_base_ids(job, wire_tile_id, tile_width, tile_height, covered_ids, &covered_count,
-                                                  (uint16_t)(sizeof(covered_ids) / sizeof(covered_ids[0]))))
+                                                        const uint16_t* covered_ids, uint16_t covered_count) {
+    if (WD_UNLIKELY(!job || !worker || !job->server || !job->framebuffer_xrgb8888 || !tile_bytes || !compressed_tile || !out ||
+        !covered_ids || !covered_count || covered_count > WD_WIRE_TILE_MAX_BASE_TILES))
     {
         return false;
     }
@@ -3608,23 +3541,32 @@ static bool wd_stream_try_encode_candidate_for_snapshot(struct wd_parallel_encod
     const uint32_t uncompressed_size = (uint32_t)tile_width * (uint32_t)tile_height * WD_BYTES_PER_PIXEL;
     const uint16_t wire_tiles_x      = wd_tiles_for_width_with_tile(job->display_width, tile_width);
     const uint16_t wire_total_tiles  = wd_total_tiles_for_size_with_tile(job->display_width, job->display_height, tile_width, tile_height);
-    if (!wd_extract_tile_xrgb8888_for_tile_sized(job->framebuffer_xrgb8888, job->display_width, job->display_height, wire_tiles_x,
+    if (WD_UNLIKELY(!wd_extract_tile_xrgb8888_for_tile_sized(job->framebuffer_xrgb8888, job->display_width, job->display_height, wire_tiles_x,
                                                  wire_total_tiles, wire_tile_id, tile_width, tile_height, tile_bytes,
-                                                 (size_t)WD_WIRE_TILE_MAX_WIDTH * WD_WIRE_TILE_MAX_HEIGHT * WD_BYTES_PER_PIXEL))
+                                                 (size_t)WD_WIRE_TILE_MAX_WIDTH * WD_WIRE_TILE_MAX_HEIGHT * WD_BYTES_PER_PIXEL)))
     {
         return false;
     }
 
+    job->tile_attempts[wd_stream_tile_bucket(tile_width, tile_height)]++;
+    const uint32_t raw_wire = wd_stream_tile_wire_bytes_for_payload(uncompressed_size, job->udp_payload_target, job->input_sequence, false);
+    uint32_t compressed_wire = 0;
     uint32_t compressed_size    = 0;
     bool     compressed_payload = false;
     if (allow_compression)
     {
-        const uint8_t                       benchmark_mode = job->compression_benchmark_mode;
-        const bool                          entropy_ok     = wd_tile_xrgb_payload_may_compress(tile_bytes, uncompressed_size);
-        struct wd_tile_compression_advisor* advisor =
-            &worker->compression_advisors[wd_stream_compression_advisor_index(tile_width, tile_height)];
+        const uint8_t benchmark_mode = job->compression_benchmark_mode;
+        /* When raw data would fragment, measure this tile even after a
+         * streak of incompressible frames. Only a raw single-packet base
+         * tile can safely use the entropy and history shortcuts. */
+        const bool needs_fit = uncompressed_size > job->udp_payload_target;
+        const bool use_advisor = benchmark_mode == WD_TILE_COMPRESSION_BENCH_AUTO && !needs_fit &&
+                                 tile_width == job->tile_width && tile_height == job->tile_height;
+        const bool entropy_ok = !use_advisor ||
+                                wd_tile_xrgb_payload_may_compress(tile_bytes, uncompressed_size);
+        struct wd_tile_compression_advisor* advisor = &worker->base_advisor;
         bool advisor_ok = true;
-        if (benchmark_mode == WD_TILE_COMPRESSION_BENCH_AUTO && entropy_ok)
+        if (use_advisor && entropy_ok)
         {
             advisor_ok = wd_tile_compression_advisor_should_attempt(advisor);
         }
@@ -3644,25 +3586,22 @@ static bool wd_stream_try_encode_candidate_for_snapshot(struct wd_parallel_encod
             const bool     compressed = wd_zstd_compress_with_context(worker->compressor, tile_bytes, uncompressed_size, compressed_tile,
                                                                       compressed_capacity, WD_ZSTD_LEVEL, &compressed_size);
             job->compression_ns += wd_now_ns() - compression_start_ns;
-            const bool worthwhile = compressed && wd_stream_use_compressed_tile_payload(compressed_size, uncompressed_size,
-                                                                                        job->udp_payload_target, job->input_sequence);
+            if (WD_LIKELY(compressed))
+                compressed_wire = wd_stream_tile_wire_bytes_for_payload(compressed_size, job->udp_payload_target, job->input_sequence, true);
+            const bool avoids_split = needs_fit && compressed_size <= job->udp_payload_target;
+            const bool worthwhile = compressed && compressed_size < uncompressed_size &&
+                (avoids_split || wd_tile_wire_savings_sufficient(compressed_wire, raw_wire, WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_BYTES,
+                                                                 WD_STREAM_TILE_COMPRESSION_MIN_SAVINGS_PERCENT));
             compressed_payload    = wd_tile_compression_benchmark_choose_compressed(benchmark_mode, compressed, worthwhile);
 
-            if (benchmark_mode == WD_TILE_COMPRESSION_BENCH_AUTO)
+            if (use_advisor)
             {
                 wd_tile_compression_advisor_record(advisor, worthwhile);
             }
             if (worthwhile)
             {
                 job->compression_wins++;
-                const uint32_t compressed_wire =
-                    wd_stream_tile_wire_bytes_for_payload(compressed_size, job->udp_payload_target, job->input_sequence, true);
-                const uint32_t uncompressed_wire =
-                    wd_stream_tile_wire_bytes_for_payload(uncompressed_size, job->udp_payload_target, job->input_sequence, false);
-                if (uncompressed_wire > compressed_wire)
-                {
-                    job->compression_saved_wire_bytes += uncompressed_wire - compressed_wire;
-                }
+                job->compression_saved_wire_bytes += raw_wire - compressed_wire;
             }
             else
             {
@@ -3675,12 +3614,6 @@ static bool wd_stream_try_encode_candidate_for_snapshot(struct wd_parallel_encod
         }
     }
 
-    const uint32_t payload_size = compressed_payload ? compressed_size : uncompressed_size;
-    if (job->compression_benchmark_mode == WD_TILE_COMPRESSION_BENCH_AUTO)
-    {
-        wd_tile_payload_predictor_record(&worker->payload_predictors[wd_stream_compression_advisor_index(tile_width, tile_height)],
-                                         payload_size, uncompressed_size);
-    }
     memset(out, 0, sizeof(*out));
     out->width   = tile_width;
     out->height  = tile_height;
@@ -3689,89 +3622,75 @@ static bool wd_stream_try_encode_candidate_for_snapshot(struct wd_parallel_encod
     out->covered_base_count = covered_count;
     out->uncompressed_size  = uncompressed_size;
     out->compressed_size    = compressed_size;
-    out->wire_size = wd_stream_tile_wire_bytes_for_payload(payload_size, job->udp_payload_target, job->input_sequence, compressed_payload);
+    out->wire_size = compressed_payload ? compressed_wire : raw_wire;
     out->compressed_payload = compressed_payload;
-    for (uint16_t i = 0; i < covered_count; ++i)
-    {
-        uint64_t dirty_epoch = 0;
-        if (!wd_tile_work_snapshot_lookup(&job->work_snapshot, covered_ids[i], NULL, &dirty_epoch))
-        {
-            return false;
-        }
-        out_epochs[i] = dirty_epoch;
-    }
     return true;
 }
 
-static bool wd_stream_append_snapshot_result(struct wd_parallel_encode_job* job, const struct wd_wire_tile_candidate* candidate,
-                                             const uint64_t* covered_epochs, const uint8_t* tile_bytes, const uint8_t* compressed_tile) {
-    if (!job || !candidate || !covered_epochs || !tile_bytes || !compressed_tile || !job->result ||
-        job->result_count >= job->result_capacity)
+/* The normal largest-first search has already found a packet that fits.
+ * Price one smaller alternative only when it covers all the same damage.
+ * Never trade a single packet for several, or assume a smaller raw area
+ * gives a smaller compressed payload. */
+static const uint8_t* wd_stream_choose_damage_payload(struct wd_parallel_encode_job* job, struct wd_encoder_worker_state* worker,
+                                                      struct wd_wire_tile_candidate* candidate, const uint8_t* payload) {
+    uint16_t anchor, side, id;
+    if (!wd_tile_work_snapshot_damage_square(&job->work_snapshot, candidate->covered_base_ids, candidate->covered_base_count,
+                                              job->tiles_x, &anchor, &side) ||
+        side >= candidate->width ||
+        !wd_stream_job_wire_tile_for_pixel(job, (anchor % job->tiles_x) * job->tile_width, (anchor / job->tiles_x) * job->tile_height,
+                                           side, side, &id))
+        return payload;
+
+    uint16_t ids[WD_WIRE_TILE_MAX_BASE_TILES];
+    uint16_t count = 0;
+    if (!wd_stream_job_collect_wire_tile_base_ids(job, id, side, side, ids, &count, WD_WIRE_TILE_MAX_BASE_TILES))
+        return payload;
+
+    const uint32_t bytes = candidate->compressed_payload ? candidate->compressed_size : candidate->uncompressed_size;
+    if (WD_UNLIKELY(bytes > sizeof(worker->original_payload)))
+        return payload;
+    memcpy(worker->original_payload, payload, bytes);
+
+    struct wd_wire_tile_candidate smaller;
+    if (wd_stream_try_encode_candidate_for_snapshot(job, worker, id, side, side, true, worker->tile_bytes, worker->compressed_tile,
+                                                    worker->compressed_capacity, &smaller, ids, count) &&
+        smaller.wire_size < candidate->wire_size)
+    {
+        *candidate = smaller;
+        return smaller.compressed_payload ? worker->compressed_tile : worker->tile_bytes;
+    }
+    return worker->original_payload;
+}
+
+static bool wd_stream_append_snapshot_result(struct wd_parallel_encode_job* job, struct wd_encoder_worker_state* worker,
+                                             const struct wd_wire_tile_candidate* candidate, const uint8_t* payload) {
+    if (WD_UNLIKELY(!job || !candidate || !payload || !job->result || job->result_count >= job->result_capacity))
     {
         return false;
     }
 
-    const uint8_t* payload                   = candidate->compressed_payload ? compressed_tile : tile_bytes;
     const uint32_t payload_size              = candidate->compressed_payload ? candidate->compressed_size : candidate->uncompressed_size;
     struct wd_parallel_encode_result* result = &job->result[job->result_count];
     memset(result, 0, sizeof(*result));
+    if (!wd_tile_work_snapshot_copy_epochs(&job->work_snapshot, candidate->covered_base_ids, candidate->covered_base_count,
+                                            result->covered_dirty_epochs))
+    {
+        return false;
+    }
     result->top_region_id          = job->top_region_id;
     result->framebuffer_generation = job->framebuffer_generation;
-    result->payload                = wd_buffer_alloc(payload_size);
-    if (!result->payload)
+    const unsigned slot = worker->payload_cursor++ % WD_WORKER_PAYLOAD_SLOTS;
+    result->payload = wd_buffer_copy_cached(&worker->payload_slots[slot], payload, payload_size);
+    if (WD_UNLIKELY(!result->payload))
     {
         return false;
     }
 
-    memcpy(wd_buffer_data(result->payload), payload, payload_size);
     result->payload_size = payload_size;
     result->candidate    = *candidate;
-    memcpy(result->covered_dirty_epochs, covered_epochs, (size_t)candidate->covered_base_count * sizeof(covered_epochs[0]));
     result->valid = true;
     job->result_count++;
     return true;
-}
-
-static bool wd_stream_prediction_allows_candidate(struct wd_parallel_encode_job* job, struct wd_encoder_worker_state* worker,
-                                                  uint16_t tile_width, uint16_t tile_height, bool is_base_tile) {
-    if (!job || !worker || is_base_tile || job->compression_benchmark_mode != WD_TILE_COMPRESSION_BENCH_AUTO)
-    {
-        return true;
-    }
-
-    uint64_t   wire_limit  = job->remaining_byte_budget;
-    const bool is_max_tile = tile_width == WD_WIRE_TILE_MAX_WIDTH && tile_height == WD_WIRE_TILE_MAX_HEIGHT;
-    if (job->input_sequence != 0 || !is_max_tile || !job->network_happy)
-    {
-        const uint64_t one_packet_limit = (uint64_t)job->udp_payload_target + WD_UDP_TILE_HEADER_MAX_SIZE;
-        if (wire_limit > one_packet_limit)
-        {
-            wire_limit = one_packet_limit;
-        }
-    }
-    if (wire_limit > UINT32_MAX)
-    {
-        wire_limit = UINT32_MAX;
-    }
-
-    const uint32_t uncompressed_size = (uint32_t)tile_width * (uint32_t)tile_height * WD_BYTES_PER_PIXEL;
-    const uint16_t normalized_payload =
-        wd_tile_normalize_udp_payload_target(job->udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
-    bool probe = false;
-    job->candidate_prediction_evaluations++;
-    const bool attempt =
-        wd_tile_payload_predictor_should_attempt(&worker->payload_predictors[wd_stream_compression_advisor_index(tile_width, tile_height)],
-                                                 uncompressed_size, (uint32_t)wire_limit, normalized_payload, WD_UDP_TILE_HEADER_MIN_SIZE,
-                                                 job->input_sequence ? WD_UDP_TILE_HEADER_MAX_SIZE : WD_UDP_TILE_HEADER_MIN_SIZE, &probe);
-    if (probe)
-    {
-        job->candidate_prediction_probes++;
-    }
-    if (!attempt)
-    {
-        job->candidate_prediction_skips++;
-    }
-    return attempt;
 }
 
 static bool wd_stream_encode_region_recursive_snapshot(struct wd_parallel_encode_job* job, struct wd_encoder_worker_state* worker,
@@ -3802,15 +3721,21 @@ static bool wd_stream_encode_region_recursive_snapshot(struct wd_parallel_encode
     const bool                    is_base_tile      = tile_width == job->tile_width && tile_height == job->tile_height;
     const bool                    allow_compression = true;
     struct wd_wire_tile_candidate candidate;
-    uint64_t                      candidate_epochs[WD_WIRE_TILE_MAX_BASE_TILES] = {0};
-    memset(&candidate, 0, sizeof(candidate));
-    const bool attempt_candidate = wd_stream_prediction_allows_candidate(job, worker, tile_width, tile_height, is_base_tile);
-    if (attempt_candidate &&
-        wd_stream_try_encode_candidate_for_snapshot(job, worker, wire_tile_id, tile_width, tile_height, allow_compression, tile_bytes,
-                                                    compressed_tile, compressed_capacity, &candidate, candidate_epochs) &&
-        wd_stream_candidate_allowed_for_job(job, &candidate))
+    /* Only wire_size is consulted when extraction fails. */
+    candidate.wire_size = 0;
+    if (wd_stream_try_encode_candidate_for_snapshot(job, worker, wire_tile_id, tile_width, tile_height, allow_compression, tile_bytes,
+                                                    compressed_tile, compressed_capacity, &candidate, covered_ids, covered_count))
     {
-        return wd_stream_append_snapshot_result(job, &candidate, candidate_epochs, tile_bytes, compressed_tile);
+        const uint32_t payload = candidate.compressed_payload ? candidate.compressed_size : candidate.uncompressed_size;
+        if (wd_tile_candidate_fits(payload, job->udp_payload_target, candidate.wire_size, job->remaining_byte_budget, is_base_tile))
+        {
+            const uint8_t* bytes = candidate.compressed_payload ? compressed_tile : tile_bytes;
+            if (job->compare_damage_extent && !is_base_tile)
+                bytes = wd_stream_choose_damage_payload(job, worker, &candidate, bytes);
+            return wd_stream_append_snapshot_result(job, worker, &candidate, bytes);
+        }
+        if (!is_base_tile && payload > job->udp_payload_target)
+            job->tile_payload_splits++;
     }
 
     if (is_base_tile)
@@ -3912,31 +3837,31 @@ static bool wd_stream_encode_region_recursive_snapshot(struct wd_parallel_encode
 }
 
 static void wd_stream_parallel_encode_one_job(struct wd_parallel_encode_job* job, struct wd_encoder_worker_state* worker) {
-    if (!job || !worker || !job->result || !job->server || !worker->tile_bytes || !worker->compressed_tile)
+    if (!job || !job->result || !job->result_capacity)
     {
         return;
-    }
-    for (uint16_t i = 0; i < job->result_capacity; ++i)
-    {
-        memset(&job->result[i], 0, sizeof(job->result[i]));
-        job->result[i].top_region_id          = job->top_region_id;
-        job->result[i].framebuffer_generation = job->framebuffer_generation;
     }
     job->result_count = 0;
 
     const uint64_t start_ns       = wd_now_ns();
     bool           budget_blocked = false;
-    if (!wd_stream_encode_region_recursive_snapshot(job, worker, job->top_region_id, WD_WIRE_TILE_MAX_WIDTH, WD_WIRE_TILE_MAX_HEIGHT,
-                                                    worker->tile_bytes, worker->compressed_tile, worker->compressed_capacity,
-                                                    &budget_blocked))
+    if (WD_LIKELY(worker && job->server && worker->tile_bytes && worker->compressed_tile))
     {
-        job->result[0].budget_blocked = budget_blocked;
+        /* Fresh damage and repairs both start at the largest bucket,
+         * including sparse updates. Recursion visits only selected children. */
+        (void)wd_stream_encode_region_recursive_snapshot(job, worker, job->top_region_id, WD_WIRE_TILE_MAX_WIDTH, WD_WIRE_TILE_MAX_HEIGHT,
+                                                        worker->tile_bytes, worker->compressed_tile, worker->compressed_capacity,
+                                                        &budget_blocked);
     }
-    for (uint16_t i = 0; i < job->result_count; ++i)
+    if (!job->result_count)
     {
-        job->result[i].worker_encode_ns = 0;
+        /* Both consumers inspect slot zero for a blocked or empty job. */
+        job->result[0] = (struct wd_parallel_encode_result){
+            .budget_blocked = budget_blocked, .top_region_id = job->top_region_id, .framebuffer_generation = job->framebuffer_generation};
     }
-    job->result[0].worker_encode_ns = wd_now_ns() - start_ns;
+    const uint64_t end_ns = wd_now_ns();
+    job->result[0].worker_encode_ns = end_ns - start_ns;
+    wd_trace_span(WD_TRACE_ENCODE_JOB, start_ns, end_ns);
 }
 
 static void* wd_stream_encoder_worker_main(void* data) {
@@ -3947,10 +3872,11 @@ static void* wd_stream_encoder_worker_main(void* data) {
     }
 
     struct wd_encoder_pool* pool = worker->pool;
+    pthread_mutex_lock(&pool->lock);
     for (;;)
     {
-        pthread_mutex_lock(&pool->lock);
-        while (pool->running && (!pool->batch || !pool->batch->active || pool->batch->next_job >= pool->batch->job_count))
+        uint16_t index = 0;
+        while (pool->running && (!pool->batch || !wd_encode_dispatch_claim(&pool->dispatch, &index)))
         {
             pthread_cond_wait(&pool->work_cond, &pool->lock);
         }
@@ -3962,33 +3888,23 @@ static void* wd_stream_encoder_worker_main(void* data) {
         }
 
         struct wd_parallel_encode_batch* batch = pool->batch;
-        uint16_t                         index = batch->next_job++;
         pthread_mutex_unlock(&pool->lock);
+        wd_trace_span(WD_TRACE_POOL_DISPATCH, batch->published_ns, wd_now_ns());
 
-        wd_stream_parallel_encode_one_job(&batch->jobs[index], worker);
+        for (;;)
+        {
+            wd_stream_parallel_encode_one_job(&batch->jobs[index], worker);
 
+            /* Reserve the next job before publishing. Once our last result
+             * is visible, the consumer may immediately retire this batch. */
+            uint16_t next = 0;
+            const bool more = wd_encode_dispatch_claim(&pool->dispatch, &next);
+            wd_encode_dispatch_publish(&pool->dispatch, index);
+            if (!more)
+                break;
+            index = next;
+        }
         pthread_mutex_lock(&pool->lock);
-        if (wd_encode_completion_queue_push(&batch->completions, index))
-        {
-            const uint16_t depth = wd_encode_completion_queue_size(&batch->completions);
-            batch->completion_depth_samples++;
-            batch->completion_depth_sum += depth;
-            if (depth > batch->completion_depth_peak)
-            {
-                batch->completion_depth_peak = depth;
-            }
-        }
-        else
-        {
-            batch->completion_push_failures++;
-        }
-        batch->completed_jobs++;
-        if (batch->completed_jobs >= batch->job_count)
-        {
-            batch->active = false;
-        }
-        pthread_cond_signal(&pool->done_cond);
-        pthread_mutex_unlock(&pool->lock);
     }
     return NULL;
 }
@@ -4082,22 +3998,33 @@ static bool wd_stream_capture_job_snapshot_locked(struct wd_parallel_encode_job*
     }
 
     wd_tile_work_snapshot_reset(&job->work_snapshot);
+    bool has_clean = false;
+    bool other_queue = false;
     for (uint16_t i = 0; i < count; ++i)
     {
         const uint16_t base_id = ids[i];
         const bool selected    = source == WD_ENCODE_SELECTION_RETRANSMIT ? wd_stream_retransmit_tile_selected_locked(server, base_id)
                                                                           : (server->net.dirty_queued && server->net.dirty_queued[base_id]);
+        if (!selected)
+        {
+            has_clean = true;
+            /* A larger candidate can also clear work from the other queue. */
+            other_queue |= (server->net.dirty_queued && server->net.dirty_queued[base_id]) ||
+                           (server->net.retransmit_queued && server->net.retransmit_queued[base_id]);
+        }
         const uint64_t dirty_epoch = server->net.dirty_epochs ? server->net.dirty_epochs[base_id] : 0;
         if (!wd_tile_work_snapshot_add(&job->work_snapshot, base_id, selected, dirty_epoch))
         {
             return false;
         }
     }
+    job->compare_damage_extent = has_clean && !other_queue && job->tile_width == WD_BASE_TILE_WIDTH &&
+                                 job->tile_height == WD_BASE_TILE_HEIGHT && job->compression_benchmark_mode == WD_TILE_COMPRESSION_BENCH_AUTO;
     return true;
 }
 
 static bool wd_stream_init_encode_job_locked(struct wd_parallel_encode_job* job, struct wd_server* server, uint16_t top_region_id,
-                                             uint64_t input_sequence, uint64_t remaining_byte_budget, bool network_happy,
+                                             uint64_t input_sequence, uint64_t remaining_byte_budget,
                                              enum wd_encode_selection_source source, struct wd_parallel_encode_result* result,
                                              uint16_t result_capacity) {
     if (!job || !server)
@@ -4107,7 +4034,7 @@ static bool wd_stream_init_encode_job_locked(struct wd_parallel_encode_job* job,
 
     memset(job, 0, sizeof(*job));
     job->server                     = server;
-    job->framebuffer_xrgb8888       = server->framebuffer_xrgb8888;
+    job->framebuffer_xrgb8888       = server->frames.live.pixels;
     job->display_width              = server->display_width;
     job->display_height             = server->display_height;
     job->tile_width                 = server->tile_width;
@@ -4119,9 +4046,9 @@ static bool wd_stream_init_encode_job_locked(struct wd_parallel_encode_job* job,
     job->input_sequence             = input_sequence;
     job->remaining_byte_budget      = remaining_byte_budget;
     job->framebuffer_generation     = server->framebuffer_generation;
-    job->udp_payload_target         = server->net.udp_payload_target;
+    job->udp_payload_target =
+        wd_tile_normalize_udp_payload_target(server->net.udp_payload_target, WD_UDP_PAYLOAD_TARGET, WD_UDP_TILE_PAYLOAD_MAX);
     job->compression_benchmark_mode = server->tile_compression_benchmark_mode;
-    job->network_happy              = network_happy;
     job->result                     = result;
     job->result_capacity            = result_capacity;
     return wd_stream_capture_job_snapshot_locked(job, server, source);
@@ -4194,14 +4121,13 @@ static void wd_stream_free_encode_result_payload(struct wd_parallel_encode_resul
     result->payload = NULL;
 }
 
-static void wd_stream_free_encode_result_payloads(struct wd_parallel_encode_result* results, uint16_t result_count) {
-    if (!results)
+static void wd_stream_release_batch_payloads(struct wd_parallel_encode_job* jobs, uint16_t job_count) {
+    for (uint16_t i = 0; i < job_count; ++i)
     {
-        return;
-    }
-    for (uint16_t i = 0; i < result_count; ++i)
-    {
-        wd_stream_free_encode_result_payload(&results[i]);
+        for (uint16_t j = 0; j < jobs[i].result_count; ++j)
+        {
+            wd_stream_free_encode_result_payload(&jobs[i].result[j]);
+        }
     }
 }
 
@@ -4222,14 +4148,13 @@ static void wd_stream_note_encode_job_stats_locked(struct wd_net_state* net, con
     net->stats.compression_forced_choices += job->compression_forced_choices;
     net->stats.compression_ns += job->compression_ns;
     net->stats.compression_saved_wire_bytes += job->compression_saved_wire_bytes;
-    net->stats.candidate_prediction_evaluations += job->candidate_prediction_evaluations;
-    net->stats.candidate_prediction_skips += job->candidate_prediction_skips;
-    net->stats.candidate_prediction_probes += job->candidate_prediction_probes;
+    for (unsigned i = 0; i < WD_SUPPORTED_TILE_SIZE_COUNT; ++i)
+        net->stats.tile_attempts[i] += job->tile_attempts[i];
+    net->stats.tile_payload_splits += job->tile_payload_splits;
 }
 
-static bool wd_stream_begin_encode_batch_locked(struct wd_server* server, struct wd_parallel_encode_batch* batch,
-                                                uint16_t* completion_storage) {
-    if (!server || !batch || !completion_storage)
+static bool wd_stream_begin_encode_batch_locked(struct wd_server* server, struct wd_parallel_encode_batch* batch) {
+    if (!server || !batch)
     {
         return false;
     }
@@ -4239,7 +4164,7 @@ static bool wd_stream_begin_encode_batch_locked(struct wd_server* server, struct
     const uint64_t       wait_start_ns  = wd_now_ns();
     net->encoder_batch_active           = true;
     pthread_mutex_unlock(&net->lock);
-    const bool started = wd_stream_encoder_pool_start(server, batch, completion_storage, &worker_threads);
+    const bool started = wd_stream_encoder_pool_start(server, batch, &worker_threads);
     pthread_mutex_lock(&net->lock);
     net->stats.encode_wait_ns += wd_now_ns() - wait_start_ns;
     if (!started)
@@ -4255,7 +4180,7 @@ static bool wd_stream_begin_encode_batch_locked(struct wd_server* server, struct
         net->stats.encode_batch_jobs_peak = batch->job_count;
     }
     net->stats.encode_worker_threads += worker_threads;
-    net->stats.encode_thread_wakeups += worker_threads;
+    net->stats.encode_thread_wakeups += batch->job_count < worker_threads ? batch->job_count : worker_threads;
     return true;
 }
 
@@ -4266,13 +4191,23 @@ static bool wd_stream_next_encode_completion_locked(struct wd_server* server, st
         return false;
     }
 
-    struct wd_net_state* net           = &server->net;
-    const uint64_t       wait_start_ns = wd_now_ns();
-    pthread_mutex_unlock(&net->lock);
-    const bool completed = wd_stream_encoder_pool_wait_completion(server, batch, out_job_index);
-    pthread_mutex_lock(&net->lock);
-    net->stats.encode_wait_ns += wd_now_ns() - wait_start_ns;
-    if (completed && *out_job_index < batch->job_count)
+    struct wd_net_state* net = &server->net;
+    if (batch->ready_index < batch->ready_count)
+    {
+        *out_job_index = batch->ready[batch->ready_index++];
+    }
+    else
+    {
+        const uint64_t wait_start_ns = wd_now_ns();
+        pthread_mutex_unlock(&net->lock);
+        const bool completed = wd_stream_encoder_pool_wait_completion(server, batch, out_job_index);
+        wd_trace_span(WD_TRACE_COMPLETION, wait_start_ns, wd_now_ns());
+        pthread_mutex_lock(&net->lock);
+        net->stats.encode_wait_ns += wd_now_ns() - wait_start_ns;
+        if (!completed)
+            return false;
+    }
+    if (*out_job_index < batch->job_count)
     {
         wd_stream_note_encode_job_stats_locked(net, &batch->jobs[*out_job_index]);
         return true;
@@ -4290,27 +4225,31 @@ static void wd_stream_end_encode_batch_locked(struct wd_server* server, struct w
     pthread_mutex_unlock(&net->lock);
     wd_stream_encoder_pool_finish(server, batch);
     pthread_mutex_lock(&net->lock);
-    net->stats.encode_completion_depth_samples += batch->completion_depth_samples;
-    net->stats.encode_completion_depth_sum += batch->completion_depth_sum;
-    if (batch->completion_depth_peak > net->stats.encode_completion_depth_peak)
+    const struct wd_encoder_pool* pool = net->encoder_pool;
+    const struct wd_encode_dispatch* dispatch = &pool->dispatch;
+    net->stats.encode_completion_depth_samples += batch->job_count;
+    net->stats.encode_completion_depth_sum += dispatch->depth_sum;
+    if (dispatch->depth_peak > net->stats.encode_completion_depth_peak)
     {
-        net->stats.encode_completion_depth_peak = batch->completion_depth_peak;
+        net->stats.encode_completion_depth_peak = dispatch->depth_peak;
     }
-    net->stats.encode_completion_push_failures += batch->completion_push_failures;
     net->encoder_batch_active = false;
     pthread_cond_broadcast(&net->encoder_idle_cond);
 }
 
-static void wd_stream_clear_retransmit_request_locked(struct wd_server* server, uint16_t tile_id) {
+/* A single submitted tile can satisfy queued repairs for its neighbors.
+ * Preserve requests for generations newer than the payload we submitted. */
+static bool wd_stream_retire_covered_repair_locked(struct wd_server* server, uint16_t tile_id, uint64_t generation) {
     if (!server || tile_id >= server->total_tiles)
     {
-        return;
+        return false;
     }
 
     struct wd_net_state* net = &server->net;
-    if (!net->retransmit_queued || !net->retransmit_queued[tile_id])
+    if (!net->retransmit_queued || !net->retransmit_queued[tile_id] ||
+        (net->retransmit_requested_generation && net->retransmit_requested_generation[tile_id] > generation))
     {
-        return;
+        return false;
     }
 
     net->retransmit_queued[tile_id] = false;
@@ -4324,21 +4263,26 @@ static void wd_stream_clear_retransmit_request_locked(struct wd_server* server, 
                                         &net->stats.retx_queue_age_sum_ns);
         net->retransmit_queue_enqueued_ns[tile_id] = 0;
     }
+    return true;
 }
 
-static void wd_stream_send_retransmits_locked(struct wd_server* server) {
+static bool wd_stream_tile_batch_current_locked(const struct wd_net_state* net, uint64_t epoch) {
+    return wd_tile_batch_can_commit(epoch, net->content_epoch, wd_stream_mode_video_owns_display(net->stream_policy.stream_mode));
+}
+
+static void wd_stream_send_retransmits_locked(struct wd_server* server, uint64_t epoch) {
     if (!server)
     {
         return;
     }
 
     struct wd_net_state* net = &server->net;
-    if (net->retransmit_queue_count == 0 || !net->retransmit_queued || !server->framebuffer_xrgb8888)
+    if (net->retransmit_queue_count == 0 || !net->retransmit_queued || !server->frames.live.pixels)
     {
         return;
     }
 
-    while (net->retransmit_queue_count > 0)
+    while (net->retransmit_queue_count > 0 && wd_stream_tile_batch_current_locked(net, epoch))
     {
         uint64_t token_budget = wd_stream_tile_byte_budget_locked(net, true);
         if (token_budget == 0)
@@ -4405,7 +4349,6 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
         }
 
         const uint64_t retx_input_sequence = 0;
-        const bool     network_happy       = !wd_stream_client_reporting_tile_loss_locked(&net->stream_policy, &net->stats);
 
         uint16_t batch_capacity = wd_stream_encode_batch_capacity(server, region_count);
         if (batch_capacity == 0)
@@ -4420,7 +4363,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
         for (uint16_t i = 0; i < region_count && job_count < batch_capacity; ++i)
         {
             if (wd_stream_init_encode_job_locked(
-                    &jobs[job_count], server, regions[i], retx_input_sequence, token_budget, network_happy, WD_ENCODE_SELECTION_RETRANSMIT,
+                    &jobs[job_count], server, regions[i], retx_input_sequence, token_budget, WD_ENCODE_SELECTION_RETRANSMIT,
                     &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB], (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
             {
                 job_count++;
@@ -4437,14 +4380,14 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
         batch.jobs      = jobs;
         batch.job_count = job_count;
 
-        const bool started = wd_stream_begin_encode_batch_locked(server, &batch, workspace->completion_indices);
+        const bool started = wd_stream_begin_encode_batch_locked(server, &batch);
 
         bool     stop_sending        = !started;
         uint16_t completed_job_index = 0;
         while (started && wd_stream_next_encode_completion_locked(server, &batch, &completed_job_index))
         {
             struct wd_parallel_encode_job* completed_job = &jobs[completed_job_index];
-            if (stop_sending)
+            if (stop_sending || !wd_stream_tile_batch_current_locked(net, epoch))
             {
                 continue;
             }
@@ -4471,9 +4414,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
 
                 const uint64_t send_now              = wd_now_ns();
                 uint64_t       current_budget        = wd_stream_tile_byte_budget_locked(net, true);
-                const bool     current_network_happy = !wd_stream_client_reporting_tile_loss_locked(&net->stream_policy, &net->stats);
-                if (!wd_stream_candidate_allowed_for_region_locked(server, &result->candidate, current_budget, current_network_happy,
-                                                                   retx_input_sequence != 0))
+                if (!wd_stream_result_fits_locked(server, result, current_budget, retx_input_sequence))
                 {
                     wd_stream_free_encode_result_payload(result);
                     stop_sending = true;
@@ -4514,7 +4455,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
                         continue;
                     }
                     (void)wd_stream_update_base_tile_metadata_locked(server, covered_id, next_generation, send_now, retx_input_sequence);
-                    wd_stream_clear_retransmit_request_locked(server, covered_id);
+                    (void)wd_stream_retire_covered_repair_locked(server, covered_id, next_generation);
                     if (net->dirty_epochs && net->dirty_epochs[covered_id] == result->covered_dirty_epochs[i])
                     {
                         wd_dirty_queue_note_cleared_locked(net, covered_id, server->total_tiles);
@@ -4540,7 +4481,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server) {
             wd_stream_end_encode_batch_locked(server, &batch);
         }
 
-        wd_stream_free_encode_result_payloads(results, (uint16_t)(job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB));
+        wd_stream_release_batch_payloads(jobs, job_count);
         wd_stream_compact_retransmit_queue_locked(server);
         if (net->udp_tx)
         {
@@ -4558,7 +4499,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                                  const struct wd_stream_frame_analysis* analysis, struct wd_stream_video_snapshot* video_snapshot) {
     struct wd_net_state* net = &server->net;
 
-    if (!server->framebuffer_xrgb8888)
+    if (!server->frames.live.pixels)
     {
         return false;
     }
@@ -4714,13 +4655,17 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         (void)wd_stream_try_publish_video_snapshot_locked(server, now, video_snapshot);
     }
 
+    /* A first video keyframe can commit while either tile batch waits for
+     * a worker. Drain and free late completions without stamping them with
+     * the new video epoch, even if the UDP path beats the keyframe to TCP. */
+    const uint64_t epoch = net->content_epoch;
     const bool client_loss = wd_stream_client_reporting_tile_loss_locked(&net->stream_policy, &net->stats);
     if (client_loss && net->retransmit_queue_count > 0)
     {
-        wd_stream_send_retransmits_locked(server);
+        wd_stream_send_retransmits_locked(server, epoch);
     }
 
-    while (net->dirty_region_count > 0)
+    while (net->dirty_region_count > 0 && wd_stream_tile_batch_current_locked(net, epoch))
     {
         const uint64_t remaining_byte_budget = wd_stream_tile_byte_budget_locked(net, false);
         const uint64_t tile_input_sequence   = wd_input_correlation_select(net->input_since_last_fresh_tile, net->last_input_sequence,
@@ -4754,18 +4699,14 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         struct wd_parallel_encode_job*    jobs    = workspace->jobs;
         struct wd_parallel_encode_result* results = workspace->results;
 
-        const bool     network_happy = !wd_stream_client_reporting_tile_loss_locked(&net->stream_policy, &net->stats);
-        const uint16_t top_regions_x = wd_tiles_for_width_with_tile(server->display_width, WD_WIRE_TILE_MAX_WIDTH);
 
         uint16_t job_count = 0;
         while (job_count < batch_capacity && net->dirty_region_count > 0)
         {
             const uint64_t select_start_ns = wd_now_ns();
-            const uint64_t select_now_ns   = wd_now_ns();
-            (void)top_regions_x;
             uint16_t top_id = 0;
             if (!net->dirty_region_scheduler ||
-                !wd_dirty_region_scheduler_take(net->dirty_region_scheduler, net->dirty_region_cursor, select_now_ns, &top_id))
+                !wd_dirty_region_scheduler_take(net->dirty_region_scheduler, net->dirty_region_cursor, select_start_ns, &top_id))
             {
                 break;
             }
@@ -4779,12 +4720,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
             net->dirty_region_cursor = top_id;
             net->stats.dirty_region_select_ns += wd_now_ns() - select_start_ns;
 
-            /* Any worker may finish first. Keep the entire batch eligible for
-             * the latency-sensitive one-packet policy so the first completion
-             * can safely carry the pending input correlation. */
+            /* Any worker may finish first. Budget the input header for each job. */
             const uint64_t job_input_sequence = tile_input_sequence;
             if (wd_stream_init_encode_job_locked(
-                    &jobs[job_count], server, top_id, job_input_sequence, remaining_byte_budget, network_happy, WD_ENCODE_SELECTION_FRESH,
+                    &jobs[job_count], server, top_id, job_input_sequence, remaining_byte_budget, WD_ENCODE_SELECTION_FRESH,
                     &results[(size_t)job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB], (uint16_t)WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB))
             {
                 job_count++;
@@ -4803,14 +4742,14 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         batch.jobs      = jobs;
         batch.job_count = job_count;
 
-        const bool started = wd_stream_begin_encode_batch_locked(server, &batch, workspace->completion_indices);
+        const bool started = wd_stream_begin_encode_batch_locked(server, &batch);
         if (!started)
         {
             for (uint16_t ri = 0; ri < job_count; ++ri)
             {
                 wd_stream_requeue_dirty_top_region_locked(server, jobs[ri].top_region_id);
             }
-            wd_stream_free_encode_result_payloads(results, (uint16_t)(job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB));
+            wd_stream_release_batch_payloads(jobs, job_count);
             break;
         }
 
@@ -4821,7 +4760,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
         while (wd_stream_next_encode_completion_locked(server, &batch, &completed_job_index))
         {
             struct wd_parallel_encode_job* completed_job = &jobs[completed_job_index];
-            if (stop_sending)
+            if (stop_sending || !wd_stream_tile_batch_current_locked(net, epoch))
             {
                 continue;
             }
@@ -4854,9 +4793,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                 const uint64_t send_input_sequence   = pending_input_sequence;
                 const uint64_t send_input_inject_ns  = pending_input_inject_ns;
                 const uint64_t current_budget        = wd_stream_tile_byte_budget_locked(net, false);
-                const bool     current_network_happy = !wd_stream_client_reporting_tile_loss_locked(&net->stream_policy, &net->stats);
-                if (!wd_stream_candidate_allowed_for_region_locked(server, &result->candidate, current_budget, current_network_happy,
-                                                                   send_input_sequence != 0))
+                if (!wd_stream_result_fits_locked(server, result, current_budget, send_input_sequence))
                 {
                     net->stats.dirty_budget_blocked++;
                     wd_stream_requeue_dirty_top_region_locked(server, result->top_region_id);
@@ -4908,6 +4845,8 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                         continue;
                     }
                     (void)wd_stream_update_base_tile_metadata_locked(server, covered_id, next_generation, send_now, send_input_sequence);
+                    if (wd_stream_retire_covered_repair_locked(server, covered_id, next_generation))
+                        net->stats.retx_tiles_superseded_by_fresh++;
                     if (!net->dirty_epochs || net->dirty_epochs[covered_id] == result->covered_dirty_epochs[i])
                     {
                         wd_dirty_queue_note_cleared_locked(net, covered_id, server->total_tiles);
@@ -4938,7 +4877,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
             wd_stream_requeue_dirty_top_region_locked(server, top_id);
         }
 
-        wd_stream_free_encode_result_payloads(results, (uint16_t)(job_count * WD_STREAM_ENCODER_MAX_RESULTS_PER_JOB));
+        wd_stream_release_batch_payloads(jobs, job_count);
         if (net->udp_tx)
         {
             (void)wd_async_udp_sender_flush(net->udp_tx);
@@ -4952,7 +4891,7 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
 
     if (!wd_stream_mode_video_owns_display(net->stream_policy.stream_mode))
     {
-        wd_stream_send_retransmits_locked(server);
+        wd_stream_send_retransmits_locked(server, epoch);
     }
     if (net->udp_tx)
     {
@@ -5130,6 +5069,8 @@ static void wd_stream_summary_completion(void* user_data, bool success) {
 
 static bool wd_stream_send_generation_summary_kind_locked(struct wd_server* server, bool full_summary) {
     struct wd_net_state* net = &server->net;
+    if (net->tile_transport == WD_TILE_TCP)
+        return true;
 
     if (!net->client_connected || !wd_net_control_ready(net))
     {

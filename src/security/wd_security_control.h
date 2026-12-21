@@ -64,7 +64,7 @@ struct wd_security_keys* wd_security_control_keys(struct wd_security_control* co
  * in TLS until the local path and channel activation barriers have completed. */
 void wd_security_control_pause_negotiation_read(struct wd_security_control* control);
 int  wd_security_control_mark_active(struct wd_security_control* control, uint64_t now_ns);
-/* Retain one immutable, already serialized protocol-v2 frame. The existing
+/* Retain one immutable, already serialized protocol-v3 frame. The existing
  * producer queue retains other frames, priorities and cancellation policy.
  * Return 0 on acceptance, -EAGAIN if the slot is occupied, other negative
  * errno for invalid use. Never mutate the retained frame, even after a short

@@ -1,4 +1,5 @@
 #include "waydisplay/wd_tile.h"
+#include "waydisplay/wd_branch.h"
 
 #include <string.h>
 
@@ -193,17 +194,27 @@ bool wd_extract_tile_xrgb8888_for_tile_sized(const uint32_t* framebuffer_xrgb888
     const uint32_t start_y        = wd_tile_start_y_for_tile(tile_id, tiles_x, tile_height);
     const uint32_t visible_width  = wd_tile_visible_width_for_tile(framebuffer_width, tile_id, tiles_x, tile_width);
     const uint32_t visible_height = wd_tile_visible_height_for_tile(framebuffer_height, tile_id, tiles_x, tile_height);
-    const uint32_t tile_bytes     = (uint32_t)tile_width * (uint32_t)tile_height * WD_BYTES_PER_PIXEL;
 
-    memset(out_tile_bytes, 0, tile_bytes);
+    /* Interior tiles are completely overwritten. Only the clipped right
+     * and bottom edges need deterministic padding. */
+    const size_t stride = (size_t)tile_width * WD_BYTES_PER_PIXEL;
+    const size_t copied = (size_t)visible_width * WD_BYTES_PER_PIXEL;
 
     for (uint32_t y = 0; y < visible_height; ++y)
     {
         const size_t   row_index = (size_t)(start_y + y) * framebuffer_width + start_x;
         const uint8_t* src       = (const uint8_t*)(framebuffer_xrgb8888 + row_index);
-        uint8_t*       dst       = out_tile_bytes + y * tile_width * WD_BYTES_PER_PIXEL;
+        uint8_t*       dst       = out_tile_bytes + y * stride;
 
-        memcpy(dst, src, visible_width * WD_BYTES_PER_PIXEL);
+        memcpy(dst, src, copied);
+        if (WD_UNLIKELY(copied < stride))
+        {
+            memset(dst + copied, 0, stride - copied);
+        }
+    }
+    if (WD_UNLIKELY(visible_height < tile_height))
+    {
+        memset(out_tile_bytes + visible_height * stride, 0, (tile_height - visible_height) * stride);
     }
 
     return true;

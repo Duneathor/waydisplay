@@ -32,6 +32,7 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/buffer.h>
+#include <libavutil/cpu.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
@@ -283,6 +284,18 @@ uint32_t supported_software_decoder_codecs() {
 }
 
 #if WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
+static bool supports_vaapi_decode(const AVCodec* codec) {
+    if (!codec)
+        return false;
+    for (int i = 0; const auto* config = avcodec_get_hw_config(codec, i); ++i)
+    {
+        if (config->device_type == AV_HWDEVICE_TYPE_VAAPI && config->pix_fmt == AV_PIX_FMT_VAAPI &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0)
+            return true;
+    }
+    return false;
+}
+
 static bool vaapi_profile_has_vld(VADisplay display, VAProfile profile) {
     if (!display)
     {
@@ -334,20 +347,20 @@ static uint32_t vaapi_device_decode_codecs(const AVBufferRef* device) {
 
     uint32_t codecs = 0;
 #if WAYDISPLAY_HAVE_H264_CLIENT_DECODER
-    if (find_decoder_for_codec(WD_VIDEO_CODEC_H264) &&
-        (has_profile(VAProfileH264High) || has_profile(VAProfileH264Main) || has_profile(VAProfileH264ConstrainedBaseline)))
+    /* A Main/Baseline-only decoder cannot promise to handle High streams. */
+    if (supports_vaapi_decode(find_decoder_for_codec(WD_VIDEO_CODEC_H264)) && has_profile(VAProfileH264High))
     {
         codecs |= WD_VIDEO_CODEC_H264;
     }
 #endif
 #if WAYDISPLAY_HAVE_H265_CLIENT_DECODER
-    if (find_decoder_for_codec(WD_VIDEO_CODEC_H265) && has_profile(VAProfileHEVCMain))
+    if (supports_vaapi_decode(find_decoder_for_codec(WD_VIDEO_CODEC_H265)) && has_profile(VAProfileHEVCMain))
     {
         codecs |= WD_VIDEO_CODEC_H265;
     }
 #endif
 #if WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
-    if (avcodec_find_decoder_by_name("av1") && has_profile(VAProfileAV1Profile0))
+    if (supports_vaapi_decode(avcodec_find_decoder_by_name("av1")) && has_profile(VAProfileAV1Profile0))
     {
         codecs |= WD_VIDEO_CODEC_AV1;
     }
@@ -412,7 +425,8 @@ static uint32_t supported_decoder_codecs_for_mode(ClientVideoDecoder* decoder, u
     case WD_CLIENT_VIDEO_DECODER_VAAPI:
         return supported_vaapi_decoder_codecs(decoder);
     case WD_CLIENT_VIDEO_DECODER_AUTO:
-        return supported_software_decoder_codecs() | supported_vaapi_decoder_codecs(decoder);
+        return supported_software_decoder_codecs() |
+               (decoder && !decoder->vaapi_auto_disabled ? supported_vaapi_decoder_codecs(decoder) : 0u);
     case WD_CLIENT_VIDEO_DECODER_OFF:
     default:
         return 0;
@@ -874,6 +888,18 @@ bool client_video_decoder_available(const ClientVideoDecoder* decoder) {
     (void)decoder;
     return false;
 #endif
+}
+
+wd_video_caps client_video_decoder_capabilities(ClientVideoDecoder* decoder, uint8_t decode_mode) {
+    wd_video_caps caps{};
+    caps.codecs = client_video_decoder_supported_codecs_for_mode(decoder, decode_mode);
+#if WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER
+    if (caps.codecs && decode_mode != WD_CLIENT_VIDEO_DECODER_SOFTWARE && !decoder->vaapi_auto_disabled)
+        caps.hardware = caps.codecs & supported_vaapi_decoder_codecs(decoder);
+    if (caps.codecs != caps.hardware)
+        caps.cpus = wd_video_cpu_bucket(av_cpu_count());
+#endif
+    return caps;
 }
 
 uint32_t client_video_decoder_supported_codecs(const ClientVideoDecoder* decoder) {

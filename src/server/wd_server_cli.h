@@ -23,6 +23,7 @@ struct wd_server_cli_options {
     const char*             app_command;
     struct in_addr          listen_address;
     uint16_t                tcp_port;
+    uint16_t                udp_port;
     double                  output_scale;
     uint32_t                display_width;
     uint32_t                display_height;

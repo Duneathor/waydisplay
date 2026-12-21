@@ -44,3 +44,10 @@ uint16_t wd_encode_completion_queue_size(const struct wd_encode_completion_queue
 uint16_t wd_encode_completion_queue_capacity(const struct wd_encode_completion_queue* queue) {
     return queue ? queue->capacity : 0;
 }
+
+uint16_t wd_encode_completion_queue_drain(struct wd_encode_completion_queue* queue, uint16_t* jobs, uint16_t limit) {
+    uint16_t count = 0;
+    while (jobs && count < limit && wd_encode_completion_queue_pop(queue, &jobs[count]))
+        ++count;
+    return count;
+}

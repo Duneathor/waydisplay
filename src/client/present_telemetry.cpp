@@ -1,7 +1,7 @@
 #include "present_telemetry.hpp"
 
 #include <algorithm>
-#include <unordered_set>
+#include <bit>
 
 namespace waydisplay {
 namespace {
@@ -32,8 +32,19 @@ void claim_tile_present_telemetry(const std::vector<ClientPendingTileTelemetry>&
     out_batch.clear();
     out_batch.claimed_ns = claimed_ns;
 
-    std::unordered_set<uint64_t> claimed_completion_ids;
-    claimed_completion_ids.reserve(updates.size());
+    if (updates.empty() || pending.empty())
+    {
+        return;
+    }
+
+    // Completion IDs are nonzero and local to the receiver. Reuse a flat set
+    // on the presenting thread while the upload claim holds the render locks.
+    // At most one distinct ID per base tile, even with duplicate updates.
+    thread_local std::vector<uint64_t> seen;
+    const size_t slots = std::bit_ceil(2 * std::min(pending.size(), updates.size()));
+    seen.assign(slots, 0);
+    const unsigned shift = 64 - std::countr_zero(slots);
+    uint64_t previous = 0;
     for (const ClientTileGenerationUpdate& update : updates)
     {
         if (update.tile_id >= pending.size())
@@ -42,10 +53,21 @@ void claim_tile_present_telemetry(const std::vector<ClientPendingTileTelemetry>&
         }
         const ClientPendingTileTelemetry& item = pending[update.tile_id];
         if (item.completion_id == 0 || item.generation != update.generation || item.content_epoch != content_epoch ||
-            !claimed_completion_ids.insert(item.completion_id).second)
+            item.completion_id == previous)
         {
             continue;
         }
+        previous = item.completion_id;
+        size_t slot = static_cast<size_t>((previous * UINT64_C(0x9e3779b97f4a7c15)) >> shift);
+        while (seen[slot] != 0 && seen[slot] != previous)
+        {
+            slot = (slot + 1) & (slots - 1);
+        }
+        if (seen[slot] == previous)
+        {
+            continue;
+        }
+        seen[slot] = previous;
 
         if (out_batch.content_epoch == 0)
         {

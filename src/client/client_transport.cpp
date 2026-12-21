@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <errno.h>
 #include <fcntl.h>
@@ -429,7 +430,7 @@ bool set_socket_rcvbuf(int fd, int requested_bytes) {
     return true;
 }
 
-bool open_udp_socket(ClientState& state) {
+bool open_udp_socket(ClientState& state, bool allow_ephemeral) {
     state.session.transport.udp_fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (state.session.transport.udp_fd < 0) [[unlikely]]
     {
@@ -441,10 +442,36 @@ bool open_udp_socket(ClientState& state) {
     bind_addr.sin_family      = AF_INET;
     bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);
     bind_addr.sin_port        = htons(state.client_udp_port);
+#if defined(WD_REGRESSION_TELEMETRY)
+    // Keep the UDP socket usable but unreachable at the TCP peer address
+    // (127.0.0.1). This exercises the real probe timeout without firewall rules.
+    if (std::getenv("WAYDISPLAY_REGRESSION_ISOLATE_UDP"))
+        bind_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK + 1u);
+#endif
 
-    if (::bind(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&bind_addr), sizeof(bind_addr)) < 0) [[unlikely]]
+    // The server can already own the default UDP port on loopback. Only
+    // renegotiate a port here, before the hello, never during a resize.
+    const int fd = state.session.transport.udp_fd;
+    auto* addr = reinterpret_cast<sockaddr*>(&bind_addr);
+    int rc = ::bind(fd, addr, sizeof(bind_addr));
+    if (rc < 0 && errno == EADDRINUSE && allow_ephemeral && state.client_udp_port == WD_CLIENT_DEFAULT_UDP_PORT)
     {
-        WD_LOG_ERROR("bind UDP failed: %s", std::strerror(errno));
+        bind_addr.sin_port = 0;
+        rc = ::bind(fd, addr, sizeof(bind_addr));
+        if (rc == 0)
+        {
+            socklen_t size = sizeof(bind_addr);
+            rc = ::getsockname(fd, addr, &size);
+            if (rc == 0)
+            {
+                WD_LOG_INFO("default client UDP port %u busy, using local port %u", state.client_udp_port, ntohs(bind_addr.sin_port));
+                state.client_udp_port = ntohs(bind_addr.sin_port);
+            }
+        }
+    }
+    if (rc < 0) [[unlikely]]
+    {
+        WD_LOG_ERROR("cannot bind local UDP port %u: %s", state.client_udp_port, std::strerror(errno));
         ::close(state.session.transport.udp_fd);
         state.session.transport.udp_fd = -1;
         return false;

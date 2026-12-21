@@ -52,6 +52,11 @@ prepare() {
 
 _configure_waydisplay() {
   local tree=$1 profile=$2 tests=$3 sanitizers=${4:-OFF} performance=${5:-OFF}
+  local regression=OFF
+  if [[ ${WAYDISPLAY_PACKAGE_REGRESSION:-0} == 1 ]]; then
+    regression=ON
+    performance=ON
+  fi
   local release_log_level=${WAYDISPLAY_PACKAGE_LOG_LEVEL:-INFO}
   case $release_log_level in
     OFF|ERROR|WARN|INFO|STATS|DEBUG) ;;
@@ -80,6 +85,9 @@ _configure_waydisplay() {
     -DWAYDISPLAY_BUILD_TESTS="$tests" \
     -DWAYDISPLAY_ENABLE_SANITIZERS="$sanitizers" \
     -DWAYDISPLAY_BUILD_PERFORMANCE="$performance" \
+    -DWAYDISPLAY_REGRESSION_TELEMETRY="$regression" \
+    -DWAYDISPLAY_ENABLE_LOCK_TRACING="$regression" \
+    -DWAYDISPLAY_INSTRUMENT_IO_URING="$regression" \
     -DWAYDISPLAY_RUN_TESTS_ON_BUILD=OFF \
     -DWAYDISPLAY_REQUIRE_CODEC_TESTS="$tests" \
     -DWAYDISPLAY_ENABLE_SECURITY=ON \
@@ -95,10 +103,11 @@ _configure_waydisplay() {
     "${_debug_flags[@]}"
 }
 build() {
+  local jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}
   _configure_waydisplay build-release Release OFF
-  cmake --build "$srcdir/build-release" --parallel "$(nproc)"
+  cmake --build "$srcdir/build-release" --parallel "$jobs"
   _configure_waydisplay build-tests Debug ON
-  cmake --build "$srcdir/build-tests" --parallel "$(nproc)"
+  cmake --build "$srcdir/build-tests" --parallel "$jobs"
 }
 check() {
   local status=0

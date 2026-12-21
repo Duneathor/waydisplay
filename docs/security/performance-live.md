@@ -16,6 +16,20 @@ For password-only runs use `--lite bench-secure --provision-security`. This crea
 
 For automated loopback tests, pass `--provision-security`. The runner creates a temporary configuration per full run, pins the local identity using the security tool, and supplies a random password through a pipe. It removes the configuration when the endpoints stop. For an existing identity, use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
 
+## Select endpoints and transport
+
+By default the runner binds the server to 127.0.0.1 on TCP and UDP 5000.
+It leaves the viewer's local port unspecified so Linux can resolve the
+loopback conflict automatically. To pin all sockets use
+`--tcp-port 5500 --server-udp-port 5501 --udp-port 6500`. The runner's
+`--udp-port` sets the viewer destination. In the server executable that
+flag sets the tile source.
+
+Use `--tile-transport udp` or `--tile-transport tcp` to require a transport
+and verify the endpoint logs. Use `--tile-transport auto` to record what
+negotiation selects. For paired measurements see the
+[Arch regression suite](../../tests/regression/README.md).
+
 ## Run a five-second check
 
 ```sh
@@ -63,14 +77,14 @@ For DRM PRIME and VAAPI checks, see [Hardware acceptance](../hardware-acceptance
 
 - `results.csv` contains one row per run. `manifest.json` records build hashes, settings and run status. Logs are saved for each run.
 - `remote_present_fps` counts remote frame presentations. Input percentiles use matched inputs through successful SDL presentation. Blank percentiles mean there were no matched samples. These timings do not measure physical display scanout.
-- Periodic UDP and render counters need complete 60-second log intervals. Use at least `--duration 130` with the default warmup to collect those counters. Process CPU and final memory samples are separate.
+- Periodic tile and render counters need complete 60-second log intervals. Use at least `--duration 130` with the default warmup to collect those counters. Process CPU and final memory samples are separate.
 - These runs measure loopback. Use two hosts for physical network measurements. [Component benchmarks](benchmarks.md)
 
 Each run writes `intervals.json` with monotonic client windows and separately timestamped server reports. Video inputs are matched by content epoch and frame ID using the latest injection preceding capture. The sample records elapsed time to a successfully presented frame. Multiple inputs can precede one capture. The built-in driver spaces pointer movement, key press and release so each can reach a different capture. The server still tags only the latest injection. A late presentation is counted in both `inputs_presented_late` and `inputs_without_correlation` and is excluded from input percentiles. Read the counts of rejected and unmatched events alongside the percentiles.
 
 Every profile requires clean endpoint exits and the server shutdown record. An input scenario with no offered events is marked `insufficient` and exits unsuccessfully. A measured input run also needs a remote presentation and a correlated input. A readiness frame alone does not qualify.
 
-Comparisons require schema 2 manifests from builds with CMake cache metadata. Regenerate older baselines. Build type, compiler settings, active configuration flags, feature toggles, instrumentation and logging must agree. Executable hashes may differ between revisions. Check runtime drivers and hardware separately.
+Comparisons require schema 2 manifests from builds with CMake cache metadata. Regenerate older baselines. Build type, compiler settings, active configuration flags, feature toggles, instrumentation and logging must agree. Requested and negotiated tile transports must match across baselines. Executable hashes may differ between revisions. Check runtime drivers and hardware separately.
 
 Supply `--baseline results/previous/manifest.json` to generate `comparison.json`. It reports the median of each run-level metric by profile, sample counts and the current median minus the baseline median. Use matching workload paths and hashes, timing, CPU affinity, drivers and media options. Only successful runs contribute. Compare the recorded builds and endpoint logs before attributing a change to code.
 

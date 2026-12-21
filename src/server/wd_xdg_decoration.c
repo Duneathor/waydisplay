@@ -7,6 +7,7 @@ struct wd_xdg_decoration {
 
     struct wl_listener destroy;
     struct wl_listener request_mode;
+    struct wl_listener surface_commit;
 
     struct wl_event_source* configure_idle;
 };
@@ -49,11 +50,15 @@ static void xdg_decoration_configure_idle(void* data) {
     }
 
     decoration->configure_idle = NULL;
-    set_client_side_decoration(decoration);
+    /* The client may have unmapped between the request and idle. */
+    if (decoration->decoration->toplevel->base->initialized)
+    {
+        set_client_side_decoration(decoration);
+    }
 }
 
 static void schedule_decoration_configure(struct wd_xdg_decoration* decoration) {
-    if (!decoration || !decoration->decoration || decoration->configure_idle)
+    if (!decoration || !decoration->decoration || decoration->configure_idle || !decoration->decoration->toplevel->base->initialized)
     {
         return;
     }
@@ -62,6 +67,18 @@ static void schedule_decoration_configure(struct wd_xdg_decoration* decoration) 
     struct wl_event_loop* event_loop = wl_display_get_event_loop(display);
 
     decoration->configure_idle = wl_event_loop_add_idle(event_loop, xdg_decoration_configure_idle, decoration);
+}
+
+static void handle_xdg_decoration_commit(struct wl_listener* listener, void* data) {
+    (void)data;
+    struct wd_xdg_decoration* decoration = wl_container_of(listener, decoration, surface_commit);
+
+    /* A mode request may arrive before the first bufferless commit, even
+     * in a different event-loop iteration. Retry on initial map and remap. */
+    if (decoration->decoration->toplevel->base->initial_commit)
+    {
+        schedule_decoration_configure(decoration);
+    }
 }
 
 static void handle_xdg_decoration_request_mode(struct wl_listener* listener, void* data) {
@@ -77,6 +94,7 @@ static void handle_xdg_decoration_destroy(struct wl_listener* listener, void* da
 
     struct wd_xdg_decoration* decoration = wl_container_of(listener, decoration, destroy);
 
+    remove_listener_if_linked(&decoration->surface_commit);
     remove_listener_if_linked(&decoration->request_mode);
     remove_listener_if_linked(&decoration->destroy);
 
@@ -111,6 +129,9 @@ static void handle_new_xdg_toplevel_decoration(struct wl_listener* listener, voi
 
     decoration->destroy.notify = handle_xdg_decoration_destroy;
     wl_signal_add(&wlr_decoration->events.destroy, &decoration->destroy);
+
+    decoration->surface_commit.notify = handle_xdg_decoration_commit;
+    wl_signal_add(&wlr_decoration->toplevel->base->surface->events.commit, &decoration->surface_commit);
 
     decoration->request_mode.notify = handle_xdg_decoration_request_mode;
     wl_signal_add(&wlr_decoration->events.request_mode, &decoration->request_mode);

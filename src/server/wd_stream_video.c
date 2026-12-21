@@ -1,3 +1,4 @@
+#include "waydisplay/wd_lock_trace.h"
 #include "video_encode_pacing.h"
 #include "video_encoder_clock.h"
 #include "video_gpu_capture_runtime_policy.h"
@@ -24,8 +25,7 @@ uint32_t wd_stream_video_bitrate_kib_locked(const struct wd_stream_policy* polic
 }
 
 struct wd_video_worker_job {
-    uint32_t*       pixels;
-    size_t          pixel_capacity;
+    struct wd_pixel_buffer cpu;
     struct wd_frame frame;
 
     struct wd_video_encoder_config config;
@@ -69,7 +69,7 @@ static bool wd_stream_video_job_current_locked(const struct wd_server* server, c
 }
 
 static void wd_stream_video_worker_process(struct wd_video_worker* worker, struct wd_video_worker_job* job) {
-    if (!worker || !worker->server || !job || (!job->pixels && !wd_frame_valid(&job->frame)))
+    if (!worker || !worker->server || !job || (!job->cpu.pixels && !wd_frame_valid(&job->frame)))
     {
         return;
     }
@@ -109,7 +109,7 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
 
     struct wd_video_encoder_input_xrgb8888 input;
     memset(&input, 0, sizeof(input));
-    input.pixels        = job->pixels;
+    input.pixels        = job->cpu.pixels;
     input.width         = job->config.width;
     input.height        = job->config.height;
     input.stride_pixels = job->config.width;
@@ -400,6 +400,7 @@ bool wd_stream_video_worker_init(struct wd_server* server) {
         free(worker);
         return false;
     }
+    wd_trace_register(WD_LOCK_VIDEO_WORKER, &worker->lock);
     if (pthread_cond_init(&worker->cond, NULL) != 0)
     {
         pthread_mutex_destroy(&worker->lock);
@@ -443,8 +444,8 @@ void wd_stream_video_worker_destroy(struct wd_server* server) {
 
     wd_frame_reset(&worker->pending_job.frame);
     wd_frame_reset(&worker->active_job.frame);
-    free(worker->pending_job.pixels);
-    free(worker->active_job.pixels);
+    wd_pixel_buffer_release(&worker->pending_job.cpu);
+    wd_pixel_buffer_release(&worker->active_job.cpu);
     pthread_cond_destroy(&worker->cond);
     pthread_mutex_destroy(&worker->lock);
     free(worker);
@@ -708,7 +709,7 @@ bool wd_stream_video_snapshot_needed(struct wd_server* server) {
 }
 
 bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint64_t now_ns, struct wd_stream_video_snapshot* snapshot) {
-    if (!server || !snapshot || !snapshot->ready || (!snapshot->pixels && !wd_frame_valid(&snapshot->gpu_frame)))
+    if (!server || !snapshot || !snapshot->ready || (!snapshot->cpu.pixels && !wd_frame_valid(&snapshot->gpu_frame)))
     {
         return false;
     }
@@ -742,7 +743,7 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     const size_t pixel_count  = (size_t)width * (size_t)height;
     const bool   gpu_snapshot = wd_frame_valid(&snapshot->gpu_frame);
     if (!gpu_snapshot && ((height != 0 && pixel_count / height != width) || pixel_count > SIZE_MAX / sizeof(uint32_t) ||
-                          snapshot->pixel_count != pixel_count || snapshot->pixel_capacity < pixel_count))
+                          snapshot->pixel_count != pixel_count || snapshot->cpu.capacity < pixel_count))
     {
         net->stats.video_encode_failed++;
         return false;
@@ -786,12 +787,9 @@ bool wd_stream_try_publish_video_snapshot_locked(struct wd_server* server, uint6
     }
     else
     {
-        uint32_t*    spare_pixels          = worker->pending_job.pixels;
-        const size_t spare_capacity        = worker->pending_job.pixel_capacity;
-        worker->pending_job.pixels         = snapshot->pixels;
-        worker->pending_job.pixel_capacity = snapshot->pixel_capacity;
-        snapshot->pixels                   = spare_pixels;
-        snapshot->pixel_capacity           = spare_capacity;
+        struct wd_pixel_buffer spare = worker->pending_job.cpu;
+        worker->pending_job.cpu      = snapshot->cpu;
+        snapshot->cpu                = spare;
     }
     snapshot->pixel_count = 0;
     snapshot->ready       = false;

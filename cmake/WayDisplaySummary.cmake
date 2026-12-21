@@ -2,16 +2,20 @@
 # Summary
 # -----------------------------------------------------------------------------
 
-message(STATUS "WayDisplay GCC build profile:")
-if(CMAKE_CONFIGURATION_TYPES)
-    message(STATUS "  configurations=${CMAKE_CONFIGURATION_TYPES}")
+if(WAYDISPLAY_BUILD_FUZZERS)
+    message(STATUS "WayDisplay libFuzzer build with Clang ${CMAKE_CXX_COMPILER_VERSION}")
 else()
-    message(STATUS "  active=${CMAKE_BUILD_TYPE}")
+    message(STATUS "WayDisplay GCC build profile:")
+    if(CMAKE_CONFIGURATION_TYPES)
+        message(STATUS "  configurations=${CMAKE_CONFIGURATION_TYPES}")
+    else()
+        message(STATUS "  active=${CMAKE_BUILD_TYPE}")
+    endif()
+    message(STATUS "  gcc=${CMAKE_C_COMPILER_VERSION}")
+    message(STATUS "  lto_flag=${WAYDISPLAY_GCC_LTO_FLAG}")
+    message(STATUS "  pgo_data_dir=${WAYDISPLAY_PGO_DATA_DIR}")
+    message(STATUS "  pgo_data_available=${WAYDISPLAY_PGO_DATA_AVAILABLE}")
 endif()
-message(STATUS "  gcc=${CMAKE_C_COMPILER_VERSION}")
-message(STATUS "  lto_flag=${WAYDISPLAY_GCC_LTO_FLAG}")
-message(STATUS "  pgo_data_dir=${WAYDISPLAY_PGO_DATA_DIR}")
-message(STATUS "  pgo_data_available=${WAYDISPLAY_PGO_DATA_AVAILABLE}")
 
 message(STATUS "WayDisplay build options:")
 message(STATUS "  WAYDISPLAY_LIBURING_VERSION=${LIBURING_VERSION}")

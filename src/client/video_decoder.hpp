@@ -3,6 +3,7 @@
 #include "waydisplay/wd_buffer.h"
 #include "waydisplay/wd_frame.h"
 #include "waydisplay/wd_protocol.h"
+#include "waydisplay/wd_video_caps.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -137,6 +138,8 @@ struct ClientDecodedVideoFrame {
 bool client_video_decoder_create(ClientVideoDecoder** out_decoder);
 void client_video_decoder_destroy(ClientVideoDecoder* decoder);
 void client_video_decoder_reset(ClientVideoDecoder* decoder);
+
+wd_video_caps client_video_decoder_capabilities(ClientVideoDecoder* decoder, uint8_t decode_mode);
 
 bool        client_video_decoder_available(const ClientVideoDecoder* decoder);
 uint32_t    client_video_decoder_supported_codecs(const ClientVideoDecoder* decoder);

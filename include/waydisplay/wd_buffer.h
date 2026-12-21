@@ -25,6 +25,10 @@ typedef void (*wd_buffer_release_fn)(void* user_data, uint8_t* data, size_t size
  * once, synchronously on the thread that drops the final reference.
  */
 struct wd_buffer* wd_buffer_alloc(size_t size);
+/* Single-producer scratch slot, initially NULL. Release the slot on teardown.
+ * Each returned copy has its own reference. Readers must retain a reference
+ * for their entire access. Only use for ordinary, unpadded byte strings. */
+struct wd_buffer* wd_buffer_copy_cached(struct wd_buffer** slot, const void* data, size_t size);
 /* Allocate logical size bytes plus zero-filled tail padding. Padding is not
  * included in wd_buffer_size(), but remains addressable storage for consumers
  * that require bounded over-read space (for example FFmpeg bitstream parsers). */

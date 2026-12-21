@@ -97,8 +97,8 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         server->framebuffer_refreshed_by_render = false;
         server->linear_readback_pending = false;
     }
-    if (!server || !server->scene_output || !server->output || !server->renderer || !server->framebuffer_xrgb8888 ||
-        !server->framebuffer_readback_xrgb8888)
+    if (!server || !server->scene_output || !server->output || !server->renderer || !server->frames.live.pixels ||
+        !server->frames.readback.pixels)
     {
         return WD_RENDER_RESULT_ERROR;
     }
@@ -266,7 +266,7 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         goto out;
     }
 
-    uint32_t* const readback = server->framebuffer_readback_xrgb8888;
+    uint32_t* const readback = server->frames.readback.pixels;
     if (full_readback && (full_read_width < (int)server->display_width || full_read_height < (int)server->display_height))
     {
         wd_readback_clear_pixels(readback, server->framebuffer_bytes / sizeof(*readback));
@@ -413,12 +413,12 @@ commit_only:
             {
                 if (partial_regions)
                 {
-                    wd_readback_publish_regions(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888,
+                    wd_readback_publish_regions(server->frames.live.pixels, server->frames.readback.pixels,
                                                 server->display_width, read_regions, partial_regions);
                 }
                 else
                 {
-                    memcpy(server->framebuffer_xrgb8888, server->framebuffer_readback_xrgb8888, server->framebuffer_bytes);
+                    memcpy(server->frames.live.pixels, server->frames.readback.pixels, server->framebuffer_bytes);
                 }
                 server->framebuffer_refreshed_by_render = true;
             }

@@ -30,6 +30,6 @@ With Docker, substitute `docker buildx build` for `podman build`.
 
 Use only the package that matches your Ubuntu version. If you build multiple versions of the package, give APT the path to the exact file you want. Install Konsole on the server or use `--launch-command` to choose an installed app.
 
-To try both programs on one computer, start `waydisplay-server --listen-ipv4 127.0.0.1` in one terminal and `waydisplay-client 127.0.0.1` in another. [Network setup](../../docs/deployment.md)
+To try both programs on one computer, start `waydisplay-server --listen-ipv4 127.0.0.1` in one terminal and `waydisplay-client 127.0.0.1` in another. The server uses TCP and UDP 5000. The local viewer automatically advertises a free UDP port if 5000 is taken. [Network setup](../../docs/deployment.md)
 
 The Ubuntu 24.04 build pins OpenSSL 3.5.10; override with `--build-arg OPENSSL_VERSION=3.5.x` for a newer release. Rebuild the package when OpenSSL security updates are published; system OpenSSL updates do not update the statically linked copy.

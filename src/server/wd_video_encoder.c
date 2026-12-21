@@ -2,6 +2,7 @@
 
 #include "video_av1_tiles.h"
 #include "video_vaapi_quality_policy.h"
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_log.h"
 #include "wd_hevc_annexb.h"
@@ -46,6 +47,7 @@ enum {
 #include "../common/wd_vaapi_device.h"
 
 #include <libavcodec/avcodec.h>
+#include <libavutil/cpu.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
@@ -362,11 +364,28 @@ static void wd_video_encoder_set_context_defaults(AVCodecContext* codec_ctx, con
     codec_ctx->bit_rate     = bitrate;
 }
 
-#if WAYDISPLAY_HAVE_AV1_SERVER_ENCODER && WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK
-/* AV1 Profile 0 decoding (VAEntrypointVLD) is not AV1 encoding. Check both
- * the profile and an encode entrypoint before asking FFmpeg to open av1_vaapi;
- * the FFmpeg probe still decides whether encoding actually works. */
-static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
+#if WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK
+/* Match the 8-bit 4:2:0 decode contract. A VLD-only device cannot encode.
+ * FFmpeg must still successfully submit and drain a real probe frame. */
+static bool wd_video_encoder_vaapi_can_encode(const AVBufferRef* device, uint32_t codec) {
+    VAProfile required;
+    switch (codec)
+    {
+    case WD_VIDEO_CODEC_H264:
+        required = VAProfileH264High;
+        break;
+    case WD_VIDEO_CODEC_H265:
+        required = VAProfileHEVCMain;
+        break;
+#if WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
+    case WD_VIDEO_CODEC_AV1:
+        required = VAProfileAV1Profile0;
+        break;
+#endif
+    default:
+        return false;
+    }
+
     if (!device || !device->data)
     {
         return false;
@@ -399,7 +418,7 @@ static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
     {
         for (int i = 0; i < profile_count; ++i)
         {
-            if (profiles[i] == VAProfileAV1Profile0)
+            if (profiles[i] == required)
             {
                 has_profile = true;
                 break;
@@ -425,7 +444,7 @@ static bool wd_video_encoder_vaapi_can_encode_av1(const AVBufferRef* device) {
 
     int        entrypoint_count = 0;
     const bool queried_entrypoints =
-        vaQueryConfigEntrypoints(display, VAProfileAV1Profile0, entrypoints, &entrypoint_count) == VA_STATUS_SUCCESS &&
+        vaQueryConfigEntrypoints(display, required, entrypoints, &entrypoint_count) == VA_STATUS_SUCCESS &&
         entrypoint_count >= 0 && entrypoint_count <= entrypoint_capacity;
     bool can_encode = false;
     if (queried_entrypoints)
@@ -577,8 +596,8 @@ static bool wd_video_encoder_probe_vaapi_config_on_device_once(struct wd_video_e
         return false;
     }
 
-#if WAYDISPLAY_HAVE_AV1_SERVER_ENCODER && WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK
-    if (config->codec == WD_VIDEO_CODEC_AV1 && !wd_video_encoder_vaapi_can_encode_av1(device))
+#if WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK
+    if (!wd_video_encoder_vaapi_can_encode(device, config->codec))
     {
         return false;
     }
@@ -1381,63 +1400,17 @@ uint32_t wd_video_encoder_supported_codecs(const struct wd_video_encoder* encode
 #endif
 }
 
-uint32_t wd_video_encoder_choose_codec(struct wd_video_encoder* encoder, uint32_t client_codecs) {
+struct wd_video_caps wd_video_encoder_capabilities(struct wd_video_encoder* encoder) {
+    struct wd_video_caps caps = {0};
+    caps.codecs = wd_video_encoder_supported_codecs(encoder);
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
-    if (!encoder || encoder->preference == WD_VIDEO_ENCODER_PREFERENCE_OFF)
-    {
-        return 0;
-    }
-
-    const uint32_t requested = client_codecs & WD_VIDEO_CODEC_MASK;
-    if (requested == 0)
-    {
-        return 0;
-    }
-
-    /* A software-only configuration must never initialize/probe a VA-API device.
-     * Similarly, a forced VA-API configuration need not discover software codecs. */
-    const uint32_t software =
-        encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_VAAPI ? requested & wd_video_encoder_detect_software_codecs() : 0;
-    const uint32_t vaapi = encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_SOFTWARE
-                               ? requested & wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs
-                               : 0;
-
-    if (encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_SOFTWARE)
-    {
-        if ((vaapi & WD_VIDEO_CODEC_H265) != 0)
-        {
-            return WD_VIDEO_CODEC_H265;
-        }
-        if ((vaapi & WD_VIDEO_CODEC_H264) != 0)
-        {
-            return WD_VIDEO_CODEC_H264;
-        }
-        if ((vaapi & WD_VIDEO_CODEC_AV1) != 0)
-        {
-            return WD_VIDEO_CODEC_AV1;
-        }
-    }
-
-    if (encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_VAAPI)
-    {
-        if ((software & WD_VIDEO_CODEC_H265) != 0)
-        {
-            return WD_VIDEO_CODEC_H265;
-        }
-        if ((software & WD_VIDEO_CODEC_H264) != 0)
-        {
-            return WD_VIDEO_CODEC_H264;
-        }
-        if ((software & WD_VIDEO_CODEC_AV1) != 0)
-        {
-            return WD_VIDEO_CODEC_AV1;
-        }
-    }
-#else
-    (void)encoder;
-    (void)client_codecs;
+    /* The supported set already excludes failed devices and disabled backends. */
+    if (caps.codecs && encoder->preference != WD_VIDEO_ENCODER_PREFERENCE_SOFTWARE)
+        caps.hardware = caps.codecs & wd_video_encoder_detect_vaapi_codecs(encoder) & ~encoder->vaapi_failed_codecs;
+    if (caps.codecs != caps.hardware)
+        caps.cpus = wd_video_cpu_bucket(av_cpu_count());
 #endif
-    return 0;
+    return caps;
 }
 
 const char* wd_video_encoder_backend_name(const struct wd_video_encoder* encoder) {
@@ -1486,7 +1459,7 @@ bool wd_video_encoder_configure(struct wd_video_encoder* encoder, const struct w
     }
 
 #if WAYDISPLAY_HAVE_H265_SERVER_ENCODER || WAYDISPLAY_HAVE_H264_SERVER_ENCODER || WAYDISPLAY_HAVE_AV1_SERVER_ENCODER
-    if (wd_video_encoder_config_matches(encoder, config))
+    if (WD_LIKELY(wd_video_encoder_config_matches(encoder, config)))
     {
         return true;
     }
@@ -1724,7 +1697,7 @@ static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, u
     for (int attempt = 0; attempt < 2 && !frame_sent; ++attempt)
     {
         int rc = avcodec_send_frame(encoder->codec_ctx, encoder->frame);
-        if (rc == 0)
+        if (WD_LIKELY(rc == 0))
         {
             frame_sent = true;
             break;
@@ -1743,7 +1716,7 @@ static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, u
             {
                 break;
             }
-            if (rc < 0)
+            if (WD_UNLIKELY(rc < 0))
             {
                 wd_video_encoder_log_av_error("failed to receive encoded video packet", rc);
                 encoder->keyframe_requested = true;
@@ -1762,7 +1735,7 @@ static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, u
         }
     }
 
-    if (!frame_sent)
+    if (WD_UNLIKELY(!frame_sent))
     {
         encoder->keyframe_requested = true;
         return false;
@@ -1776,7 +1749,7 @@ static bool wd_video_encoder_encode_prepared(struct wd_video_encoder* encoder, u
         {
             break;
         }
-        if (rc < 0)
+        if (WD_UNLIKELY(rc < 0))
         {
             wd_video_encoder_log_av_error("failed to receive encoded video packet", rc);
             encoder->keyframe_requested = true;

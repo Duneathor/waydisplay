@@ -17,7 +17,9 @@ struct Settings {
     char address[32]{};
     uint16_t tcp = WD_DEFAULT_TCP_PORT, udp = WD_CLIENT_DEFAULT_UDP_PORT;
     Mode mode = Mode::Off;
+    uint8_t tileTransport = WD_TILE_AUTO;
     bool fullscreen = false;
+    bool logging = false;
     char fingerprint[WD_SECURITY_PIN_TEXT_BYTES + 1]{};
     wd_security_pin pin{};
     unsigned char password[WD_SECURITY_PASSWORD_MAX_BYTES + 1]{};
@@ -48,9 +50,15 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         SetDlgItemInt(window, ID_UDP, settings->udp, FALSE);
         SetDlgItemTextA(window, ID_PIN, settings->fingerprint);
         CheckDlgButton(window, ID_FULLSCREEN, settings->fullscreen ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(window, ID_LOG, settings->logging ? BST_CHECKED : BST_UNCHECKED);
         for (auto label : {L"Off", L"Lite (password only)", L"Full (encrypted)"})
             SendDlgItemMessageW(window, ID_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendDlgItemMessageW(window, ID_MODE, CB_SETCURSEL, int(settings->mode), 0);
+        for (auto label : {L"Auto (prefer UDP)", L"UDP only", L"TCP only"})
+            SendDlgItemMessageW(window, ID_TRANSPORT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendDlgItemMessageW(window, ID_TRANSPORT, CB_SETCURSEL,
+                            settings->tileTransport == WD_TILE_AUTO ? 0 : settings->tileTransport == WD_TILE_UDP ? 1 : 2, 0);
+        EnableWindow(GetDlgItem(window, ID_UDP), settings->tileTransport != WD_TILE_TCP);
         showPolicy(window, settings->mode);
         return TRUE;
     }
@@ -58,6 +66,12 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     auto& s = *settings;
     if (LOWORD(wp) == IDCANCEL) {
         EndDialog(window, IDCANCEL);
+        return TRUE;
+    }
+    if (LOWORD(wp) == ID_TRANSPORT && HIWORD(wp) == CBN_SELCHANGE) {
+        const auto index = SendDlgItemMessageW(window, ID_TRANSPORT, CB_GETCURSEL, 0, 0);
+        s.tileTransport = index == 0 ? WD_TILE_AUTO : index == 1 ? WD_TILE_UDP : WD_TILE_TCP;
+        EnableWindow(GetDlgItem(window, ID_UDP), s.tileTransport != WD_TILE_TCP);
         return TRUE;
     }
     if (LOWORD(wp) == ID_MODE && HIWORD(wp) == CBN_SELCHANGE) {
@@ -78,10 +92,12 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         return invalid(ID_ADDRESS, L"Enter the server IPv4 address.");
     UINT tcp = GetDlgItemInt(window, ID_TCP, nullptr, FALSE), udp = GetDlgItemInt(window, ID_UDP, nullptr, FALSE);
     if (!tcp || tcp > 65535) return invalid(ID_TCP, L"Enter a TCP port from 1 to 65535.");
+    if (s.tileTransport == WD_TILE_TCP) udp = s.udp;
     if (!udp || udp > 65535) return invalid(ID_UDP, L"Enter a UDP port from 1 to 65535.");
     s.tcp = uint16_t(tcp);
     s.udp = uint16_t(udp);
     s.fullscreen = IsDlgButtonChecked(window, ID_FULLSCREEN) == BST_CHECKED;
+    s.logging = IsDlgButtonChecked(window, ID_LOG) == BST_CHECKED;
     GetDlgItemTextA(window, ID_PIN, s.fingerprint, sizeof(s.fingerprint));
     if (s.mode == Mode::Full && wd_security_pin_parse(s.fingerprint, &s.pin))
         return invalid(ID_PIN, L"Paste the complete mldsa65-sha384: fingerprint from waydisplay-security fingerprint.");

@@ -2,7 +2,7 @@
 
 WayDisplay runs Linux applications on a **server** and displays them in an SDL3 viewer on a Linux or Windows **client**. The client sends keyboard and mouse input back to the server. On Linux you can also run both programs on the same computer.
 
-WayDisplay uses a wlroots-based headless compositor, TCP for control, and UDP for display traffic. It supports tile streaming and optional H.264, H.265/HEVC, or AV1 video, with audio when the required dependencies are available.
+WayDisplay uses a wlroots-based headless compositor, TCP for control, and UDP with TCP fallback for tiles. It supports tile streaming and optional H.264, H.265/HEVC, or AV1 video, with audio when the required dependencies are available.
 
 **Security is optional.** A normal connection does not require keys, passwords, certificates, or the `waydisplay-security` tool. The default transport is **unencrypted and unauthenticated**; use it only on localhost, a trusted private network, or over an authenticated VPN. For authenticated encryption, see [Security (optional)](#security-optional).
 
@@ -31,6 +31,8 @@ For a manual CMake build, `WAYDISPLAY_ENABLE_SECURITY` defaults to `OFF`. Set it
 
 ## Quick start: default connection
 
+Use protocol v4 builds on both ends. The Windows viewer uses software tiles. The examples below use the Linux commands. See [Windows setup](packaging/windows/README.md) for the equivalent connection dialog.
+
 Start the server:
 
 ```sh
@@ -48,11 +50,12 @@ This uses the defaults:
 | Setting | Default |
 | --- | --- |
 | Server listen address | `0.0.0.0` (all IPv4 interfaces) |
-| Server TCP port | `5000` |
-| Client local UDP port | `6000` |
+| Server TCP listener and UDP tile source | `5000` for both protocols |
+| Client local UDP port | `5000` when available |
+| Tile transport | `auto` (prefer UDP, fall back to TCP during setup) |
 | Security | `off` (plaintext) |
-| Client video mode | `auto` (switches between tiles and video when supported) |
-| Client preferred video codec | `h265` (HEVC) |
+| Linux client video mode | `auto` (switches between tiles and video when supported) |
+| Linux client preferred video codec | `auto` |
 | Server video encoder / client decoder | `auto` |
 | Initial server display | `800x600` |
 | Client session FPS ceiling | `60` |
@@ -70,37 +73,47 @@ waydisplay-server --listen-ipv4 127.0.0.1
 waydisplay-client 127.0.0.1
 ```
 
+On one Linux computer the server usually owns UDP 5000. If the default is busy, the viewer automatically binds a free local UDP port and tells the server which one to use. The commands above work unchanged.
+
 To launch a different default application on the server, use `--launch-command`, for example:
 
 ```sh
 waydisplay-server --launch-command 'foot'
 ```
 
-Within the viewer, **Ctrl+Alt+right-click** opens the menu to launch the default or another application on the server.
+Within the Linux viewer, **Ctrl+Alt+right-click** opens the menu to launch the default or another application on the server.
 
 ## Change ports
 
-The server's TCP control port is `5000` by default. For example, to use TCP port **5500**:
+Both protocols use **5000** by default. The Linux server accepts TCP connections and sends UDP tiles from the same port number. Each viewer listens for UDP tiles on its own local port. The server tells the viewer which source port to expect.
 
-**Server:**
+| Setting | Linux | Windows viewer |
+| --- | --- | --- |
+| Server TCP listener | Server `--tcp-port 5500`, client `waydisplay-client 192.168.1.50 5500` | **TCP port** |
+| Server UDP tile source | Follows the server TCP port. Override with server `--udp-port 5501`. | Learned automatically |
+| Viewer UDP destination | Third client argument, e.g. `waydisplay-client 192.168.1.50 5500 6500` | **Local UDP port** |
 
-```sh
-waydisplay-server --tcp-port 5500
-```
-
-**Client:**
-
-```sh
-waydisplay-client 192.168.1.50 5500
-```
-
-The client also listens on a local UDP port (`6000` by default). To change it to **6500**, provide the TCP port first, then the client UDP port:
+Changing the server TCP port leaves the viewer's local UDP default at 5000. To pin all three ports, run these commands on the respective computers.
 
 ```sh
+# Server
+waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --udp-port 5501
+
+# Linux viewer
 waydisplay-client 192.168.1.50 5500 6500
 ```
 
-The third positional argument is the **client's local UDP port**, not the server's UDP port. The server chooses its own UDP port at startup and reports it in its ready message. If you use a firewall, allow the client to reach the server's TCP port and allow the necessary UDP traffic between the hosts.
+An explicitly requested local UDP port stays fixed. The server also accepts `--udp-port 0` to let the OS select its UDP source port. See [deployment and firewall rules](docs/deployment.md) for the optional MTU probe and troubleshooting.
+
+### Choose the tile transport
+
+| Linux option | Windows selector | Behavior |
+| --- | --- | --- |
+| `--tile-transport auto` | Auto (prefer UDP) | Try UDP first and fall back to TCP during setup. |
+| `--tile-transport udp` | UDP only | Require a working UDP path. |
+| `--tile-transport tcp` | TCP only | Skip UDP setup and carry tiles on the TCP control channel. |
+
+For a TCP-only connection such as an authorized SSH local forward, choose **TCP only** and enter `127.0.0.1` with the local forwarded TCP port. On Linux use `waydisplay-client 127.0.0.1 --tile-transport tcp` for port 5000. All TCP channels use the same server port. Keep the security mode matched to the server. Check the selected transport with `-v` on Linux or **Write log** on Windows. Reconnect to renegotiate after a network change.
 
 ## Change IP addresses
 
@@ -140,14 +153,14 @@ waydisplay-client 192.168.1.50 5500
 
 ## Change video codecs and streaming mode
 
-The client chooses which encoded video codecs it accepts using `--video-codec`. The default is `h265`; encoded video is used when the selected streaming mode and available encoder/decoder permit it.
+The Linux client defaults to `--video-codec auto`. At connection time the server prefers a codec that both ends can accelerate. It considers the measured or estimated link budget, display size, frame rate and available CPUs for software fallback. Run the server with `-v` and look for `video negotiation` to see the decision. [Codec selection details](docs/protocol.md#automatic-video-codec-selection)
 
 | Client option | Behavior |
 | --- | --- |
-| `--video-codec h265` | Request H.265/HEVC (default) |
+| `--video-codec h265` | Request H.265/HEVC |
 | `--video-codec h264` | Request H.264 |
 | `--video-codec av1` | Request AV1 |
-| `--video-codec auto` | Accept H.264 or H.265; **does not include AV1** |
+| `--video-codec auto` | Offer available H.264, H.265 and AV1 decoders (default) |
 
 **H.264 example:**
 
@@ -173,7 +186,7 @@ waydisplay-client 192.168.1.50 --video-codec h264 --video-mode force
 waydisplay-client 192.168.1.50 --video-mode off
 ```
 
-The server controls the encoder **backend**, not the codec selection, using `--video-encoder`:
+Use `--video-encoder` on the server to select the encoder backend.
 
 ```sh
 waydisplay-server --video-encoder software
@@ -273,7 +286,7 @@ waydisplay-client 192.168.1.50 5500 --security full
 
 To change the WayDisplay password, run `waydisplay-security set-password` on the server, restart the server, and reconnect. The server fingerprint stays the same.
 
-**Security boundary:** With `--security off`, traffic is not authenticated or encrypted, even when the binary contains the optional security module. Do not expose plaintext sessions directly to the public internet. Connected clients can interact with applications and files accessible to the server's Linux user; encrypted transport does not isolate those applications.
+With `--security off`, traffic is unauthenticated and unencrypted, even when the binary contains the optional security module. Do not expose plaintext sessions directly to the public internet. Connected clients can interact with applications and files accessible to the server's Linux user. Encrypted transport does not isolate those applications.
 
 See [secure runtime setup and troubleshooting](docs/security/runtime-configuration.md) and the [security model](SECURITY.md).
 

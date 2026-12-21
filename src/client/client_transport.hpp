@@ -25,7 +25,7 @@ bool client_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel
 bool update_async_seen(ClientState& state, ClientAsyncTcpSender* sender, ClientAsyncTcpStatsSeen& seen);
 void update_async_udp_seen(ClientState& state);
 
-bool open_udp_socket(ClientState& state);
+bool open_udp_socket(ClientState& state, bool allow_ephemeral = false);
 bool connect_udp_socket_to_server(ClientState& state, const wd_server_config_payload& config);
 bool open_tcp_socket(ClientState& state);
 bool open_auxiliary_tcp_sockets(ClientState& state);

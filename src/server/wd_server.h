@@ -15,6 +15,7 @@ struct wd_server;
 struct wd_server_config {
     enum wd_security_policy security_policy;
     uint16_t                tcp_port;
+    uint16_t                udp_port;
     struct in_addr          listen_address;
     const char*             app_command;
     double                  output_scale;

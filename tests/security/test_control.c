@@ -99,6 +99,8 @@ static struct wd_buffer* frame(uint16_t type, size_t size) {
     WD_TEST_CHECK(wd_tcp_frame_header_encode(bytes, type, (uint32_t)size));
     for (size_t i = 0; i < size; ++i)
         bytes[WD_TCP_HEADER_WIRE_SIZE + i] = (unsigned char)(i * 31u);
+    if (type == WD_MSG_CLIENT_HELLO && size == sizeof(struct wd_client_hello_payload))
+        bytes[WD_TCP_HEADER_WIRE_SIZE + offsetof(struct wd_client_hello_payload, tile_transport)] = WD_TILE_UDP;
     return b;
 }
 static void queue(struct wd_security_control* c, struct wd_buffer* b) {
@@ -607,6 +609,10 @@ static void valid(const struct fixture* f) {
     WD_TEST_CHECK(wd_security_control_queue(p.server, config, wd_now_ns()) == -EPROTO);
     deliver(f, p, p.client, p.server, hello, WD_MSG_CLIENT_HELLO);
     WD_TEST_CHECK(wd_security_control_queue(p.client, hello, wd_now_ns()) == -EPROTO);
+    struct wd_buffer* other = tile_config_frame(&paths, WD_TCP_TILE_PAYLOAD_MAX, 1);
+    wd_buffer_data(other)[WD_TCP_HEADER_WIRE_SIZE + offsetof(struct wd_server_config_payload, tile_transport)] = WD_TILE_TCP;
+    WD_TEST_CHECK(wd_security_control_queue(p.server, other, wd_now_ns()) == -EPROTO);
+    wd_buffer_release(other);
     queue(p.server, config);
     deliver(f, p, p.server, p.client, config, WD_MSG_SERVER_CONFIG);
     const struct wd_mtu_probe_start_payload premature = {

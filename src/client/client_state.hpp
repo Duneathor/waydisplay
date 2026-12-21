@@ -4,6 +4,7 @@
 #include "present_telemetry.hpp"
 #include "render_planning.hpp"
 #include "render_wakeup.hpp"
+#include "repair_queue.hpp"
 #include "selection_sync.hpp"
 #include "stream_ownership.h"
 #include "tile_present_queue.hpp"
@@ -71,6 +72,8 @@ struct ClientSessionRuntime {
     ClientAsyncTcpSender*   control_tcp_sender   = nullptr;
     ClientAsyncTcpSender*   input_tcp_sender     = nullptr;
     ClientAsyncTcpSender*   selection_tcp_sender = nullptr;
+    bool tcp_tiles = false;
+    struct ClientReceiveState* tile_receiver      = nullptr; // Owned by the network thread.
     ClientAsyncUdpReceiver* udp_receiver         = nullptr;
 
     std::mutex           selection_tcp_mutex;
@@ -110,6 +113,8 @@ struct ClientStreamConfig {
     wd_security_policy security_policy              = WD_SECURITY_POLICY_OFF;
     int                security_password_fd         = -1;
     bool               performance_trace            = false;
+    bool               client_udp_port_explicit     = false;
+    uint8_t            tile_transport               = WD_TILE_AUTO;
     uint16_t           requested_session_fps        = WD_CLIENT_DEFAULT_SESSION_FPS;
     uint32_t           link_cap_kib_per_second      = 0;
     uint8_t            video_mode                   = WD_VIDEO_MODE_AUTO;
@@ -119,7 +124,7 @@ struct ClientStreamConfig {
     uint16_t           video_exit_seconds           = WD_VIDEO_EXIT_SECONDS_DEFAULT;
     uint32_t           video_bitrate_kib_per_second = 0;
     uint8_t            video_decoder_mode           = WD_CLIENT_VIDEO_DECODER_AUTO;
-    uint32_t           video_codec_mask             = WD_VIDEO_CODEC_H265;
+    uint32_t           video_codec_mask             = WD_VIDEO_CODEC_MASK;
     bool               disable_vsync                = false;
     bool               disable_audio                = false;
 };
@@ -485,12 +490,6 @@ struct ClientInputEventStamp {
     uint64_t timestamp_ns = 0;
 };
 
-struct ClientSummaryRepairDue {
-    uint16_t tile_id    = 0;
-    uint64_t generation = 0;
-    uint64_t due_ns     = 0;
-};
-
 struct ClientState {
     ClientSessionRuntime session;
 
@@ -543,6 +542,9 @@ struct ClientState {
     std::mutex             tile_present_mutex;
     ClientTilePresentQueue tile_present_queue{};
     std::atomic<uint64_t>  pending_tile_upload_count{0};
+    std::atomic<bool>      pending_repair_present{false};
+    // Published before the queue count. Zero disables grouping for an input response.
+    std::atomic<uint64_t>  tile_burst_start_ns{0};
 
     /* Renderer-consumed immutable tile buffers return to the network-side
      * reassembler pool in batches so direct presentation does not trade a
@@ -582,21 +584,21 @@ struct ClientState {
     std::mutex generation_mutex;
 
     std::mutex                         retx_mutex;
-    std::deque<uint16_t>               retx_queue;
+    ClientRepairQueue                  retx_queue;
+    uint64_t                           retx_content_epoch = 0;
+    // The target stays live across requests until the renderer commits it.
     std::vector<uint64_t>              retx_queued_generation;
+    std::vector<uint8_t>               retx_retry_shift;
     std::vector<uint64_t>              retx_last_requested_generation;
     std::vector<uint64_t>              retx_last_request_ns;
     std::vector<uint64_t>              retx_inflight_generation;
     std::vector<uint64_t>              retx_inflight_since_ns;
     std::vector<uint64_t>              retx_summary_pending_generation;
     std::vector<uint64_t>              retx_summary_pending_since_ns;
-    std::vector<uint16_t>              retx_summary_pending_tiles;
-    std::vector<uint32_t>              retx_summary_pending_position;
-    std::deque<ClientSummaryRepairDue> retx_summary_due_queue;
+    ClientRepairQueue                  retx_summary_due_queue;
     uint64_t                           retx_inflight_grace_ns = WD_LINK_RETRANSMIT_INFLIGHT_DEFAULT_NS;
     std::atomic<uint64_t>              summary_retransmit_grace_ns{WD_LINK_SUMMARY_GRACE_DEFAULT_NS};
     std::atomic<uint64_t>              retransmit_request_interval_ns{WD_LINK_RETRANSMIT_REQUEST_INTERVAL_DEFAULT_NS};
-    uint32_t                           retx_summary_pending_count         = 0;
     uint64_t                           next_summary_promote_ns            = 0;
     uint64_t                           summary_large_repair_not_before_ns = 0;
     std::atomic<uint64_t>              summary_repair_loss_signal_until_ns{0};

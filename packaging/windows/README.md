@@ -4,11 +4,15 @@ Extract the whole package to one folder. Keep `SDL3.dll` beside
 `waydisplay-client.exe`. Double-click the executable to open the connection
 dialog. The server runs on Linux.
 
-1. Enter the server IPv4 address. The defaults are TCP 5000 on the server
-   and UDP 6000 on the Windows computer. Allow inbound UDP from the server
-   on the selected port in Windows Firewall if necessary.
+1. Enter the IPv4 address of a protocol v4 server. **TCP port** and
+   **Local UDP port** both default to **5000**. TCP names the server
+   listener. UDP names the receive port on this computer. The viewer
+   learns the server's UDP source port during setup.
 2. Choose the security mode that matches the server.
-3. Select fullscreen if desired, then **Connect**. Close the viewer with
+3. Choose **Auto (prefer UDP)** for UDP with TCP fallback at connection
+   time, **UDP only** to require a working UDP path or **TCP only** to skip
+   UDP. The transport choice leaves the security setting unchanged.
+4. Select fullscreen if desired, then **Connect**. Close the viewer with
    Alt+F4. Resizing the window scales the server image locally.
 
 | Mode | Settings and protection |
@@ -28,6 +32,29 @@ for security settings. The client supports software XRGB tiles, Zstandard,
 keyboard, mouse and scroll input. It uses Winsock and SDL3 CPU surfaces.
 This minimal build omits video codecs, hardware acceleration, audio, clipboard
 sync, remote launch controls, the server and the provisioning utility.
+
+## Connection diagnostics
+
+Check **Write log** before selecting **Connect** to append stdout and stderr
+to `waydisplay-client.log` in the process working directory. For a shortcut,
+this is its **Start in** folder. In PowerShell, running the executable without
+arguments opens the dialog and uses the current folder. Choose a writable
+location. The checkbox defaults to off and keeps its state for retries until
+you quit. Each logged attempt starts with a UTC timestamp. The log includes
+addresses and ports. Review it before sharing.
+
+The log shows the selected tile transport and first presentation. With an
+authorized SSH local forward to server TCP port 5000, enter `127.0.0.1` and
+choose **TCP only** to skip the UDP probe delay. OpenSSH local forwarding
+carries TCP. One forwarded TCP port covers all channels in TCP-only mode.
+Auto waits for probe results before switching to TCP. Reconnect if the UDP
+path stops working mid-session.
+
+For UDP, allow incoming datagrams from the server to **Local UDP port**.
+If that port is occupied, select another free port. The server normally
+sends tiles from the same number as its TCP listener. A separate temporary
+source port is used for path MTU checks. The log records the negotiated
+transport and the UDP source port when UDP is selected.
 
 ## Build from the repository root
 

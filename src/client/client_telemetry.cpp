@@ -413,11 +413,13 @@ void log_client_stats_snapshot(ClientState& state, const ClientStatsSnapshot& lo
                               udp_async_submit_failed != 0 || udp_async_cancels != 0 || udp_async_inflight_max != 0;
     if (udp_activity)
     {
-        WD_LOG_STATS("client-udp/interval: pkts=%llu kib=%.1f completed=%llu invalid=%llu probe=%llu stale_session=%llu old_gen=%llu "
+        WD_LOG_STATS("%s pkts=%llu kib=%.1f completed=%llu invalid=%llu probe=%llu stale_session=%llu old_gen=%llu "
                      "async_recv_submitted=%llu async_recv_completed=%llu async_recv_failed=%llu async_recv_submit_failed=%llu "
                      "async_recv_cancels=%llu async_recv_inflight_max=%llu interarrival_avg_ms=%.2f jitter_avg_ms=%.2f max_gap_ms=%.2f "
                      "kib_per_tile=%.2f compressed_kib_per_tile=%.2f pkts_per_tile=%.2f",
-                     static_cast<unsigned long long>(udp_packets), static_cast<double>(udp_bytes) / 1024.0,
+                     state.session.tcp_tiles ? "client-tcp-tiles/interval:" : "client-udp/interval:",
+                     static_cast<unsigned long long>(udp_packets),
+                     static_cast<double>(udp_bytes) / 1024.0,
                      static_cast<unsigned long long>(completed), static_cast<unsigned long long>(invalid),
                      static_cast<unsigned long long>(ignored_probe), static_cast<unsigned long long>(stale_session),
                      static_cast<unsigned long long>(old_gen), static_cast<unsigned long long>(udp_async_posted),
@@ -1080,7 +1082,8 @@ void sample_client_stats(ClientState& state, bool log_stats) {
         }
     }
 
-    update_udp_gap_pressure(state, udp_interarrival_max_ns, udp_interarrival_samples, udp_packets);
+    if (!state.session.tcp_tiles)
+        update_udp_gap_pressure(state, udp_interarrival_max_ns, udp_interarrival_samples, udp_packets);
     if (!log_stats)
     {
         return;

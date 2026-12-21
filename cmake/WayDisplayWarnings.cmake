@@ -12,10 +12,10 @@ function(waydisplay_apply_common_warnings target_name)
         -Wcast-align
         -Wwrite-strings
         -Wnull-dereference
-        -Wduplicated-cond
-        -Wduplicated-branches
-        -Wlogical-op
     )
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${target_name} PRIVATE -Wduplicated-cond -Wduplicated-branches -Wlogical-op)
+    endif()
 
     if(WAYDISPLAY_STRICT_WARNINGS)
         target_compile_options(${target_name} PRIVATE

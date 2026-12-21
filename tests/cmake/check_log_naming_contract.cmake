@@ -22,7 +22,7 @@ foreach(token IN ITEMS
     endif()
 endforeach()
 
-foreach(group IN ITEMS audio udp udp-invalid udp-async repair input video
+foreach(group IN ITEMS audio udp tcp-tiles udp-invalid udp-async repair input video
                        tcp-async latency render)
     string(FIND "${client_log}" "client-${group}/interval:" index)
     if(index EQUAL -1)
@@ -57,7 +57,7 @@ file(READ "${WAYDISPLAY_SOURCE_DIR}/src/client/client_cli.cpp" client_cli)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/wd_server_cli.c" server_cli)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/client/main_sdl.cpp" client_help)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/main_wlroots.c" server_help)
-foreach(flag IN ITEMS --session-fps --display-size --link-cap-kib-per-sec --video-mode --video-codec --video-decoder)
+foreach(flag IN ITEMS --tile-transport --session-fps --display-size --link-cap-kib-per-sec --video-mode --video-codec --video-decoder)
     foreach(source IN ITEMS "${client_cli}" "${client_help}" "${cli_guide}")
         string(FIND "${source}" "${flag}" index)
         if(index EQUAL -1)
@@ -65,7 +65,7 @@ foreach(flag IN ITEMS --session-fps --display-size --link-cap-kib-per-sec --vide
         endif()
     endforeach()
 endforeach()
-foreach(flag IN ITEMS --listen-ipv4 --tcp-port --launch-command --display-size --output-scale --compositor-renderer --video-encoder)
+foreach(flag IN ITEMS --listen-ipv4 --tcp-port --udp-port --launch-command --display-size --output-scale --compositor-renderer --video-encoder)
     foreach(source IN ITEMS "${server_cli}" "${server_help}" "${cli_guide}")
         string(FIND "${source}" "${flag}" index)
         if(index EQUAL -1)

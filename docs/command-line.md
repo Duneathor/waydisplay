@@ -4,14 +4,14 @@ Open a terminal to run these commands. See [Connect securely](../README.md#conne
 
 ## Addresses and ports
 
-This example uses TCP port 5500 and client UDP port 6500. Replace the example address with the server’s address. Save its verified fingerprint for `192.168.1.50:5500` before connecting in full mode.
+This example uses server TCP 5500, server UDP 5501 and client UDP 6500. Replace the example address with the server’s address. Save its verified fingerprint for `192.168.1.50:5500` before connecting in full mode.
 
 ```sh
-waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --security full
+waydisplay-server --listen-ipv4 192.168.1.50 --tcp-port 5500 --udp-port 5501 --security full
 waydisplay-client 192.168.1.50 5500 6500 --security full
 ```
 
-The server uses TCP port 5000 by default. The client uses UDP port 6000 by default. When setting the client UDP port, give the server TCP port first.
+By default the server uses TCP and UDP 5000. The viewer tries local UDP 5000 regardless of the server port. If that default is busy the Linux viewer advertises a free local port. Supplying the third argument pins the local UDP port. The server advertises its own UDP port separately. See [firewall rules](deployment.md#ports-and-firewall-rules).
 
 ## Options on both programs
 
@@ -28,7 +28,8 @@ The server uses TCP port 5000 by default. The client uses UDP port 6000 by defau
 | Option | What it does |
 | --- | --- |
 | `--listen-ipv4 127.0.0.1` | Listen only on the same computer. The default, `0.0.0.0`, listens on every IPv4 interface. |
-| `--tcp-port 5500` | Set the server’s TCP port. |
+| `--tcp-port 5500` | Set the TCP listener and default UDP tile source. Use 0 for OS allocation. |
+| `--udp-port 5501` | Override the server UDP tile source only. Use 0 to allocate a free port at startup. |
 | `--launch-command 'konsole'` | Choose the app that opens on the server. Konsole is the default. |
 | `--display-size 1280x720` | Set the initial size of the server’s virtual screen. |
 | `--output-scale 1.25` | Make apps larger on the virtual screen. |
@@ -40,10 +41,11 @@ The server uses TCP port 5000 by default. The client uses UDP port 6000 by defau
 | Option | What it does |
 | --- | --- |
 | `--display-size 1280x720` | Request a remote screen size. |
+| `--tile-transport auto` | Prefer UDP, then fall back to TCP during negotiation. Choose `udp` to require UDP or `tcp` to skip UDP probes and the client UDP socket. Reconnect to renegotiate. |
 | `--session-fps 30` | Set the session’s frame-rate ceiling. |
 | `--link-cap-kib-per-sec 4096` | Limit the connection budget in KiB/s. |
 | `--video-mode off` | Stream tiles only. `auto` switches when needed. `force` requests video after the initial tile frame when the connection supports it. |
-| `--video-codec h264` | Request H.264. Other choices are `h265` (default), `av1`, and `auto` (H.264 or H.265). |
+| `--video-codec h264` | Request only H.264. Other choices are `h265`, `av1`, and `auto` (default, all available codecs). See [codec selection](protocol.md#automatic-video-codec-selection). |
 | `--video-decoder software` | Decode video on the CPU. Other choices are `auto`, `vaapi`, and `off`. |
 | `--no-audio` | Turn off remote sound. |
 | `--no-vsync` | Present frames without waiting for the screen’s refresh. |

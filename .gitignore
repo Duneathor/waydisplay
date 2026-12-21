@@ -49,3 +49,6 @@ __pycache__/
 # Windows client packages
 /out/windows/
 /out/windows-msvc/
+
+# Arch regression reports
+/out/regression/

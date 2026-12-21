@@ -4,15 +4,25 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 
 ## Live checks
 
-1. Use a working Wayland or X11 desktop for the viewer. Start both peers in the security mode you intend to use.
+1. For the Linux viewer use a working Wayland or X11 desktop. Start both peers in the security mode you intend to use.
 2. With `--video-mode off`, check that the remote image appears and changes, keyboard and mouse input work, and text copies in both directions. Resize the window and check that the remote image recovers.
 3. For full mode, verify a valid login and use a disposable profile to check rejection of a missing pin and an incorrect password. Reconnect after stopping and restarting the server.
 4. For video, allow continuous motion and use `--video-mode force` with `--video-codec h264`, `h265`, or `av1`. Run both programs with `-v` and verify that the logs show the expected encoder, decoder and stream mode. For audio, play a sound inside the remote session and listen for gaps.
 
+### Verify network setup
+
+On two hosts use the default ports with verbose logging. Confirm `tcp=` and `udp_sender=` both show port 5000 on the server, the viewer binds UDP 5000 and auto selects UDP. On one Linux host expect a free viewer port if the server already owns UDP 5000. Try the [independent port overrides](command-line.md#addresses-and-ports) and check the actual endpoints in the logs.
+
+On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports software tiles and local scaling. Video, audio and clipboard checks above apply to Linux.
+
 ## Automated checks
 
+For a packaged end-to-end run, use the [Arch Docker regression suite](../tests/regression/README.md). It measures five minutes of live traffic by default and also runs CTest and component benchmarks.
+
+The [test directory guide](../tests/README.md) lists the feature groups and shows how to select them by CTest label. Use `ctest --test-dir build-tests-full -V -R '^waydisplay\.udp_receive$'` to check which UDP receive backend ran on this host.
+
 ```sh
-ctest --test-dir build-tests-full --output-on-failure -R 'async_udp|udp_receive_fallback|async_sender_shutdown'
+ctest --test-dir build-tests-full --output-on-failure -R 'async_udp|udp_receive|async_sender_shutdown'
 ctest --test-dir build-tests-full --output-on-failure -L security
 ctest --test-dir build-tests-full --output-on-failure -R 'video_(encoder|decoder|resize_roundtrip|codec_roundtrip)|xwayland'
 ```
@@ -23,7 +33,20 @@ The UDP ownership test first uses the available sender backend. It then forces s
 
 The security suite covers local provisioning, TLS and pin checks, authentication, channel binding, replay and key rotation, and simulated loss. Real desktop and NIC tests are separate. Use the `tests-asan-ubsan`, `tests-tsan`, and `tests-coverage` presets for sanitizer and coverage builds.
 
-To fuzz the security parsers with synthetic inputs, install Clang and OpenSSL 3.5 or newer:
+## Coverage-guided fuzzing
+
+Use a separate build directory with Clang and libFuzzer installed. The fuzz build instruments the implementation and the harnesses with AddressSanitizer and UndefinedBehaviorSanitizer. The regular build profiles use GCC.
+
+```sh
+cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DWAYDISPLAY_BUILD_FUZZERS=ON -DWAYDISPLAY_BUILD_TESTS=OFF \
+  -DWAYDISPLAY_BUILD_CLIENT_SDL=OFF -DWAYDISPLAY_BUILD_WLROOTS_SERVER=OFF -DWAYDISPLAY_ENABLE_AUDIO=OFF
+cmake --build build-fuzz --target waydisplay_fuzz_tile_protocol waydisplay_fuzz_tile_reassembly
+build-fuzz/waydisplay_fuzz_tile_protocol -runs=10000
+build-fuzz/waydisplay_fuzz_tile_reassembly -runs=10000
+```
+
+To include the security parsers, install OpenSSL 3.5 or newer and run the following commands.
 
 ```sh
 cmake -S . -B build-fuzz -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
@@ -43,7 +66,7 @@ Pass a saved crash file as the sole argument to the corresponding fuzz executabl
 - **An X11 app has a menu or focus problem**. Build the popup fixture below, then run it in a terminal launched inside WayDisplay. Check popup clicks and focus changes after resizing. Add `--check-software` when checking the Pixman/Xwayland software path. The probe reports whether the X server advertises DRI3.
 
 ```sh
-cc -std=c11 tests/xwayland_popup_smoke.c -lX11 -o /tmp/waydisplay-xwayland-check
+cc -std=c11 tests/compositor/xwayland_popup_smoke.c -lX11 -o /tmp/waydisplay-xwayland-check
 /tmp/waydisplay-xwayland-check
 ```
 

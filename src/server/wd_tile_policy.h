@@ -46,6 +46,10 @@ uint64_t wd_tile_estimate_demand_bytes_per_second(uint64_t frame_samples, uint64
 bool wd_tile_compression_is_worthwhile(uint32_t compressed_size, uint32_t uncompressed_size, uint16_t udp_payload_target,
                                        uint16_t packet_header_size, uint16_t first_packet_header_size, uint32_t minimum_savings_bytes,
                                        uint8_t minimum_savings_percent);
+bool wd_tile_wire_savings_sufficient(uint32_t compressed_wire, uint32_t uncompressed_wire, uint32_t minimum_savings_bytes,
+                                    uint8_t minimum_savings_percent);
+/* The X byte is padding. A padding-only update has no visible damage. */
+bool wd_tile_xrgb_row_changed(const uint32_t* current, const uint32_t* previous, uint32_t width);
 bool wd_tile_xrgb_payload_may_compress(const uint8_t* payload, uint32_t payload_size);
 
 enum wd_tile_compression_benchmark_mode {
@@ -68,17 +72,10 @@ struct wd_tile_compression_advisor {
 bool wd_tile_compression_advisor_should_attempt(struct wd_tile_compression_advisor* advisor);
 void wd_tile_compression_advisor_record(struct wd_tile_compression_advisor* advisor, bool worthwhile);
 
-struct wd_tile_payload_predictor {
-    uint32_t payload_ratio_q16;
-    uint16_t samples;
-    uint16_t skipped_candidates;
-};
-
-void     wd_tile_payload_predictor_record(struct wd_tile_payload_predictor* predictor, uint32_t payload_size, uint32_t uncompressed_size);
-uint32_t wd_tile_payload_predictor_predict(const struct wd_tile_payload_predictor* predictor, uint32_t uncompressed_size);
-bool     wd_tile_payload_predictor_should_attempt(struct wd_tile_payload_predictor* predictor, uint32_t uncompressed_size,
-                                                  uint32_t max_wire_bytes, uint16_t udp_payload_target, uint16_t packet_header_size,
-                                                  uint16_t first_packet_header_size, bool* out_probe);
+/* payload_target excludes the header. Only an indivisible base tile may
+ * need multiple datagrams when the path cannot carry a raw base tile. */
+bool wd_tile_candidate_fits(uint32_t payload_size, uint16_t payload_target, uint32_t wire_size, uint64_t remaining_bytes,
+                            bool is_base_tile);
 
 struct wd_tile_delivery_status {
     uint32_t pending;

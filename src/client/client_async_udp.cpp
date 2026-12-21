@@ -554,7 +554,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
                                        reinterpret_cast<sockaddr*>(&buffer.source), &length);
             if (n < 0)
             {
-                if (!is_transient_receive_error(errno))
+                if (!is_transient_receive_error(errno)) [[unlikely]]
                 {
                     ++receiver->failed;
                     receiver->fatal = true;
@@ -570,7 +570,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
             const bool ok = handler(buffer, static_cast<size_t>(n));
             lock.lock();
             buffer.delivering = false;
-            if (!ok)
+            if (!ok) [[unlikely]]
             {
                 ++receiver->failed;
                 receiver->fatal = true;
@@ -598,7 +598,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
             }
 
             void* data = io_uring_cqe_get_data(cqe);
-            if (data == CANCEL_CQE)
+            if (data == CANCEL_CQE) [[unlikely]]
             {
                 WD_UP_CANCEL_COMPLETE(receiver, cqe);
                 receiver->cancels++;
@@ -610,7 +610,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
             WD_UP_COMPLETE(receiver, buffer, cqe);
             mark_buffer_complete_locked(receiver, buffer);
 
-            if (cqe->res > 0)
+            if (cqe->res > 0) [[likely]]
             {
                 receiver->completed++;
                 if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
@@ -643,7 +643,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
     {
         Buffer*   buffer = packet.first;
         const int size   = packet.second;
-        if (!handler(*buffer, static_cast<size_t>(size)))
+        if (!handler(*buffer, static_cast<size_t>(size))) [[unlikely]]
         {
             std::lock_guard<std::mutex> lock(receiver->mutex);
             receiver->failed++;

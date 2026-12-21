@@ -88,8 +88,6 @@ void claim_all_pending_tile_generations(std::vector<uint64_t>& pending, const st
                                         std::vector<ClientTileGenerationUpdate>& out_updates);
 void requeue_tile_generation_updates(std::vector<uint64_t>& pending, const std::vector<ClientTileGenerationUpdate>& updates);
 void commit_tile_generation_updates(std::vector<uint64_t>& presented, const std::vector<ClientTileGenerationUpdate>& updates);
-bool summary_pending_index_add(std::vector<uint16_t>& active_tiles, std::vector<uint32_t>& positions, uint16_t tile_id);
-bool summary_pending_index_remove(std::vector<uint16_t>& active_tiles, std::vector<uint32_t>& positions, uint16_t tile_id);
 
 bool should_collect_pending_tile_dirty(bool texture_needs_full_upload, bool video_frame_pending);
 bool should_clear_pending_tile_dirty(bool full_framebuffer_uploaded, bool video_frame_uploaded);

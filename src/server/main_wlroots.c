@@ -21,6 +21,7 @@ static void usage(const char* argv0) {
             "  -v, --verbose                Enable routine diagnostics (default: errors and lifecycle status)\n"
             "  --listen-ipv4 <IPv4>          Bind address, default %s\n"
             "  --tcp-port <N>               TCP control port, default %u\n"
+            "  --udp-port <N>               UDP tile source port, defaults to --tcp-port (0 selects a free port)\n"
             "  --launch-command <command>   Command launched in the compositor, default %s\n"
             "  --display-size <WxH>         Virtual output size, default %ux%u\n"
             "  --output-scale <N>           Output scale, default %.2f\n"
@@ -67,6 +68,7 @@ int main(int argc, char** argv) {
     const struct wd_server_config config = {
         .security_policy                 = options.security_policy,
         .tcp_port                        = options.tcp_port,
+        .udp_port                        = options.udp_port,
         .listen_address                  = options.listen_address,
         .app_command                     = options.app_command,
         .output_scale                    = options.output_scale,

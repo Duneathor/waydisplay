@@ -170,7 +170,7 @@ bool parse_video_codec(const char* text, uint32_t& value) {
     }
     if (std::strcmp(text, "auto") == 0)
     {
-        value = WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265;
+        value = WD_VIDEO_CODEC_MASK;
         return true;
     }
     if (std::strcmp(text, "h264") == 0)
@@ -226,12 +226,13 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     {
         error_message->clear();
     }
+    bool transport_explicit = false;
     options                       = ClientCliOptions{};
     options.tcp_port              = WD_DEFAULT_TCP_PORT;
     options.client_udp_port       = WD_CLIENT_DEFAULT_UDP_PORT;
     options.requested_session_fps = WD_CLIENT_DEFAULT_SESSION_FPS;
     options.video_mode            = WD_VIDEO_MODE_AUTO;
-    options.video_codec_mask      = WD_VIDEO_CODEC_H265;
+    options.video_codec_mask      = WD_VIDEO_CODEC_MASK;
     options.video_decoder_mode    = WD_CLIENT_VIDEO_DECODER_AUTO;
 
     if (!argv || argc <= 0 || !argv[0])
@@ -262,6 +263,18 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         if (std::strcmp(argument, "--verbose") == 0 || std::strcmp(argument, "-v") == 0)
         {
             options.verbose = true;
+        }
+        else if (std::strcmp(argument, "--tile-transport") == 0)
+        {
+            if (transport_explicit || ++i >= argc || !argv[i] ||
+                (std::strcmp(argv[i], "auto") && std::strcmp(argv[i], "udp") && std::strcmp(argv[i], "tcp")))
+            {
+                set_error(error_message, "invalid or repeated --tile-transport; expected auto, udp or tcp");
+                return ClientCliParseResult::Error;
+            }
+            transport_explicit = true;
+            options.tile_transport = !std::strcmp(argv[i], "tcp") ? WD_TILE_TCP :
+                                     !std::strcmp(argv[i], "udp") ? WD_TILE_UDP : WD_TILE_AUTO;
         }
         else if (std::strcmp(argument, "--security") == 0)
         {
@@ -359,6 +372,7 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         }
         else if (positionals == 2u && parse_u16(argument, 1u, UINT16_MAX, options.client_udp_port))
         {
+            options.client_udp_port_explicit = true;
             ++positionals;
         }
         else

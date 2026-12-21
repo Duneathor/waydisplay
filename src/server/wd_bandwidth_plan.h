@@ -24,6 +24,8 @@ struct wd_bandwidth_plan {
     uint64_t video_bytes_per_second;
 };
 
+uint64_t                 wd_bandwidth_clamp_link_rate(uint64_t bytes_per_second);
+uint64_t                 wd_bandwidth_session_rate(uint64_t measured_bytes_per_second, uint32_t cap_kib);
 uint32_t                 wd_bandwidth_video_target_kib(uint64_t allocation_bytes_per_second, uint32_t requested_kib_per_second);
 uint64_t                 wd_bandwidth_audio_wire_bytes_per_second(uint32_t bitrate_bits_per_second);
 uint32_t                 wd_bandwidth_audio_select_bitrate(uint64_t link_bytes_per_second, uint32_t preferred_bitrate_bits_per_second,

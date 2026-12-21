@@ -1,5 +1,9 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "wd_async_udp.h"
 
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_io_uring.h"
 #include "waydisplay/wd_io_uring_policy.h"
@@ -140,7 +144,7 @@ static void wd_async_udp_packet_free(struct wd_async_udp_packet* packet) {
 
 static struct wd_async_udp_packet* wd_async_udp_packet_acquire(struct wd_async_udp_sender* sender) {
     struct wd_async_udp_packet* packet = sender->free_packets;
-    if (packet)
+    if (WD_LIKELY(packet))
     {
         sender->free_packets = packet->free_next;
         packet->free_next    = NULL;
@@ -337,6 +341,47 @@ static void wd_async_udp_retire_ring_to_syscall_fallback(struct wd_async_udp_sen
     sender->syscall_fallback = true;
 }
 
+/* Mark only the prefix accepted by the kernel. Completion callbacks and
+ * payload releases stay in the ordered reap loop, including on short sends. */
+static bool wd_async_udp_send_prefix(struct wd_async_udp_sender* sender, struct wd_async_udp_packet* packet, uint32_t limit) {
+    const int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+    if (limit > 1 && packet->next && packet->next->fd == packet->fd)
+    {
+        enum { burst = 16 };
+        struct mmsghdr messages[burst];
+        unsigned count = 0;
+        for (struct wd_async_udp_packet* it = packet; it && count < limit && count < burst && it->fd == packet->fd; it = it->next)
+        {
+            messages[count++] = (struct mmsghdr){.msg_hdr = it->msg};
+        }
+        const int sent = sendmmsg(packet->fd, messages, count, flags);
+        if (sent > 0)
+        {
+            for (int i = 0; i < sent; ++i)
+            {
+                packet->syscall_result = messages[i].msg_len == packet->packet_size ? 1 : -1;
+                packet = packet->next;
+            }
+            sender->first_unsent = packet;
+            return true;
+        }
+        if (sent < 0 && (errno == EINTR || errno == EAGAIN))
+            return false;
+        if (sent < 0 && errno != ENOSYS && errno != EPERM)
+        {
+            packet->syscall_result = -1;
+            sender->first_unsent = packet->next;
+            return true;
+        }
+    }
+    const ssize_t sent = sendmsg(packet->fd, &packet->msg, flags);
+    if (sent < 0 && (errno == EINTR || errno == EAGAIN))
+        return false;
+    sender->first_unsent = packet->next;
+    packet->syscall_result = sent >= 0 && (size_t)sent == packet->packet_size ? 1 : -1;
+    return true;
+}
+
 static bool wd_async_udp_progress_syscall_fallback(struct wd_async_udp_sender* sender, bool reap, uint32_t limit) {
     if (!sender || !sender->syscall_fallback)
     {
@@ -347,21 +392,15 @@ static bool wd_async_udp_progress_syscall_fallback(struct wd_async_udp_sender* s
     for (uint32_t i = 0; packet && i < limit; ++i)
     {
         struct wd_async_udp_packet* next = packet->next;
-        if (packet->syscall_result == 0)
-        {
-            const ssize_t sent = sendmsg(packet->fd, &packet->msg, MSG_DONTWAIT | MSG_NOSIGNAL);
-            if (sent < 0 && (errno == EINTR || errno == EAGAIN))
-                return false;
-            sender->first_unsent   = next;
-            packet->syscall_result = sent >= 0 && (size_t)sent == packet->packet_size ? 1 : -1;
-        }
+        if (packet->syscall_result == 0 && !wd_async_udp_send_prefix(sender, packet, limit - i))
+            return false;
         if (!reap)
         {
             packet = next;
             continue;
         }
         const bool success = packet->syscall_result > 0;
-        if (success)
+        if (WD_LIKELY(success))
         {
             sender->syscall_completed++;
         }
@@ -403,7 +442,7 @@ bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender) {
     {
         sender->partial_submits++;
     }
-    if (submit_progress == WD_IO_URING_SUBMIT_FAILED)
+    if (WD_UNLIKELY(submit_progress == WD_IO_URING_SUBMIT_FAILED))
     {
         WD_LOG_WARN("server io_uring UDP submit failed: result=%d; switching to nonblocking syscall fallback", rc);
         wd_async_udp_retire_ring_to_syscall_fallback(sender);
@@ -412,7 +451,7 @@ bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender) {
     if (submitted != 0)
     {
         const uint32_t marked = wd_async_udp_mark_submitted(sender, submitted);
-        if (marked != submitted)
+        if (WD_UNLIKELY(marked != submitted))
         {
             /* The accounting and packet list must move in lockstep. Treat a
              * mismatch as fatal to the sender rather than guessing ownership. */
@@ -430,7 +469,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
                                                                        struct wd_buffer* payload_owner, wd_async_udp_fill_fn fill,
                                                                        void* fill_data, wd_async_udp_completion_fn completion,
                                                                        void* completion_data) {
-    if (!wd_async_udp_sender_available(sender) || fd < 0)
+    if (WD_UNLIKELY(!wd_async_udp_sender_available(sender) || fd < 0))
     {
         return WD_ASYNC_UDP_SEND_FAILED;
     }
@@ -461,7 +500,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
     }
 
     struct wd_async_udp_packet* packet = wd_async_udp_packet_acquire(sender);
-    if (!packet)
+    if (WD_UNLIKELY(!packet))
     {
         sender->local_failures++;
         return WD_ASYNC_UDP_SEND_FAILED;
@@ -472,7 +511,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
         if (packet->generated_capacity < payload_size)
         {
             uint8_t* storage = realloc(packet->generated_payload, payload_size);
-            if (!storage)
+            if (WD_UNLIKELY(!storage))
             {
                 sender->local_failures++;
                 wd_async_udp_packet_release(sender, packet);
@@ -500,7 +539,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
     if (payload_owner)
     {
         packet->payload_owner = wd_buffer_retain(payload_owner);
-        if (!packet->payload_owner)
+        if (WD_UNLIKELY(!packet->payload_owner))
         {
             sender->local_failures++;
             wd_async_udp_packet_release(sender, packet);

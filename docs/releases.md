@@ -38,6 +38,12 @@ git tag -a "$tag" -m "WayDisplay $tag"
 git push origin "refs/tags/$tag"
 ```
 
+Let the workflow create the release. Creating a release manually for the
+same tag can leave the publish job with an existing release and no way to
+attach its assets. If that happens, check that the tag points at the tested
+commit and attach the matching build artifacts to the existing release.
+Keep Linux and Windows binaries on the same application protocol version.
+
 Push the tag from your own checkout. Tags created using another workflow's
 default token do not trigger a push workflow. A version mismatch stops the
 build. Use **Actions** to inspect failures. A failed build can be rerun for

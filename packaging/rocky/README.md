@@ -1,11 +1,15 @@
 # Rocky Linux 9.9 (x86_64)
 
-Build one RPM containing WayDisplay client, server and optional security utility:
+The RPM includes the client, server and optional security utility. Before installation, review the [system-wide io_uring setting](../rhel/README.md#install-and-connect). Both EL9 builds install a sysctl setting that enables unprivileged io_uring by default.
+
+Build and install from the repository root.
 
 ```sh
 docker buildx build -f packaging/rocky/Dockerfile.9.9 --target artifacts --output type=local,dest=./out/rocky9 .
 sudo dnf install ./out/rocky9/RPMS/x86_64/waydisplay-[0-9]*.rpm
 ```
+
+Run `waydisplay-server` on Linux and connect with `waydisplay-client 192.168.1.50` using your server address. The server listens on TCP 5000 and sends tiles from UDP 5000. See [network setup](../../docs/deployment.md) for alternate ports and TCP-only connections.
 
 Podman supports the same build arguments. Use `--build-arg WAYDISPLAY_ENABLE_SECURITY=OFF` to omit security. Security is off at runtime by default. Native OpenSSL 3.5 is required for security builds.
 

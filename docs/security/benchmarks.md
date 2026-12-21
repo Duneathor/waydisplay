@@ -1,6 +1,6 @@
 # Component benchmarks
 
-Use [the live runner](performance-live.md) to measure the real desktop. Component tools isolate transport and cipher work on the same machine.
+Use [the live runner](performance-live.md) to measure the real desktop. Component tools isolate transport and cipher work on the same machine. For paired UDP and TCP tile measurements and automatic fallback checks, use the [Arch regression suite](../../tests/regression/README.md).
 
 ```sh
 cmake -S . -B build-perf -DCMAKE_BUILD_TYPE=Release \

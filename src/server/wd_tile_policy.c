@@ -1,6 +1,7 @@
 #include "wd_tile_policy.h"
 
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_branch.h"
 
 #include <limits.h>
 #include <string.h>
@@ -151,6 +152,11 @@ bool wd_tile_compression_is_worthwhile(uint32_t compressed_size, uint32_t uncomp
         wd_tile_wire_bytes_for_payload(compressed_size, udp_payload_target, packet_header_size, first_packet_header_size);
     const uint32_t uncompressed_wire =
         wd_tile_wire_bytes_for_payload(uncompressed_size, udp_payload_target, packet_header_size, first_packet_header_size);
+    return wd_tile_wire_savings_sufficient(compressed_wire, uncompressed_wire, minimum_savings_bytes, minimum_savings_percent);
+}
+
+bool wd_tile_wire_savings_sufficient(uint32_t compressed_wire, uint32_t uncompressed_wire, uint32_t minimum_savings_bytes,
+                                    uint8_t minimum_savings_percent) {
     if (compressed_wire == 0 || uncompressed_wire == 0 || compressed_wire >= uncompressed_wire)
     {
         return false;
@@ -168,68 +174,72 @@ bool wd_tile_compression_is_worthwhile(uint32_t compressed_size, uint32_t uncomp
     return true;
 }
 
+bool wd_tile_xrgb_row_changed(const uint32_t* current, const uint32_t* previous, uint32_t width) {
+    if (memcmp(current, previous, (size_t)width * sizeof(*current)) == 0)
+        return false;
+
+    for (uint32_t x = 0; x < width; ++x)
+    {
+        if ((current[x] ^ previous[x]) & UINT32_C(0x00ffffff))
+            return true;
+    }
+    return false;
+}
+
 bool wd_tile_xrgb_payload_may_compress(const uint8_t* payload, uint32_t payload_size) {
     const uint32_t pixel_count = payload_size / 4u;
-    if (!payload || pixel_count == 0)
-    {
+    if (WD_UNLIKELY(!payload || !pixel_count))
         return false;
-    }
     if (pixel_count <= WD_TILE_ADVISOR_SMALL_PAYLOAD_PIXELS)
-    {
         return true;
-    }
-
-    uint32_t colors[WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT];
-    uint32_t unique_count     = 0;
-    uint32_t adjacent_repeats = 0;
-    uint32_t repeated_deltas  = 0;
-    uint32_t previous_color   = 0;
-    uint32_t previous_delta   = 0;
-    bool     have_previous    = false;
-    bool     have_delta       = false;
 
     const uint32_t samples = pixel_count < WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT ? pixel_count : WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT;
+    const uint32_t max_unique = samples * WD_TILE_ADVISOR_MAX_UNIQUE_NUMERATOR / WD_TILE_ADVISOR_MAX_UNIQUE_DENOMINATOR;
+    const uint32_t delta_threshold = samples / WD_TILE_ADVISOR_REPEATED_DELTA_DIVISOR;
+
+    /* Repeated pixels and regular gradients are common in desktop content.
+     * Both counts only increase. Check them before doing any distinct-color
+     * work, preserving the original sampling positions and X-byte masking. */
+    uint32_t colors[WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT];
+    uint32_t adjacent = 0, repeated = 0, previous_delta = 0;
     for (uint32_t i = 0; i < samples; ++i)
     {
-        const uint32_t pixel_index = samples == 1 ? 0 : (uint32_t)(((uint64_t)i * (pixel_count - 1u)) / (samples - 1u));
-        uint32_t       color       = 0;
-        memcpy(&color, payload + (size_t)pixel_index * 4u, sizeof(color));
-        color &= 0x00ffffffu;
-
-        bool seen = false;
-        for (uint32_t j = 0; j < unique_count; ++j)
+        const uint32_t pixel = samples == 1 ? 0 : (uint32_t)(((uint64_t)i * (pixel_count - 1u)) / (samples - 1u));
+        uint32_t color;
+        memcpy(&color, payload + (size_t)pixel * 4u, sizeof(color));
+        colors[i] = color & 0x00ffffffu;
+        if (i)
         {
-            if (colors[j] == color)
-            {
-                seen = true;
-                break;
-            }
-        }
-        if (!seen)
-        {
-            colors[unique_count++] = color;
-        }
-
-        if (have_previous)
-        {
-            if (color == previous_color)
-            {
-                adjacent_repeats++;
-            }
-            const uint32_t delta = color - previous_color;
-            if (have_delta && delta == previous_delta)
-            {
-                repeated_deltas++;
-            }
+            const uint32_t delta = colors[i] - colors[i - 1];
+            adjacent += delta == 0;
+            repeated += i > 1 && delta == previous_delta;
+            if (adjacent >= WD_TILE_ADVISOR_MIN_ADJACENT_REPEATS || repeated >= delta_threshold)
+                return true;
             previous_delta = delta;
-            have_delta     = true;
         }
-        previous_color = color;
-        have_previous  = true;
     }
 
-    return unique_count <= samples * WD_TILE_ADVISOR_MAX_UNIQUE_NUMERATOR / WD_TILE_ADVISOR_MAX_UNIQUE_DENOMINATOR ||
-           adjacent_repeats >= WD_TILE_ADVISOR_MIN_ADJACENT_REPEATS || repeated_deltas >= samples / WD_TILE_ADVISOR_REPEATED_DELTA_DIVISOR;
+    /* At most half full. Store RGB + 1 so black is distinct from an empty
+     * bucket. Resolve collisions by comparing exact colors. */
+    enum { slots = 2 * WD_TILE_ADVISOR_ENTROPY_SAMPLE_COUNT };
+    uint32_t table[slots] = {0};
+    uint32_t unique = 0;
+    for (uint32_t i = 0; i < samples; ++i)
+    {
+        const uint32_t key = colors[i] + 1u;
+        uint32_t pos = (uint32_t)(((uint64_t)(key * UINT32_C(2654435761)) * slots) >> 32);
+        while (table[pos] && table[pos] != key)
+            pos = (pos + 1u) % slots;
+        if (!table[pos])
+        {
+            table[pos] = key;
+            if (++unique > max_unique)
+                return false;
+        }
+        else if (unique + (samples - 1u - i) <= max_unique)
+            return true;
+    }
+    return true;
 }
 
 bool wd_tile_compression_benchmark_mode_parse(const char* value, uint8_t* out_mode) {
@@ -328,81 +338,9 @@ void wd_tile_compression_advisor_record(struct wd_tile_compression_advisor* advi
     }
 }
 
-void wd_tile_payload_predictor_record(struct wd_tile_payload_predictor* predictor, uint32_t payload_size, uint32_t uncompressed_size) {
-    if (!predictor || payload_size == 0 || uncompressed_size == 0)
-    {
-        return;
-    }
-
-    const uint64_t ratio_raw = ((uint64_t)payload_size << 16u) / uncompressed_size;
-    const uint32_t ratio_q16 = ratio_raw > UINT32_MAX ? UINT32_MAX : (uint32_t)ratio_raw;
-    if (predictor->samples == 0)
-    {
-        predictor->payload_ratio_q16 = ratio_q16;
-    }
-    else
-    {
-        const uint32_t denominator = WD_STREAM_TILE_PREDICTOR_EWMA_DENOMINATOR;
-        const uint32_t new_weight  = WD_STREAM_TILE_PREDICTOR_EWMA_NEW_NUMERATOR;
-        const uint32_t old_weight  = denominator > new_weight ? denominator - new_weight : 0;
-        predictor->payload_ratio_q16 =
-            (uint32_t)(((uint64_t)predictor->payload_ratio_q16 * old_weight + (uint64_t)ratio_q16 * new_weight) / denominator);
-    }
-    if (predictor->samples < UINT16_MAX)
-    {
-        predictor->samples++;
-    }
-    predictor->skipped_candidates = 0;
-}
-
-uint32_t wd_tile_payload_predictor_predict(const struct wd_tile_payload_predictor* predictor, uint32_t uncompressed_size) {
-    if (uncompressed_size == 0)
-    {
-        return 0;
-    }
-    if (!predictor || predictor->samples == 0)
-    {
-        return uncompressed_size;
-    }
-
-    uint64_t predicted = ((uint64_t)uncompressed_size * predictor->payload_ratio_q16 + (1u << 15u)) >> 16u;
-    if (predicted == 0)
-    {
-        predicted = 1;
-    }
-    return predicted > UINT32_MAX ? UINT32_MAX : (uint32_t)predicted;
-}
-
-bool wd_tile_payload_predictor_should_attempt(struct wd_tile_payload_predictor* predictor, uint32_t uncompressed_size,
-                                              uint32_t max_wire_bytes, uint16_t udp_payload_target, uint16_t packet_header_size,
-                                              uint16_t first_packet_header_size, bool* out_probe) {
-    if (out_probe)
-    {
-        *out_probe = false;
-    }
-    if (!predictor || predictor->samples < WD_STREAM_TILE_PREDICTOR_MIN_SAMPLES || uncompressed_size == 0 || max_wire_bytes == 0)
-    {
-        return true;
-    }
-
-    const uint32_t predicted_payload = wd_tile_payload_predictor_predict(predictor, uncompressed_size);
-    const uint32_t predicted_wire =
-        wd_tile_wire_bytes_for_payload(predicted_payload, udp_payload_target, packet_header_size, first_packet_header_size);
-    if (predicted_wire == 0 || (uint64_t)predicted_wire * 100u <= (uint64_t)max_wire_bytes * WD_STREAM_TILE_PREDICTOR_SKIP_MARGIN_PERCENT)
-    {
-        return true;
-    }
-
-    predictor->skipped_candidates++;
-    if (WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL != 0 && predictor->skipped_candidates % WD_STREAM_TILE_PREDICTOR_PROBE_INTERVAL == 0)
-    {
-        if (out_probe)
-        {
-            *out_probe = true;
-        }
-        return true;
-    }
-    return false;
+bool wd_tile_candidate_fits(uint32_t payload_size, uint16_t payload_target, uint32_t wire_size, uint64_t remaining_bytes,
+                            bool is_base_tile) {
+    return payload_size && payload_target && wire_size && wire_size <= remaining_bytes && (payload_size <= payload_target || is_base_tile);
 }
 
 void wd_tile_delivery_status_add(struct wd_tile_delivery_status* status) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "waydisplay/wd_frame.h"
+#include "wd_pixel_buffer.h"
 
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -271,9 +272,8 @@ struct wd_stats {
     uint64_t compression_forced_choices;
     uint64_t compression_ns;
     uint64_t compression_saved_wire_bytes;
-    uint64_t candidate_prediction_evaluations;
-    uint64_t candidate_prediction_skips;
-    uint64_t candidate_prediction_probes;
+    uint64_t tile_attempts[WD_SUPPORTED_TILE_SIZE_COUNT];
+    uint64_t tile_payload_splits;
 
     uint64_t stream_mode_frame_samples;
     /* Scene frames whose framebuffer diff contained at least one changed
@@ -768,12 +768,12 @@ struct wd_net_state {
     enum wd_net_listener_stage startup_failed_stage;
     int                        startup_error;
 
-    bool     launch_command_pending;
+    atomic_bool launch_command_pending;
     char     launch_command[WD_LAUNCH_COMMAND_MAX_BYTES];
     uint8_t  launch_session_id;
     uint64_t launch_connection_token;
 
-    bool     display_resize_pending;
+    atomic_bool display_resize_pending;
     uint64_t display_resize_request_serial;
     uint64_t display_resize_completed_serial;
     uint32_t display_resize_width;
@@ -784,6 +784,7 @@ struct wd_net_state {
     struct wd_net_run_state run_state;
     bool                    client_connected;
     uint16_t                udp_payload_target;
+    uint8_t                 tile_transport;
 
     uint64_t link_rtt_ns;
     uint64_t link_jitter_ns;
@@ -1093,12 +1094,9 @@ struct wd_server {
     uint64_t                  last_stats_log_ns;
     struct wd_stats_log_state stats_log;
 
-    uint32_t* framebuffer_xrgb8888;
-    /* Compositor-thread scratch capture. CPU readback is published to the live
-     * framebuffer only after the complete capture and output commit succeed. */
-    uint32_t* framebuffer_readback_xrgb8888;
-    uint32_t* framebuffer_shadow_xrgb8888;
-    bool      framebuffer_shadow_valid;
+    /* Publish scratch readback to the live image only after capture and output commit succeed. */
+    struct wd_framebuffers frames;
+    bool                   framebuffer_shadow_valid;
     /* Compositor-thread capture metadata copied into the frame-worker mailbox.
      * False means the last rendered frame exists only in captured_frame
      * and must not satisfy a tile-recovery/full-refresh request. */

@@ -1,6 +1,5 @@
 #include "tile_present_queue.hpp"
 
-#include <algorithm>
 #include <iterator>
 
 namespace waydisplay {
@@ -15,28 +14,33 @@ ClientTilePresentPushResult ClientTilePresentQueue::push(ClientTileUpload&& uplo
      * that has not reached the renderer yet. Remove the old item and append the
      * replacement at the tail so its position still reflects completion order
      * relative to differently-sized overlapping rectangles. */
-    for (auto it = uploads_.rbegin(); it != uploads_.rend(); ++it)
+    const uint32_t origin = (static_cast<uint32_t>(upload.rect.y) << 16) | upload.rect.x;
+    const size_t bucket = (origin * 2654435769u) >> (32u - origin_bits);
+    if (origins_[bucket])
     {
-        if (it->rect.x == upload.rect.x && it->rect.y == upload.rect.y && it->rect.w == upload.rect.w && it->rect.h == upload.rect.h &&
-            it->ownership_epoch == upload.ownership_epoch)
+        for (auto it = uploads_.rbegin(); it != uploads_.rend(); ++it)
         {
-            if (upload.generation < it->generation)
+            if (it->rect.x == upload.rect.x && it->rect.y == upload.rect.y && it->rect.w == upload.rect.w && it->rect.h == upload.rect.h &&
+                it->ownership_epoch == upload.ownership_epoch)
             {
-                return ClientTilePresentPushResult::Superseded;
-            }
+                if (upload.generation < it->generation)
+                {
+                    return ClientTilePresentPushResult::Superseded;
+                }
 
-            const size_t old_size = it->byte_size();
-            if (bytes_ - old_size > max_bytes_ - upload.byte_size())
-            {
-                return ClientTilePresentPushResult::Rejected;
-            }
+                const size_t old_size = it->byte_size();
+                if (bytes_ - old_size > max_bytes_ - upload.byte_size())
+                {
+                    return ClientTilePresentPushResult::Rejected;
+                }
 
-            auto erase_it = std::next(it).base();
-            bytes_ -= old_size;
-            uploads_.erase(erase_it);
-            bytes_ += upload.byte_size();
-            uploads_.push_back(std::move(upload));
-            return ClientTilePresentPushResult::Queued;
+                auto erase_it = std::next(it).base();
+                bytes_ -= old_size;
+                uploads_.erase(erase_it);
+                bytes_ += upload.byte_size();
+                uploads_.push_back(std::move(upload));
+                return ClientTilePresentPushResult::Queued;
+            }
         }
     }
 
@@ -45,6 +49,7 @@ ClientTilePresentPushResult ClientTilePresentQueue::push(ClientTileUpload&& uplo
         return ClientTilePresentPushResult::Rejected;
     }
 
+    origins_.set(bucket);
     bytes_ += upload.byte_size();
     uploads_.push_back(std::move(upload));
     return ClientTilePresentPushResult::Queued;
@@ -52,17 +57,14 @@ ClientTilePresentPushResult ClientTilePresentQueue::push(ClientTileUpload&& uplo
 
 void ClientTilePresentQueue::drain(std::vector<ClientTileUpload>& out) {
     out.clear();
-    out.reserve(uploads_.size());
-    while (!uploads_.empty())
-    {
-        out.push_back(std::move(uploads_.front()));
-        uploads_.pop_front();
-    }
+    out.swap(uploads_);
+    origins_.reset();
     bytes_ = 0;
 }
 
 void ClientTilePresentQueue::clear() {
     uploads_.clear();
+    origins_.reset();
     bytes_ = 0;
 }
 

@@ -33,7 +33,7 @@ sudo dnf install ./out/rhel9/RPMS/x86_64/waydisplay-[0-9]*.rpm
 sysctl kernel.io_uring_disabled
 ```
 
-Run `waydisplay-server` on the server. Then run `waydisplay-client 192.168.1.50`, replacing the address with your server’s IPv4 address. [Network setup](../../docs/deployment.md)
+Run `waydisplay-server` on the server. Then run `waydisplay-client 192.168.1.50`, replacing the address with your server’s IPv4 address. The server listens on TCP 5000 and sends tiles from UDP 5000. The viewer prefers UDP and can switch to TCP during setup. See [network setup](../../docs/deployment.md) for firewall rules and port overrides.
 
 ## For package maintainers
 

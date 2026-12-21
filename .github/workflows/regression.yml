@@ -1,0 +1,33 @@
+name: Arch regression and performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Measured seconds per case (twelve cases, 10 to 300 seconds each)
+        required: true
+        type: number
+        default: 25
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Arch package and run regression suite
+        env:
+          CASE_SECONDS: ${{ inputs.seconds }}
+          RESULTS_DIR: out/regression/manual
+        run: bash tests/regression/run.sh --seconds "$CASE_SECONDS"
+      - name: Upload report and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: waydisplay-regression-${{ github.sha }}-${{ github.run_attempt }}
+          path: out/regression/manual/
+          if-no-files-found: warn
+          retention-days: 14

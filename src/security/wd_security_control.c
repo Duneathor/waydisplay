@@ -27,6 +27,7 @@ struct wd_security_control {
     uint32_t                          peer;
     uint16_t                          frame_type;
     int                               hello, config, pause_negotiation_read;
+    uint8_t                           tile_request;
     struct wd_server_config_payload   tile_config;
     uint64_t                          applied_config_epoch, tile_content_epoch;
     uint16_t                          client_port;
@@ -243,9 +244,10 @@ void wd_security_control_pause_negotiation_read(struct wd_security_control* c) {
 }
 int wd_security_control_mark_active(struct wd_security_control* c, uint64_t now) {
     if (!c || c->state != WD_SECURITY_CONTROL_NEGOTIATING || !c->hello || !c->config || c->frame ||
-        wd_tcp_reader_has_partial_frame(&c->reader) || !c->paths[0].confirmed ||
-        c->tile_config.server_udp_port != c->paths[0].server_port ||
-        c->tile_config.udp_payload_target > wd_security_probe_selected_payload(c) || (c->probes[0].started && !c->probes[0].reported) ||
+        wd_tcp_reader_has_partial_frame(&c->reader) ||
+        (c->tile_config.tile_transport != WD_TILE_TCP &&
+         (!c->paths[0].confirmed || c->tile_config.server_udp_port != c->paths[0].server_port ||
+          c->tile_config.udp_payload_target > wd_security_probe_selected_payload(c))) || (c->probes[0].started && !c->probes[0].reported) ||
         (c->probes[1].started && !c->probes[1].reported) ||
         (c->paths[1].server_port && !c->paths[1].retired && !c->paths[1].confirmed && now / WD_NSEC_PER_MSEC < c->paths[1].deadline_ms))
         return -EACCES;
@@ -281,13 +283,14 @@ static int tile_config_valid(const struct wd_server_config_payload* cfg) {
            cfg->total_tiles == wd_total_tiles_for_size_with_tile(cfg->width, cfg->height, cfg->tile_width, cfg->tile_height) &&
            cfg->pixel_format == WD_PIXEL_FORMAT_XRGB8888 && cfg->compression_mode == WD_COMPRESSION_ZSTD && cfg->zstd_level &&
            cfg->zstd_level <= 22u && cfg->udp_payload_target >= WD_MIN_PROBED_UDP_PAYLOAD &&
-           cfg->udp_payload_target <= WD_SECURITY_UDP_TILE_PAYLOAD_MAX;
+           (cfg->tile_transport == WD_TILE_TCP ? cfg->udp_payload_target == WD_TCP_TILE_PAYLOAD_MAX :
+            cfg->udp_payload_target <= WD_SECURITY_UDP_TILE_PAYLOAD_MAX);
 }
 const struct wd_server_config_payload* wd_security_control_negotiated_config(const struct wd_security_control* c) {
     return application(c) && c->config ? &c->tile_config : NULL;
 }
 const struct wd_server_config_payload* wd_security_control_tile_config(const struct wd_security_control* c) {
-    if (!c || c->state != WD_SECURITY_CONTROL_ACTIVE || !c->config || !c->paths[0].confirmed || c->frame_type == WD_MSG_SERVER_CONFIG ||
+    if (!c || c->state != WD_SECURITY_CONTROL_ACTIVE || !c->config || c->tile_config.tile_transport == WD_TILE_TCP || !c->paths[0].confirmed || c->frame_type == WD_MSG_SERVER_CONFIG ||
         c->applied_config_epoch != c->tile_config.config_epoch || c->tile_config.server_udp_port != c->paths[0].server_port ||
         c->tile_config.udp_payload_target > wd_security_probe_selected_payload(c))
         return NULL;
@@ -311,10 +314,16 @@ static int tile_control_check(const struct wd_security_control* c, uint16_t type
         if (size != sizeof(cfg))
             return -EPROTO;
         memcpy(&cfg, payload, sizeof(cfg));
-        if (!tile_config_valid(&cfg) || (c->paths[0].server_port && cfg.server_udp_port != c->paths[0].server_port))
+        if (!tile_config_valid(&cfg) || !wd_tile_transport_matches(c->tile_request, cfg.tile_transport) ||
+            (c->config && cfg.tile_transport != c->tile_config.tile_transport) || (c->paths[0].server_port && cfg.server_udp_port != c->paths[0].server_port))
             return -EPROTO;
         if (c->config && (cfg.session_id != c->tile_config.session_id || cfg.connection_token != c->tile_config.connection_token ||
                           cfg.config_epoch <= c->tile_config.config_epoch || cfg.content_epoch < c->tile_config.content_epoch))
+            return -EPROTO;
+    }
+    else if (type == WD_MSG_TCP_TILE)
+    {
+        if (!c->config || c->tile_config.tile_transport != WD_TILE_TCP || !wd_tcp_tile_valid(payload, size))
             return -EPROTO;
     }
     else if (type == WD_MSG_TILE_REPAIR_REQUEST)
@@ -348,6 +357,7 @@ static void note_frame(struct wd_security_control* c, uint16_t type, const void*
         struct wd_client_hello_payload hello;
         memcpy(&hello, payload, sizeof(hello));
         c->hello       = 1;
+        c->tile_request = hello.tile_transport;
         c->client_port = hello.client_udp_port;
     }
     if (type == WD_MSG_SERVER_CONFIG)

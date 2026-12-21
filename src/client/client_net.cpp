@@ -20,6 +20,7 @@ extern "C" {
 }
 #endif
 #include "content_order.hpp"
+#include "repair_policy.hpp"
 #include "selection_sync.hpp"
 #include "video_decode_queue_policy.h"
 #include "video_decoder.hpp"
@@ -133,7 +134,7 @@ const char* video_codec_name(uint32_t codec) {
         return "h265";
     case WD_VIDEO_CODEC_AV1:
         return "av1";
-    case WD_VIDEO_CODEC_H264 | WD_VIDEO_CODEC_H265:
+    case WD_VIDEO_CODEC_MASK:
         return "auto";
     default:
         return "none";
@@ -541,16 +542,19 @@ bool handle_link_probe_ping(ClientState& state, const uint8_t* payload, uint32_t
 
 wd_client_hello_payload build_client_hello(ClientState& state) {
     wd_client_hello_payload hello{};
+    hello.tile_transport          = state.stream_config.tile_transport;
     hello.client_udp_port         = state.client_udp_port;
     hello.requested_session_fps   = state.stream_config.requested_session_fps;
     hello.desired_width           = state.desired_width;
     hello.desired_height          = state.desired_height;
     hello.link_cap_kib_per_second = state.stream_config.link_cap_kib_per_second;
-    const uint32_t supported_video_codecs =
-        client_video_decoder_supported_codecs_for_mode(state.session.video_decoder, state.stream_config.video_decoder_mode);
+    const auto decoder_mode = state.stream_config.video_decoder_mode;
+    const auto decoder = wd_client_video_offer_enabled(state.stream_config.video_mode, decoder_mode)
+                             ? client_video_decoder_capabilities(state.session.video_decoder, decoder_mode)
+                             : wd_video_caps{};
     const uint32_t              requested_video_codecs = state.stream_config.video_codec_mask & WD_VIDEO_CODEC_MASK;
     const wd_client_video_offer video_offer            = wd_client_video_offer_decide(
-        state.stream_config.video_mode, state.stream_config.video_decoder_mode, supported_video_codecs, requested_video_codecs);
+        state.stream_config.video_mode, decoder_mode, decoder.codecs, requested_video_codecs);
     const bool video_decoder_available = (video_offer.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) != 0;
     const bool audio_available = !state.stream_config.disable_audio && state.session.audio_playback && client_audio_playback_available();
     hello.capabilities         = video_offer.capabilities;
@@ -563,6 +567,8 @@ wd_client_hello_payload build_client_hello(ClientState& state) {
         hello.audio_target_latency_ms = WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
     }
     hello.video_codecs                 = video_offer.codecs;
+    hello.video_hw_codecs              = static_cast<uint8_t>(video_offer.codecs & decoder.hardware);
+    hello.video_decode_cpus            = video_offer.codecs != hello.video_hw_codecs ? decoder.cpus : 0;
     hello.video_transport              = video_offer.transport;
     hello.video_mode                   = state.stream_config.video_mode;
     hello.video_min_dirty_percent      = state.stream_config.video_min_dirty_percent;
@@ -604,6 +610,8 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
         return false;
     }
 
+    state.session.tcp_tiles = state.config.tile_transport == WD_TILE_TCP;
+    WD_LOG_INFO("tile transport: selected=%s", state.session.tcp_tiles ? "tcp" : "udp");
     apply_link_timers_from_config(state, state.config);
     state.media_clock_id              = state.config.media_clock_id;
     state.media_clock_local_origin_ns = wd_now_ns();
@@ -622,7 +630,8 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
     state.audio_channels            = state.audio_stream_negotiated ? state.config.audio_channels : 0;
     state.audio_target_latency_ms   = state.audio_stream_negotiated ? state.config.audio_target_latency_ms : 0;
 
-    WD_LOG_INFO("UDP payload target: %u", state.config.udp_payload_target);
+    if (!state.session.tcp_tiles)
+        WD_LOG_INFO("UDP payload target: %u", state.config.udp_payload_target);
     WD_LOG_INFO("video stream negotiation: %s codec=%s transport=%s", state.video_stream_negotiated ? "enabled" : "unavailable",
                 state.video_stream_negotiated ? video_codec_name(state.video_codecs) : "none",
                 state.video_stream_negotiated ? "tcp" : "none");
@@ -693,7 +702,7 @@ bool receive_server_config(ClientState& state) {
 
         if (message_type == WD_MSG_MTU_PROBE_START)
         {
-            const bool ok = handle_mtu_probe_start(state, payload, payload_size);
+            const bool ok = hello.tile_transport != WD_TILE_TCP && handle_mtu_probe_start(state, payload, payload_size);
             wd_tcp_message_release(&message);
 
             if (!ok)
@@ -708,7 +717,7 @@ bool receive_server_config(ClientState& state) {
 
         if (message_type == WD_MSG_THROUGHPUT_PROBE_START)
         {
-            const bool ok = handle_throughput_probe_start(state, payload, payload_size);
+            const bool ok = hello.tile_transport != WD_TILE_TCP && handle_throughput_probe_start(state, payload, payload_size);
             wd_tcp_message_release(&message);
 
             if (!ok)
@@ -765,6 +774,10 @@ void ensure_retransmit_tracking_locked(ClientState& state, uint16_t total_tiles)
     {
         state.retx_queued_generation.assign(total_tiles, 0);
     }
+    if (state.retx_retry_shift.size() != total_tiles)
+    {
+        state.retx_retry_shift.assign(total_tiles, 0);
+    }
     if (state.retx_last_requested_generation.size() != total_tiles)
     {
         state.retx_last_requested_generation.assign(total_tiles, 0);
@@ -782,68 +795,35 @@ void ensure_retransmit_tracking_locked(ClientState& state, uint16_t total_tiles)
         state.retx_inflight_since_ns.assign(total_tiles, 0);
     }
 
-    bool reset_summary_pending = false;
-    if (state.retx_summary_pending_generation.size() != total_tiles)
+    if (state.retx_queue.tile_count() != total_tiles)
+    {
+        state.retx_queue = ClientRepairQueue(total_tiles);
+    }
+    if (state.retx_summary_pending_generation.size() != total_tiles || state.retx_summary_pending_since_ns.size() != total_tiles ||
+        state.retx_summary_due_queue.tile_count() != total_tiles)
     {
         state.retx_summary_pending_generation.assign(total_tiles, 0);
-        reset_summary_pending = true;
-    }
-    if (state.retx_summary_pending_since_ns.size() != total_tiles)
-    {
         state.retx_summary_pending_since_ns.assign(total_tiles, 0);
-        reset_summary_pending = true;
-    }
-    if (state.retx_summary_pending_position.size() != total_tiles)
-    {
-        state.retx_summary_pending_position.assign(total_tiles, UINT32_MAX);
-        reset_summary_pending = true;
-    }
-    if (reset_summary_pending)
-    {
-        state.retx_summary_pending_tiles.clear();
-        state.retx_summary_due_queue.clear();
-        state.retx_summary_pending_count = 0;
+        state.retx_summary_due_queue = ClientRepairQueue(total_tiles);
     }
 }
 
-void clear_summary_pending_locked(ClientState& state, uint16_t tile_id) {
-    if (tile_id >= state.retx_summary_pending_generation.size() || tile_id >= state.retx_summary_pending_since_ns.size() ||
-        tile_id >= state.retx_summary_pending_position.size())
+uint64_t repair_retry_ns_locked(const ClientState& state, uint16_t id, uint64_t generation) {
+    uint64_t retry_ns = 0;
+    if (state.retx_inflight_generation[id] >= generation && state.retx_inflight_since_ns[id] != 0)
     {
-        return;
+        const uint64_t grace = retransmit_inflight_grace_ns_locked(state);
+        retry_ns = std::min(state.retx_inflight_since_ns[id], UINT64_MAX - grace) + grace;
     }
-
-    (void)summary_pending_index_remove(state.retx_summary_pending_tiles, state.retx_summary_pending_position, tile_id);
-
-    state.retx_summary_pending_generation[tile_id] = 0;
-    state.retx_summary_pending_since_ns[tile_id]   = 0;
-    state.retx_summary_pending_count               = static_cast<uint32_t>(state.retx_summary_pending_tiles.size());
+    if (state.retx_last_requested_generation[id] >= generation && state.retx_last_request_ns[id] != 0)
+    {
+        const uint64_t interval = retransmit_request_interval_ns(state);
+        retry_ns = std::max(retry_ns, std::min(state.retx_last_request_ns[id], UINT64_MAX - interval) + interval);
+    }
+    return retry_ns;
 }
 
-void schedule_summary_pending_due_locked(ClientState& state, uint16_t tile_id, uint64_t generation, uint64_t due_ns) {
-    state.retx_summary_due_queue.push_back({tile_id, generation, due_ns});
-}
-
-void set_summary_pending_locked(ClientState& state, uint16_t tile_id, uint64_t generation, uint64_t now_ns) {
-    if (generation == 0 || tile_id >= state.retx_summary_pending_generation.size() ||
-        tile_id >= state.retx_summary_pending_since_ns.size() || tile_id >= state.retx_summary_pending_position.size() ||
-        state.retx_summary_pending_generation[tile_id] >= generation)
-    {
-        return;
-    }
-
-    if (!summary_pending_index_add(state.retx_summary_pending_tiles, state.retx_summary_pending_position, tile_id))
-    {
-        return;
-    }
-    state.retx_summary_pending_generation[tile_id] = generation;
-    state.retx_summary_pending_since_ns[tile_id]   = now_ns;
-    const uint64_t grace_ns                        = summary_retransmit_grace_ns(state);
-    schedule_summary_pending_due_locked(state, tile_id, generation, now_ns > UINT64_MAX - grace_ns ? UINT64_MAX : now_ns + grace_ns);
-    state.retx_summary_pending_count = static_cast<uint32_t>(state.retx_summary_pending_tiles.size());
-}
-
-bool client_repair_pressure_high_locked(const ClientState& state, uint16_t total_tiles) {
+bool client_repair_pressure_high_locked(const ClientState& state, uint16_t total_tiles, size_t promoting = 0) {
     if (total_tiles == 0)
     {
         return false;
@@ -851,7 +831,7 @@ bool client_repair_pressure_high_locked(const ClientState& state, uint16_t total
 
     const uint64_t pressure_tiles =
         std::max<uint64_t>(WD_CLIENT_REPAIR_PRESSURE_MAX_QUEUE_TILES, (uint64_t)total_tiles * WD_CLIENT_REPAIR_PRESSURE_PERCENT / 100ull);
-    return state.retx_queue.size() >= pressure_tiles || state.retx_summary_pending_count >= pressure_tiles;
+    return state.retx_queue.size() >= pressure_tiles || state.retx_summary_due_queue.size() + promoting >= pressure_tiles;
 }
 
 size_t limit_repair_candidates_under_pressure_locked(const ClientState& state, uint16_t total_tiles,
@@ -884,18 +864,7 @@ bool queue_retransmit_tile_locked(ClientState& state, uint16_t tile_id, uint64_t
         return false;
     }
 
-    ensure_retransmit_tracking_locked(state, total_tiles);
-
-    if (state.retx_queued_generation[tile_id] == 0)
-    {
-        state.retx_queue.push_back(tile_id);
-    }
-
-    if (state.retx_queued_generation[tile_id] < generation)
-    {
-        state.retx_queued_generation[tile_id] = generation;
-    }
-
+    client_queue_repair_locked(state, tile_id, generation);
     return true;
 }
 
@@ -954,9 +923,10 @@ void queue_retransmits_from_summary(ClientState& state, const uint8_t* payload, 
     }
 
     {
-        std::scoped_lock generation_retx_lock(state.generation_mutex, state.retx_mutex);
+        std::scoped_lock generation_retx_lock(state.config_mutex, state.generation_mutex, state.retx_mutex);
 
-        if (total_tiles == 0 || state.received_generation.size() != total_tiles)
+        if (total_tiles == 0 || state.received_generation.size() != total_tiles || state.retx_content_epoch != summary.content_epoch ||
+            state.config.connection_token != summary.connection_token || state.config.session_id != summary.session_id)
         {
             return;
         }
@@ -965,39 +935,21 @@ void queue_retransmits_from_summary(ClientState& state, const uint8_t* payload, 
 
         uint64_t                            newly_deferred_from_summary = 0;
         std::vector<SummaryRepairCandidate> candidates;
-        candidates.reserve(summary.tile_count);
         uint64_t min_candidate_age_ns = UINT64_MAX;
 
         for (uint16_t i = 0; i < summary.tile_count; ++i)
         {
             const wd_tile_generation_entry& entry = entries[i];
 
-            if (entry.tile_generation <= state.received_generation[entry.tile_id])
+            if (entry.tile_generation < state.retx_summary_pending_generation[entry.tile_id])
             {
-                clear_summary_pending_locked(state, entry.tile_id);
                 continue;
             }
-
-            if (state.retx_inflight_generation[entry.tile_id] >= entry.tile_generation &&
-                state.retx_inflight_since_ns[entry.tile_id] != 0 &&
-                now_ns - state.retx_inflight_since_ns[entry.tile_id] < retransmit_inflight_grace_ns_locked(state))
+            if (entry.tile_generation <= state.received_generation[entry.tile_id]) [[likely]]
             {
-                if (state.retx_summary_pending_generation[entry.tile_id] < entry.tile_generation)
+                if (state.retx_summary_pending_generation[entry.tile_id] != 0) [[unlikely]]
                 {
-                    set_summary_pending_locked(state, entry.tile_id, entry.tile_generation, now_ns);
-                    newly_deferred_from_summary++;
-                }
-                continue;
-            }
-
-            if (state.retx_last_requested_generation[entry.tile_id] >= entry.tile_generation &&
-                state.retx_last_request_ns[entry.tile_id] != 0 &&
-                now_ns - state.retx_last_request_ns[entry.tile_id] < retransmit_request_interval_ns(state))
-            {
-                if (state.retx_summary_pending_generation[entry.tile_id] < entry.tile_generation)
-                {
-                    set_summary_pending_locked(state, entry.tile_id, entry.tile_generation, now_ns);
-                    newly_deferred_from_summary++;
+                    client_clear_summary_hint_locked(state, entry.tile_id);
                 }
                 continue;
             }
@@ -1011,13 +963,17 @@ void queue_retransmits_from_summary(ClientState& state, const uint8_t* payload, 
              */
             if (state.retx_summary_pending_generation[entry.tile_id] < entry.tile_generation)
             {
-                set_summary_pending_locked(state, entry.tile_id, entry.tile_generation, now_ns);
-                newly_deferred_from_summary++;
+                client_note_summary_gap_locked(state, entry.tile_id, entry.tile_generation, now_ns, summary_retransmit_grace_ns(state));
+                if (state.retx_summary_pending_generation[entry.tile_id] != 0)
+                {
+                    newly_deferred_from_summary++;
+                }
                 continue;
             }
 
             const uint64_t pending_since_ns = state.retx_summary_pending_since_ns[entry.tile_id];
-            if (pending_since_ns != 0 && now_ns - pending_since_ns < summary_retransmit_grace_ns(state))
+            if ((pending_since_ns != 0 && (now_ns < pending_since_ns || now_ns - pending_since_ns < summary_retransmit_grace_ns(state))) ||
+                repair_retry_ns_locked(state, entry.tile_id, entry.tile_generation) > now_ns)
             {
                 continue;
             }
@@ -1061,7 +1017,6 @@ void queue_retransmits_from_summary(ClientState& state, const uint8_t* payload, 
                     summary_to_retx_local_sum_ns += now_ns - candidate.pending_since_ns;
                     summary_to_retx_local_samples++;
                 }
-                clear_summary_pending_locked(state, candidate.tile_id);
                 newly_queued_from_summary++;
             }
         }
@@ -1088,7 +1043,7 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
     }
 
     ensure_retransmit_tracking_locked(state, total_tiles);
-    if (state.retx_summary_pending_count == 0 || state.retx_summary_due_queue.empty())
+    if (state.retx_summary_due_queue.empty()) [[likely]]
     {
         return;
     }
@@ -1099,55 +1054,36 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
     uint64_t                            min_candidate_age_ns = UINT64_MAX;
     uint64_t                            scanned              = 0;
 
-    while (!state.retx_summary_due_queue.empty() && state.retx_summary_due_queue.front().due_ns <= now_ns)
+    while (!state.retx_summary_due_queue.empty() && state.retx_summary_due_queue.next_ns() <= now_ns)
     {
-        const ClientSummaryRepairDue due = state.retx_summary_due_queue.front();
-        state.retx_summary_due_queue.pop_front();
+        const uint16_t id         = state.retx_summary_due_queue.front();
+        const uint64_t generation = state.retx_summary_pending_generation[id];
+        state.retx_summary_due_queue.remove(id);
         scanned++;
 
-        if (due.tile_id >= total_tiles || state.retx_summary_pending_generation[due.tile_id] != due.generation)
-        {
-            continue;
-        }
-
-        const uint64_t since_ns = state.retx_summary_pending_since_ns[due.tile_id];
+        const uint64_t since_ns = state.retx_summary_pending_since_ns[id];
         if (since_ns == 0)
         {
             continue;
         }
 
-        if (state.received_generation[due.tile_id] >= due.generation)
+        if (state.received_generation[id] >= generation)
         {
-            clear_summary_pending_locked(state, due.tile_id);
+            client_clear_summary_hint_locked(state, id);
             state.stats.summary_retx_tiles_stale_dropped.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
 
-        uint64_t retry_due_ns = 0;
-        if (state.retx_inflight_generation[due.tile_id] >= due.generation && state.retx_inflight_since_ns[due.tile_id] != 0)
-        {
-            const uint64_t grace_ns = retransmit_inflight_grace_ns_locked(state);
-            retry_due_ns            = state.retx_inflight_since_ns[due.tile_id] > UINT64_MAX - grace_ns
-                                          ? UINT64_MAX
-                                          : state.retx_inflight_since_ns[due.tile_id] + grace_ns;
-        }
-        if (state.retx_last_requested_generation[due.tile_id] >= due.generation && state.retx_last_request_ns[due.tile_id] != 0)
-        {
-            const uint64_t request_interval_ns = retransmit_request_interval_ns(state);
-            const uint64_t request_due_ns      = state.retx_last_request_ns[due.tile_id] > UINT64_MAX - request_interval_ns
-                                                     ? UINT64_MAX
-                                                     : state.retx_last_request_ns[due.tile_id] + request_interval_ns;
-            retry_due_ns                       = std::max(retry_due_ns, request_due_ns);
-        }
+        const uint64_t retry_due_ns = repair_retry_ns_locked(state, id, generation);
         if (retry_due_ns > now_ns)
         {
-            schedule_summary_pending_due_locked(state, due.tile_id, due.generation, retry_due_ns);
+            state.retx_summary_due_queue.schedule(id, retry_due_ns);
             continue;
         }
 
         const uint64_t candidate_age_ns = now_ns >= since_ns ? now_ns - since_ns : 0;
         min_candidate_age_ns            = std::min(min_candidate_age_ns, candidate_age_ns);
-        candidates.push_back({due.tile_id, due.generation, since_ns});
+        candidates.push_back({id, generation, since_ns});
     }
 
     state.stats.summary_promote_scanned.fetch_add(scanned, std::memory_order_relaxed);
@@ -1158,7 +1094,8 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
 
     state.stats.summary_promote_candidates.fetch_add(candidates.size(), std::memory_order_relaxed);
 
-    if (client_repair_pressure_high_locked(state, total_tiles) && candidates.size() > WD_CLIENT_REPAIR_PRESSURE_MAX_QUEUE_TILES)
+    if (candidates.size() > WD_CLIENT_REPAIR_PRESSURE_MAX_QUEUE_TILES &&
+        client_repair_pressure_high_locked(state, total_tiles, candidates.size()))
     {
         std::sort(candidates.begin(), candidates.end(), [](const SummaryRepairCandidate& a, const SummaryRepairCandidate& b) {
             if (a.pending_since_ns != b.pending_since_ns)
@@ -1170,8 +1107,7 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
         const size_t keep = WD_CLIENT_REPAIR_PRESSURE_MAX_QUEUE_TILES;
         for (size_t i = keep; i < candidates.size(); ++i)
         {
-            schedule_summary_pending_due_locked(state, candidates[i].tile_id, candidates[i].generation,
-                                                now_ns + WD_NET_CLIENT_REPAIR_RETRY_MIN_NS);
+            state.retx_summary_due_queue.schedule(candidates[i].tile_id, now_ns + WD_NET_CLIENT_REPAIR_RETRY_MIN_NS);
         }
         state.stats.summary_retx_pressure_dropped.fetch_add(candidates.size() - keep, std::memory_order_relaxed);
         candidates.resize(keep);
@@ -1182,7 +1118,7 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
         const uint64_t retry_ns = std::max<uint64_t>(now_ns + WD_NET_CLIENT_REPAIR_RETRY_MIN_NS, state.summary_large_repair_not_before_ns);
         for (const SummaryRepairCandidate& candidate : candidates)
         {
-            schedule_summary_pending_due_locked(state, candidate.tile_id, candidate.generation, retry_ns);
+            state.retx_summary_due_queue.schedule(candidate.tile_id, retry_ns);
         }
         return;
     }
@@ -1200,7 +1136,6 @@ void promote_deferred_summary_retransmits_locked(ClientState& state) {
                 summary_to_retx_local_sum_ns += now_ns - candidate.pending_since_ns;
                 summary_to_retx_local_samples++;
             }
-            clear_summary_pending_locked(state, candidate.tile_id);
             newly_queued++;
         }
     }
@@ -1334,6 +1269,11 @@ void store_server_config_update(ClientState& state, const uint8_t* payload, uint
         return;
     }
 
+    if ((config.tile_transport == WD_TILE_TCP) != state.session.tcp_tiles)
+    {
+        WD_LOG_ERROR("ignoring transport change during session");
+        return;
+    }
     bool reset_video = false;
     {
         std::lock_guard<std::mutex> lock(state.config_mutex);
@@ -2529,6 +2469,7 @@ void client_network_reader_main(ClientState* state) {
     }
 
     WD_LOG_INFO("client network reader exiting: reason=%s", session_exit_reason);
+    state->session.tile_receiver = nullptr;
     client_receive_state_destroy(udp_state);
     wd_tcp_reader_destroy(&control_reader);
     wd_tcp_reader_destroy(&selection_reader);
@@ -2557,6 +2498,8 @@ bool client_apply_negotiated_config(ClientState& state, const wd_client_hello_pa
 }
 
 bool client_dispatch_established_control(ClientState& state, const wd_tcp_message& message) {
+    if (message.message_type == WD_MSG_TCP_TILE)
+        return client_receive_tcp_tile(state, message.payload, message.payload_size);
     if (message.message_type == WD_MSG_TILE_GENERATION_SUMMARY)
     {
         queue_retransmits_from_summary(state, message.payload, message.payload_size);
@@ -2865,9 +2808,12 @@ bool client_connect_secure(ClientState& state) {
     auto        hello = build_client_hello(state);
     sockaddr_in local{};
     socklen_t   length = sizeof(local);
-    if (getsockname(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&local), &length))
-        return false;
-    hello.client_udp_port = ntohs(local.sin_port);
+    if (hello.tile_transport != WD_TILE_TCP)
+    {
+        if (getsockname(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&local), &length))
+            return false;
+        hello.client_udp_port = ntohs(local.sin_port);
+    }
     if (wd_secure_control_negotiation_init(&s.negotiation, s.registry, s.control) ||
         wd_secure_control_negotiation_hello(&s.negotiation, &hello))
         return false;
@@ -2883,7 +2829,7 @@ bool client_connect_secure(ClientState& state) {
         auto* control = secure_control(s);
         if (!control)
             return false;
-        if (!s.config_received && !secure_client_probes(state, now))
+        if (!s.config_received && hello.tile_transport != WD_TILE_TCP && !secure_client_probes(state, now))
             return false;
         if (s.config_received && !started_aux)
         {
@@ -2930,7 +2876,7 @@ bool client_connect_secure(ClientState& state) {
             if (progress > 0)
                 rc = 2;
         }
-        if (ready && wd_security_path_ready(secure_path(s, 0)))
+        if (ready && (state.session.tcp_tiles || wd_security_path_ready(secure_path(s, 0))))
             return finish_secure_activation(state, now);
         if (poll(pfds, count, rc == 2 ? 0 : WD_SECURITY_RUNTIME_POLL_MS) < 0 && errno != EINTR)
             return false;
@@ -3007,10 +2953,16 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
     WD_LOG_INFO("audio playback: requested=%s backend=%s available=%s", state.stream_config.disable_audio ? "no" : "yes",
                 client_audio_playback_backend_name(), state.session.audio_playback ? "yes" : "no");
 
-    if (!open_udp_socket(state))
+    state.session.tcp_tiles = false;
+    if (stream_config.tile_transport != WD_TILE_TCP && !open_udp_socket(state, !stream_config.client_udp_port_explicit))
     {
-        client_disconnect(state);
-        return false;
+        if (stream_config.tile_transport == WD_TILE_UDP)
+        {
+            client_disconnect(state);
+            return false;
+        }
+        WD_LOG_WARN("UDP socket unavailable, requesting TCP tiles");
+        state.stream_config.tile_transport = WD_TILE_TCP;
     }
 
     if (stream_config.security_policy == WD_SECURITY_POLICY_REQUIRED)
@@ -3052,7 +3004,7 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
             client_disconnect(state);
             return false;
         }
-        if (!connect_udp_socket_to_server(state, state.config))
+        if (!state.session.tcp_tiles && !connect_udp_socket_to_server(state, state.config))
         {
             client_disconnect(state);
             return false;
@@ -3111,34 +3063,35 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
 
     {
         std::lock_guard<std::mutex> retx_lock(state.retx_mutex);
-        state.retx_queue.clear();
+        state.retx_queue = ClientRepairQueue(state.config.total_tiles);
         state.retx_queued_generation.assign(state.tile_count(), 0);
+        state.retx_retry_shift.assign(state.tile_count(), 0);
         state.retx_last_requested_generation.assign(state.tile_count(), 0);
         state.retx_last_request_ns.assign(state.tile_count(), 0);
         state.retx_inflight_generation.assign(state.tile_count(), 0);
         state.retx_inflight_since_ns.assign(state.tile_count(), 0);
         state.retx_summary_pending_generation.assign(state.tile_count(), 0);
         state.retx_summary_pending_since_ns.assign(state.tile_count(), 0);
-        state.retx_summary_pending_tiles.clear();
-        state.retx_summary_pending_position.assign(state.tile_count(), UINT32_MAX);
-        state.retx_summary_due_queue.clear();
-        state.retx_summary_pending_count         = 0;
+        state.retx_summary_due_queue             = ClientRepairQueue(state.config.total_tiles);
         state.next_summary_promote_ns            = 0;
         state.summary_large_repair_not_before_ns = 0;
         state.summary_repair_loss_signal_until_ns.store(0, std::memory_order_relaxed);
     }
 
-    state.udp_recv_buffer.assign(WD_UDP_TILE_HEADER_MAX_SIZE + state.config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
-    if (state.session.secure)
-        state.session.udp_receiver =
-            client_async_udp_receiver_create_from(state.session.transport.udp_fd, WD_CLIENT_UDP_RX_RING_ENTRIES,
-                                                  client_async_udp_packet_bytes(state.config) + WD_SECURITY_UDP_OVERHEAD_BYTES);
-    else
-        state.session.udp_receiver = create_client_udp_receiver(state, state.config);
-    if (!state.session.udp_receiver || !client_async_udp_receiver_ready(state.session.udp_receiver))
+    if (!state.session.tcp_tiles)
     {
-        client_disconnect(state);
-        return false;
+        state.udp_recv_buffer.assign(WD_UDP_TILE_HEADER_MAX_SIZE + state.config.udp_payload_target + WD_CLIENT_UDP_RECV_SLACK_BYTES, 0);
+        if (state.session.secure)
+            state.session.udp_receiver =
+                client_async_udp_receiver_create_from(state.session.transport.udp_fd, WD_CLIENT_UDP_RX_RING_ENTRIES,
+                                                      client_async_udp_packet_bytes(state.config) + WD_SECURITY_UDP_OVERHEAD_BYTES);
+        else
+            state.session.udp_receiver = create_client_udp_receiver(state, state.config);
+        if (!state.session.udp_receiver || !client_async_udp_receiver_ready(state.session.udp_receiver))
+        {
+            client_disconnect(state);
+            return false;
+        }
     }
 
     wd_client_session_mark_connected(&state.session.transport);
@@ -3365,6 +3318,8 @@ void client_reap_async_udp_receives(ClientState& state) {
 }
 
 bool client_reconfigure_udp_transport_locked(ClientState& state, const wd_server_config_payload& config) {
+    if (state.session.tcp_tiles || config.tile_transport == WD_TILE_TCP)
+        return state.session.tcp_tiles && config.tile_transport == WD_TILE_TCP;
     if (state.session.secure)
     {
         // The authenticated path owns the same UDP endpoint through resize.
@@ -3635,6 +3590,7 @@ void client_secure_network_reader(ClientState* state) {
     }
     if (selection_connect_fd >= 0)
         close(selection_connect_fd);
+    app.session.tile_receiver = nullptr;
     client_receive_state_destroy(udp);
     request_client_media_workers_stop(app);
     app.session.running.store(false, std::memory_order_release);
@@ -3645,7 +3601,7 @@ void client_secure_network_reader(ClientState* state) {
 
 bool client_start_network_worker(ClientState& state) {
     if (state.session.transport.phase != WD_CLIENT_SESSION_CONNECTED || !client_tcp_channel_available(state, ClientTcpChannel::Control) ||
-        !state.session.udp_receiver || state.session.network_thread.joinable())
+        (!state.session.tcp_tiles && !state.session.udp_receiver) || state.session.network_thread.joinable())
     {
         return false;
     }
@@ -3674,7 +3630,7 @@ bool client_start_network_worker(ClientState& state) {
 }
 
 bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool pressed) {
-    if (!client_tcp_channel_available(state, ClientTcpChannel::Input) || evdev_key_code == 0)
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Input) || evdev_key_code == 0) [[unlikely]]
     {
         return false;
     }
@@ -3692,7 +3648,7 @@ bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool 
     if (state.stream_config.performance_trace)
         wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d", static_cast<unsigned long long>(event.input_sequence),
                       static_cast<unsigned long long>(event.client_timestamp_ns), ok ? 1 : 0);
-    if (ok)
+    if (ok) [[likely]]
     {
         state.stats.tcp_keyboard_tx.fetch_add(1, std::memory_order_relaxed);
         state.stats.tcp_input_events_tx.fetch_add(1, std::memory_order_relaxed);
@@ -3700,8 +3656,7 @@ bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool 
         remember_input_timestamp(state, event.input_sequence, event.client_timestamp_ns);
         state.stats.latest_input_event_timestamp_ns.store(event.client_timestamp_ns, std::memory_order_relaxed);
     }
-
-    if (!ok)
+    else
     {
         state.session.running.store(false, std::memory_order_release);
     }
@@ -3716,7 +3671,7 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
     }
     outbound.input_sequence = next_input_sequence(state);
 
-    if (!client_tcp_channel_available(state, ClientTcpChannel::Input))
+    if (!client_tcp_channel_available(state, ClientTcpChannel::Input)) [[unlikely]]
     {
         return false;
     }
@@ -3726,7 +3681,7 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
     if (state.stream_config.performance_trace)
         wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d", static_cast<unsigned long long>(outbound.input_sequence),
                       static_cast<unsigned long long>(outbound.client_timestamp_ns), ok ? 1 : 0);
-    if (ok)
+    if (ok) [[likely]]
     {
         state.stats.tcp_pointer_tx.fetch_add(1, std::memory_order_relaxed);
         state.stats.tcp_input_events_tx.fetch_add(1, std::memory_order_relaxed);
@@ -3738,8 +3693,7 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
             state.stats.latest_input_event_timestamp_ns.store(outbound.client_timestamp_ns, std::memory_order_relaxed);
         }
     }
-
-    if (!ok)
+    else
     {
         state.session.running.store(false, std::memory_order_release);
     }
@@ -3947,66 +3901,51 @@ bool client_flush_retransmit_requests(ClientState& state) {
         return false;
     }
 
-    std::vector<wd_tile_repair_entry> entries;
-    entries.reserve(MAX_RETRANSMIT_ENTRIES_PER_MESSAGE);
-
-    uint8_t  session_id       = 0;
-    uint64_t connection_token = 0;
-
+    std::vector<wd_tile_repair_entry>     entries;
+    wd_tile_repair_request_payload_header header{};
     {
         std::scoped_lock config_generation_retx_lock(state.config_mutex, state.generation_mutex, state.retx_mutex);
-
-        session_id       = state.config.session_id;
-        connection_token = state.config.connection_token;
-
-        const uint64_t now_ns = wd_now_ns();
-
-        const size_t max_entries_this_flush = MAX_RETRANSMIT_ENTRIES_PER_MESSAGE;
-
-        ensure_retransmit_tracking_locked(state, state.config.total_tiles);
-
-        size_t pending_to_scan = state.retx_queue.size();
-        while (!state.retx_queue.empty() && pending_to_scan > 0 && entries.size() < max_entries_this_flush)
+        if (state.retx_queue.empty()) [[likely]]
         {
-            pending_to_scan--;
-            const uint16_t tile_id = state.retx_queue.front();
-            state.retx_queue.pop_front();
-
-            if (tile_id >= state.config.total_tiles || tile_id >= state.retx_queued_generation.size())
+            return true;
+        }
+        const uint64_t now_ns = wd_now_ns();
+        if (state.retx_queue.next_ns() > now_ns)
+        {
+            return true;
+        }
+        header.session_id       = state.config.session_id;
+        header.connection_token = state.config.connection_token;
+        header.content_epoch    = state.retx_content_epoch;
+        ensure_retransmit_tracking_locked(state, state.config.total_tiles);
+        entries.reserve(std::min(state.retx_queue.size(), MAX_RETRANSMIT_ENTRIES_PER_MESSAGE));
+        while (!state.retx_queue.empty() && state.retx_queue.next_ns() <= now_ns && entries.size() < MAX_RETRANSMIT_ENTRIES_PER_MESSAGE)
+        {
+            const uint16_t tile_id           = state.retx_queue.front();
+            const uint64_t target_generation = state.retx_queued_generation[tile_id];
+            if (target_generation == 0) [[unlikely]]
             {
+                state.retx_queue.remove(tile_id);
                 continue;
             }
-
-            const uint64_t target_generation      = state.retx_queued_generation[tile_id];
-            state.retx_queued_generation[tile_id] = 0;
-
-            if (target_generation == 0)
-            {
-                continue;
-            }
-
-            /* Tile already arrived while this request was queued. */
             if (state.received_generation[tile_id] >= target_generation)
             {
+                // Already queued for display. Keep tracking until SDL commits
+                // the generation, without sending duplicates during a stall.
+                state.retx_queue.schedule(tile_id, client_repair_deadline(now_ns, retransmit_request_interval_ns(state)));
                 continue;
             }
 
-            if (state.retx_inflight_generation[tile_id] >= target_generation && state.retx_inflight_since_ns[tile_id] != 0 &&
-                now_ns - state.retx_inflight_since_ns[tile_id] < retransmit_inflight_grace_ns_locked(state))
+            const uint64_t retry_ns = repair_retry_ns_locked(state, tile_id, target_generation);
+            if (retry_ns > now_ns)
             {
-                state.retx_queued_generation[tile_id] = target_generation;
-                state.retx_queue.push_back(tile_id);
+                state.retx_queue.schedule(tile_id, retry_ns);
                 continue;
             }
 
-            if (state.retx_last_requested_generation[tile_id] >= target_generation && state.retx_last_request_ns[tile_id] != 0 &&
-                now_ns - state.retx_last_request_ns[tile_id] < retransmit_request_interval_ns(state))
-            {
-                state.retx_queued_generation[tile_id] = target_generation;
-                state.retx_queue.push_back(tile_id);
-                continue;
-            }
-
+            // Keep the deadline independent of future summaries. A failed
+            // control send terminates this session and resets its repair state.
+            client_arm_repair_retry_locked(state, tile_id, now_ns, retransmit_request_interval_ns(state));
             state.retx_last_requested_generation[tile_id] = target_generation;
             state.retx_last_request_ns[tile_id]           = now_ns;
 
@@ -4022,13 +3961,6 @@ bool client_flush_retransmit_requests(ClientState& state) {
         return true;
     }
 
-    wd_tile_repair_request_payload_header header{};
-    header.session_id       = session_id;
-    header.connection_token = connection_token;
-    {
-        std::lock_guard<std::mutex> content_lock(state.remote_content_mutex);
-        header.content_epoch = state.remote_content_epoch;
-    }
     header.request_count = static_cast<uint16_t>(entries.size());
 
     const size_t payload_size = sizeof(header) + entries.size() * sizeof(wd_tile_repair_entry);

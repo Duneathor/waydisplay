@@ -106,6 +106,10 @@ bool client_normalize_and_validate_server_config(wd_server_config_payload& confi
         return fail(ClientConfigValidationError::InvalidCapabilities, out_error);
     }
 
+    if (!wd_tile_transport_matches(WD_TILE_AUTO, config.tile_transport))
+        return fail(ClientConfigValidationError::InvalidCapabilities, out_error);
+    if (config.tile_transport == WD_TILE_TCP && config.udp_payload_target != WD_TCP_TILE_PAYLOAD_MAX)
+        return fail(ClientConfigValidationError::InvalidUdpPayloadTarget, out_error);
     if (config.udp_payload_target == 0)
     {
         config.udp_payload_target = WD_UDP_PAYLOAD_TARGET;
@@ -127,7 +131,8 @@ bool client_server_config_matches_offer(const wd_server_config_payload& config, 
 
     const bool video    = (config.capabilities & WD_SERVER_CAP_VIDEO_STREAM) != 0;
     const bool feedback = (config.capabilities & WD_SERVER_CAP_VIDEO_FEEDBACK) != 0;
-    if ((video && ((hello.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) == 0 ||
+    if (!wd_tile_transport_matches(hello.tile_transport, config.tile_transport) ||
+        (video && ((hello.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) == 0 ||
                    (config.video_codecs & hello.video_codecs) != config.video_codecs || config.video_transport != hello.video_transport)) ||
         (feedback && (hello.capabilities & WD_CLIENT_CAP_VIDEO_FEEDBACK) == 0))
     {
@@ -193,7 +198,8 @@ uint32_t client_classify_server_config_change(const wd_server_config_payload& cu
     /* session/token describe the transport lifetime. Geometry and epoch
      * changes intentionally do not force UDP receiver recreation. */
     if (current.session_id != next.session_id || current.connection_token != next.connection_token ||
-        current.server_udp_port != next.server_udp_port || current.udp_payload_target != next.udp_payload_target)
+        current.tile_transport != next.tile_transport || current.server_udp_port != next.server_udp_port ||
+        current.udp_payload_target != next.udp_payload_target)
     {
         flags |= ClientConfigChangeTransport;
     }

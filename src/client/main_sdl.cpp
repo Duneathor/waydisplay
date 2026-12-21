@@ -1,3 +1,4 @@
+#include "waydisplay/wd_lock_trace.h"
 #include "client_cli.hpp"
 #include "client_net.hpp"
 #include "client_state.hpp"
@@ -21,7 +22,7 @@ void usage(const char* argv0) {
     std::fprintf(stderr,
                  "Usage:\n"
                  "  %s <server_ipv4> [tcp_port [client_udp_port]] [options]\n\n"
-                 "Defaults: TCP %u, local UDP %u\n\n"
+                 "Defaults: TCP %u, local UDP %u (use a free port if the default is busy)\n\n"
                  "Options:\n"
                  "  -v, --verbose                 Enable diagnostic output (default: errors only)\n"
                  "  --session-fps <N>              Session refresh/present FPS ceiling, default %u\n"
@@ -30,8 +31,9 @@ void usage(const char* argv0) {
                  "  --no-vsync                    Disable SDL present-vsync\n"
                  "  --no-audio                    Disable audio negotiation and playback\n"
                  "  --video-mode <auto|off|force>  Select coarse video-mode policy, default auto\n"
-                 "  --video-codec <auto|h264|h265|av1> Select acceptable video codecs, default h265\n"
+                 "  --video-codec <auto|h264|h265|av1> Select acceptable video codecs, default auto\n"
                  "  --video-decoder <off|auto|vaapi|software> Select decoder backend, default auto\n"
+                 "  --tile-transport <auto|udp|tcp> Prefer UDP with TCP fallback (default auto)\n"
                  "  --security <off|lite|full>    Off, password-only plaintext, or encrypted\n"
                  "  --password-fd <N>            Read the password from an open descriptor\n"
                  "  --help, -h                    Show this help\n\n"
@@ -86,6 +88,8 @@ int main(int argc, char** argv) {
     waydisplay::ClientStreamConfig stream_config;
     const char*                    performance_trace = std::getenv("WAYDISPLAY_PERF_TRACE");
     stream_config.performance_trace                  = performance_trace && std::string_view(performance_trace) == "1";
+    stream_config.client_udp_port_explicit           = cli_options.client_udp_port_explicit;
+    stream_config.tile_transport                     = cli_options.tile_transport;
     stream_config.security_policy                    = cli_options.security_policy;
     stream_config.security_password_fd               = cli_options.security_password_fd;
     stream_config.requested_session_fps              = cli_options.requested_session_fps;
@@ -108,6 +112,19 @@ int main(int argc, char** argv) {
     }
 
     waydisplay::ClientState state;
+    wd_trace_register(WD_LOCK_REMOTE_CONTENT, state.remote_content_mutex.native_handle());
+    wd_trace_register(WD_LOCK_TILE_PRESENT, state.tile_present_mutex.native_handle());
+    wd_trace_register(WD_LOCK_PRESENT, state.present_mutex.native_handle());
+    wd_trace_register(WD_LOCK_FRAMEBUFFER, state.framebuffer_mutex.native_handle());
+    wd_trace_register(WD_LOCK_GENERATION, state.generation_mutex.native_handle());
+    wd_trace_register(WD_LOCK_RETX, state.retx_mutex.native_handle());
+    wd_trace_register(WD_LOCK_CONFIG, state.config_mutex.native_handle());
+    wd_trace_register(WD_LOCK_UDP_PROCESSING, state.udp_processing_mutex.native_handle());
+    wd_trace_register(WD_LOCK_DIRTY_RECT, state.dirty_rect_mutex.native_handle());
+    wd_trace_register(WD_LOCK_VIDEO_FRAME, state.video_frame_mutex.native_handle());
+    wd_trace_register(WD_LOCK_TILE_PRESENT_RECYCLE, state.tile_present_recycle_mutex.native_handle());
+    wd_trace_register(WD_LOCK_INPUT_TIMESTAMP, state.input_timestamp_mutex.native_handle());
+    wd_trace_register(WD_LOCK_TILE_REASSEMBLY_TIMEOUT, state.tile_reassembly_timeout_mutex.native_handle());
 
     const bool connected =
         waydisplay::client_connect(state, cli_options.server_host.c_str(), cli_options.tcp_port, cli_options.client_udp_port, stream_config,

@@ -34,8 +34,7 @@ struct wd_stream_frame_analysis {
 };
 
 struct wd_stream_video_snapshot {
-    uint32_t*       pixels;
-    size_t          pixel_capacity;
+    struct wd_pixel_buffer cpu;
     size_t          pixel_count;
     uint64_t        copy_ns;
     uint64_t        captured_ns;
