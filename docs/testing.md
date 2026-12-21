@@ -13,7 +13,11 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 
 On two hosts use the default ports with verbose logging. Confirm `tcp=` and `udp_sender=` both show port 5000 on the server, the viewer binds UDP 5000 and auto selects UDP. On one Linux host expect a free viewer port if the server already owns UDP 5000. Try the [independent port overrides](command-line.md#addresses-and-ports) and check the actual endpoints in the logs.
 
-On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports software tiles and local scaling. Video, audio and clipboard checks above apply to Linux.
+On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports software tiles. Video, audio and clipboard checks above apply to Linux.
+
+### Verify Windows resizing
+
+Start the server with `-v --display-size 800x600`. In the Windows viewer, enable **Write log** and connect with **Auto (prefer UDP)** on a working UDP path. Drag the window through several sizes, pause, then shrink it and maximize it. For each settled size, check that `Requested display` and `Applied server display` in `waydisplay-client.log` match the server's `client resized display to` entry. Confirm that new pixels arrive and clicks still land at the pointer. Minimize and restore the viewer and check that no zero-sized request was sent. Repeat with **TCP only**.
 
 ## Automated checks
 

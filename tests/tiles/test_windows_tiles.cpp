@@ -1,8 +1,53 @@
 // Host-side test of the Windows software framebuffer, independent of Win32.
+#include "resize.hpp"
 #include "tiles.hpp"
 #include "../test_check.h"
 
+static void testWindowResize() {
+    constexpr uint64_t delay = WD_CLIENT_RESIZE_DEBOUNCE_NS;
+    wd_server_config_payload c{};
+    c.session_id = 7;
+    c.connection_token = 0x1122334455667788ull;
+    c.width = 800;
+    c.height = 600;
+    waydisplay::WindowResize resize(c);
+    wd_display_resize_payload request{};
+    resize.observe(800, 600, 0);
+    WD_TEST_CHECK(!resize.take(delay, c, request));
+
+    // A drag produces one request. Duplicate SDL events do not delay it.
+    resize.observe(900, 700, delay);
+    resize.observe(913, 709, delay + 10);
+    resize.observe(913, 709, delay + 20);
+    WD_TEST_CHECK(!resize.take(2 * delay + 9, c, request));
+    WD_TEST_CHECK(resize.take(2 * delay + 10, c, request));
+    WD_TEST_CHECK(request.width == 913 && request.height == 709);
+    WD_TEST_CHECK(request.session_id == c.session_id && request.connection_token == c.connection_token);
+    WD_TEST_CHECK(!resize.take(3 * delay, c, request));
+
+    // Return to the original size before the previous request is acknowledged.
+    resize.observe(800, 600, 3 * delay);
+    WD_TEST_CHECK(resize.take(4 * delay, c, request));
+    WD_TEST_CHECK(request.width == 800 && request.height == 600);
+
+    // Cancel an unsent drag by returning to the last size or minimizing.
+    resize.observe(900, 700, 4 * delay);
+    resize.observe(800, 600, 4 * delay + 1);
+    WD_TEST_CHECK(!resize.take(5 * delay + 1, c, request));
+    resize.observe(900, 700, 6 * delay);
+    resize.observe(0, 0, 6 * delay + 1);
+    WD_TEST_CHECK(!resize.take(7 * delay + 1, c, request));
+
+    resize.observe(7680, 4320, 8 * delay);
+    WD_TEST_CHECK(resize.take(9 * delay, c, request));
+    WD_TEST_CHECK(request.width == 3840 && request.height == 2160);
+    resize.observe(8192, 2160, 9 * delay);
+    WD_TEST_CHECK(resize.take(10 * delay, c, request));
+    WD_TEST_CHECK(request.width == 4096 && request.height == 1080);
+}
+
 int main() {
+    testWindowResize();
     waydisplay::Surface surface;
     wd_server_config_payload c{};
     c.session_id = 1;
@@ -66,9 +111,17 @@ int main() {
     std::memcpy(packet + sizeof(summary), &missing, sizeof(missing));
     surface.summary(packet, sizeof(summary) + sizeof(missing));
     WD_TEST_CHECK(surface.repairs().size() == sizeof(wd_tile_repair_request_payload_header) + sizeof(wd_tile_repair_entry));
+    // The server accepts a new resolution. Reject old packets, then paint
+    // the entire resized framebuffer from a tile in the new epoch.
+    c.width = 29;
+    c.height = 13;
     c.content_epoch++;
     c.config_epoch++;
     WD_TEST_CHECK(surface.configure(c) && surface.repairs().empty());
+    WD_TEST_CHECK(surface.pixels.size() == 29 * 13);
+    WD_TEST_CHECK(wd_zstd_compress(raw, sizeof(raw), payload, 512, 1, &size));
     h.connection_token = 1;
     WD_TEST_CHECK(!send());
+    h.content_epoch = c.content_epoch;
+    WD_TEST_CHECK(send() && surface.pixels.back() == 0x42424242);
 }

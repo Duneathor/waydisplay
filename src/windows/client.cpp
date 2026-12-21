@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 #include "connection.hpp"
+#include "resize.hpp"
 #include "session_log.hpp"
 #include "sdl_input.hpp"
 #include <SDL3/SDL_main.h>
@@ -123,6 +124,8 @@ static void run(Settings& settings) {
     check(window != nullptr);
     if (settings.fullscreen) check(SDL_SetWindowFullscreen(window.get(), true));
     Input input(net);
+    WindowResize resize(c);
+    bool sizeChanged = true;
     bool dirty = true, first = true;
     const auto warnAt = SDL_GetTicks() + 5000;
     bool waiting = settings.logging;
@@ -134,8 +137,28 @@ static void run(Settings& settings) {
                 input.release();
                 return;
             }
-            if (event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) dirty = true;
+            if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
+                event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+                event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) [[unlikely]] {
+                sizeChanged = true;
+                dirty = true;
+            }
+            if (event.type == SDL_EVENT_WINDOW_EXPOSED) dirty = true;
             input.handle(event, window.get());
+        }
+        const auto nowNs = SDL_GetTicksNS();
+        if (sizeChanged) [[unlikely]] {
+            int width = 0, height = 0;
+            if (!(SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED))
+                check(SDL_GetWindowSizeInPixels(window.get(), &width, &height));
+            resize.observe(width, height, nowNs);
+            sizeChanged = false;
+        }
+        wd_display_resize_payload request;
+        if (resize.take(nowNs, c, request)) [[unlikely]] {
+            net.control.message(WD_MSG_DISPLAY_RESIZE, request);
+            if (settings.logging) std::printf("Requested display: %ux%u\n", unsigned(request.width), unsigned(request.height));
         }
         const bool updated = net.pollNetwork(4);
         dirty |= updated;

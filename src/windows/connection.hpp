@@ -211,7 +211,8 @@ struct Connection {
         if (initial && security.keys)
             require(!wd_security_auth_mark_active(security.auth, GetTickCount64()), "Session expired");
         control.message(WD_MSG_CONFIG_APPLIED, wd_config_applied_payload{c.session_id, c.connection_token, c.config_epoch});
-        std::printf("Connected: %ux%u software tiles\n", unsigned(c.width), unsigned(c.height));
+        std::printf("%s: %ux%u software tiles\n", initial ? "Connected" : "Applied server display",
+                    unsigned(c.width), unsigned(c.height));
         std::fflush(stdout);
     }
 

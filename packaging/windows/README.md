@@ -13,7 +13,14 @@ dialog. The server runs on Linux.
    time, **UDP only** to require a working UDP path or **TCP only** to skip
    UDP. The transport choice leaves the security setting unchanged.
 4. Select fullscreen if desired, then **Connect**. Close the viewer with
-   Alt+F4. Resizing the window scales the server image locally.
+   Alt+F4.
+
+Resizing or maximizing the viewer changes the remote desktop resolution.
+The viewer scales the image while you drag. Once the window size has been
+stable for 150 ms, it requests the new pixel dimensions over the control
+connection. Fullscreen uses the same behavior. For displays larger than
+4096×2160, the viewer requests the largest resolution that fits within
+both limits while preserving the aspect ratio.
 
 | Mode | Settings and protection |
 | --- | --- |
@@ -43,7 +50,11 @@ location. The checkbox defaults to off and keeps its state for retries until
 you quit. Each logged attempt starts with a UTC timestamp. The log includes
 addresses and ports. Review it before sharing.
 
-The log shows the selected tile transport and first presentation. With an
+The log shows the selected tile transport and first presentation. After
+resizing, compare `Requested display` with `Applied server display` to
+confirm the server changed resolution.
+
+With an
 authorized SSH local forward to server TCP port 5000, enter `127.0.0.1` and
 choose **TCP only** to skip the UDP probe delay. OpenSSH local forwarding
 carries TCP. One forwarded TCP port covers all channels in TCP-only mode.
