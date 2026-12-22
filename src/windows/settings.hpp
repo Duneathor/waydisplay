@@ -31,6 +31,17 @@ struct Settings {
     ~Settings() { clear(); }
 };
 
+// Shared resource handles stay valid for every connection attempt.
+inline void setWindowIcons(HWND window) {
+    auto apply = [window](WPARAM kind, int width, int height) {
+        HANDLE icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ID_APP_ICON), IMAGE_ICON,
+                                 GetSystemMetrics(width), GetSystemMetrics(height), LR_SHARED);
+        if (icon) SendMessageW(window, WM_SETICON, kind, reinterpret_cast<LPARAM>(icon));
+    };
+    apply(ICON_SMALL, SM_CXSMICON, SM_CYSMICON);
+    apply(ICON_BIG, SM_CXICON, SM_CYICON);
+}
+
 inline void showPolicy(HWND window, Mode mode) {
     EnableWindow(GetDlgItem(window, ID_PASSWORD), mode != Mode::Off);
     EnableWindow(GetDlgItem(window, ID_PIN), mode == Mode::Full);
@@ -43,6 +54,7 @@ inline void showPolicy(HWND window, Mode mode) {
 inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     auto* settings = reinterpret_cast<Settings*>(GetWindowLongPtrW(window, DWLP_USER));
     if (msg == WM_INITDIALOG) {
+        setWindowIcons(window);
         SetWindowLongPtrW(window, DWLP_USER, lp);
         settings = reinterpret_cast<Settings*>(lp);
         SetDlgItemTextA(window, ID_ADDRESS, settings->address);

@@ -1,3 +1,4 @@
+#define ID_APP_ICON 1
 #define ID_CONNECT 101
 #define ID_ADDRESS 102
 #define ID_TCP 103

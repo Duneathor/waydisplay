@@ -2,6 +2,9 @@
 set -euo pipefail
 root=/export/waydisplay
 mkdir -p "$root/bin" "$root/lib" "$root/reports"
+icons=/src/waydisplay/src/client/icons
+install -Dm644 "$icons/waydisplay.svg" "$root/share/icons/hicolor/scalable/apps/waydisplay-client.svg"
+install -Dm644 "$icons/waydisplay-client.desktop" "$root/share/applications/waydisplay-client.desktop"
 apps=(waydisplay-server waydisplay-client)
 if [[ ${WAYDISPLAY_ENABLE_SECURITY:-OFF} == ON ]]; then
  apps+=(waydisplay-security)

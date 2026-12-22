@@ -108,6 +108,7 @@ av1_encoder=OFF
 cmake -S . -B client-build \
     -DWAYDISPLAY_ENABLE_SECURITY="$security" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{opt_prefix} \
+    -DCMAKE_INSTALL_DATADIR=%{_datadir} \
     -DCMAKE_INSTALL_LIBDIR=%{_lib} -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib64' \
     -DWAYDISPLAY_BUILD_CLIENT_SDL=ON -DWAYDISPLAY_BUILD_WLROOTS_SERVER=ON \
     -DWAYDISPLAY_BUILD_TESTS=ON -DWAYDISPLAY_RUN_TESTS_ON_BUILD=OFF \
@@ -269,6 +270,8 @@ fi
 %doc docs/security/runtime-configuration.md
 %endif
 %{_bindir}/waydisplay-client
+%{_datadir}/icons/hicolor/scalable/apps/waydisplay-client.svg
+%{_datadir}/applications/waydisplay-client.desktop
 %{_bindir}/waydisplay-server
 %{opt_prefix}/bin/waydisplay-server
 %if %{with security}

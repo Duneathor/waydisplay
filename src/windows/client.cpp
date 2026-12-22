@@ -122,6 +122,8 @@ static void run(Settings& settings) {
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
         SDL_CreateWindow("WayDisplay", c.width, c.height, SDL_WINDOW_RESIZABLE), SDL_DestroyWindow);
     check(window != nullptr);
+    if (auto hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window.get()), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr))
+        setWindowIcons(static_cast<HWND>(hwnd));
     if (settings.fullscreen) check(SDL_SetWindowFullscreen(window.get(), true));
     Input input(net);
     WindowResize resize(c);

@@ -22,6 +22,7 @@
 #include "waydisplay/wd_protocol.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
+#include "waydisplay_icon.hpp"
 #include "window_render_policy.hpp"
 
 #include <SDL3/SDL.h>
@@ -2194,6 +2195,14 @@ int run_sdl_viewer(ClientState& state) {
         WD_LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());
         return 1;
     }
+
+    SDL_IOStream* icon_stream = SDL_IOFromConstMem(waydisplay_icon, sizeof(waydisplay_icon));
+    SDL_Surface* icon = icon_stream ? SDL_LoadBMP_IO(icon_stream, true) : nullptr;
+    if (!icon || !SDL_SetWindowIcon(window, icon))
+    {
+        log_sdl_warning(icon ? "SDL_SetWindowIcon" : "Load window icon");
+    }
+    SDL_DestroySurface(icon);
 
     if (!SDL_SetWindowMinimumSize(window, WD_CLIENT_MIN_WINDOW_WIDTH, WD_CLIENT_MIN_WINDOW_HEIGHT))
     {

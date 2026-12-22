@@ -6,6 +6,9 @@ src=/export/waydisplay
 pkg=/tmp/waydisplay-deb
 rm -rf "$pkg"
 mkdir -p "$pkg/DEBIAN" "$pkg/opt/waydisplay" "$pkg/usr/bin" /export
+cp -a "$src/share" "$pkg/usr/"
+test -s "$pkg/usr/share/icons/hicolor/scalable/apps/waydisplay-client.svg"
+test -s "$pkg/usr/share/applications/waydisplay-client.desktop"
 cp -a "$src/bin" "$src/lib" "$src/reports" "$pkg/opt/waydisplay/"
 if [[ -d "$src/licenses" ]]; then
  cp -a "$src/licenses" "$pkg/opt/waydisplay/"

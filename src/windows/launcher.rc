@@ -1,6 +1,8 @@
 #include <windows.h>
 #include "dialog.h"
 
+ID_APP_ICON ICON "icons/waydisplay.ico"
+
 ID_CONNECT DIALOGEX 0, 0, 300, 283
 STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "WayDisplay"

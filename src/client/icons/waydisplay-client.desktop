@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WayDisplay Client
+Comment=View a remote WayDisplay desktop
+Icon=waydisplay-client
+Exec=waydisplay-client
+StartupWMClass=waydisplay-client
+# The CLI requires a server address. Match running windows without a menu shortcut.
+NoDisplay=true
+Categories=Network;RemoteAccess;

@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
     stream_config.disable_vsync                      = cli_options.disable_vsync;
     stream_config.disable_audio                      = cli_options.disable_audio;
 
+    SDL_SetHint(SDL_HINT_APP_ID, "waydisplay-client");
     SDL_InitFlags sdl_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
     if (!stream_config.disable_audio)
     {

@@ -9,6 +9,8 @@ private=/opt/waydisplay/lib64
 fixture_dir=/tmp/waydisplay-tests
 rpm -q waydisplay
 rpm -V waydisplay
+test -s /usr/share/icons/hicolor/scalable/apps/waydisplay-client.svg
+test -s /usr/share/applications/waydisplay-client.desktop
 test "$(readlink -f /usr/bin/waydisplay-client)" = "$client"
 test "$(readlink -f /usr/bin/waydisplay-server)" = /opt/waydisplay/bin/waydisplay-server
 check_resolution() {

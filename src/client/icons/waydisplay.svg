@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" width="360" height="360">
+  <title>WayDisplay</title>
+  <defs>
+    <linearGradient id="navy" x1="0" y1="0" x2=".45" y2="1">
+      <stop stop-color="#11388f"/>
+      <stop offset=".49" stop-color="#00134d"/>
+      <stop offset="1" stop-color="#000c30"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".3" y1="0" x2=".65" y2="1">
+      <stop stop-color="#92ffa3"/>
+      <stop offset=".5" stop-color="#15efb5"/>
+      <stop offset=".86" stop-color="#00ae96"/>
+      <stop offset="1" stop-color="#008678"/>
+    </linearGradient>
+    <linearGradient id="jade" x1=".75" y1="0" x2=".25" y2="1">
+      <stop stop-color="#008f9e"/>
+      <stop offset=".34" stop-color="#00d4c8"/>
+      <stop offset="1" stop-color="#2dffbc"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1=".44" y1="0" x2=".7" y2="1">
+      <stop stop-color="#39ffeb"/>
+      <stop offset=".6" stop-color="#00c8e9"/>
+      <stop offset="1" stop-color="#0051ad"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".72" y1="0" x2=".38" y2="1">
+      <stop stop-color="#00f3fc"/>
+      <stop offset=".54" stop-color="#00baff"/>
+      <stop offset="1" stop-color="#0070fa"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#navy)" d="M111 0H249Q360 0 360 111V249Q360 360 249 360H111Q0 360 0 249V111Q0 0 111 0Z"/>
+  <path fill="url(#mint)" d="M25 135Q20 120 36 120H74Q83 120 86 129L121 211 94 280Q83 288 78 276Z"/>
+  <path fill="url(#jade)" d="M78 276L143 146Q146 140 153 140H173L178 195 137 278Q134 285 126 285H89Q81 285 78 276Z"/>
+  <path fill="url(#cyan)" d="M143 146Q146 140 153 140H194Q202 140 205 148L237 220 216 282Q202 289 197 277Z"/>
+  <path fill="url(#blue)" d="M197 277L266 115 237 107 321 66 339 141 311 132 261 275Q257 285 248 285H208Q200 285 197 277Z"/>
+</svg>

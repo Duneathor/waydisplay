@@ -1,6 +1,13 @@
 include(GNUInstallDirs)
 
 if(TARGET waydisplay_client_sdl)
+    install(FILES src/client/icons/waydisplay.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+        RENAME waydisplay-client.svg COMPONENT Runtime
+    )
+    install(FILES src/client/icons/waydisplay-client.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT Runtime
+    )
     install(TARGETS waydisplay_client_sdl
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT Runtime

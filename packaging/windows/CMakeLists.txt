@@ -59,6 +59,8 @@ install(FILES "${sdl_runtime}" DESTINATION . COMPONENT Client)
 install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME SDL3-LICENSE.txt COMPONENT Client)
 
 enable_language(RC)
+set_property(SOURCE ${root}/src/windows/launcher.rc APPEND PROPERTY
+    OBJECT_DEPENDS "${root}/src/client/icons/waydisplay.ico")
 target_sources(waydisplay-client PRIVATE
     ${root}/src/windows/launcher.rc
     ${root}/src/windows/memory.c)

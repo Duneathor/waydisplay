@@ -3,7 +3,7 @@
 _repo_root="$(realpath -m "$startdir/../..")"
 pkgname=waydisplay
 pkgver=$(<"$_repo_root/VERSION")
-pkgrel=53
+pkgrel=1
 pkgdesc='Low-latency remote Wayland display (SDL3 client and wlroots compositor)'
 arch=('x86_64')
 license=('AGPL-3.0-only')
@@ -142,6 +142,8 @@ package() {
   install -Dm644 "$_repo_root/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   test -x "$pkgdir/usr/bin/waydisplay-client"
+  test -s "$pkgdir/usr/share/icons/hicolor/scalable/apps/waydisplay-client.svg"
+  test -s "$pkgdir/usr/share/applications/waydisplay-client.desktop"
   test -x "$pkgdir/usr/bin/waydisplay-server"
   test -x "$pkgdir/usr/bin/waydisplay-security"
 }

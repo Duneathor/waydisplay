@@ -251,9 +251,21 @@ if(WAYDISPLAY_BUILD_CLIENT_SDL)
         OUTPUT_NAME waydisplay-client
     )
 
+    # Embed the viewer icon so an uninstalled client works from any directory.
+    set(_icon "${CMAKE_CURRENT_SOURCE_DIR}/src/client/icons/waydisplay.bmp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_icon}")
+    file(READ "${_icon}" _icon_hex HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," _icon_bytes "${_icon_hex}")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/waydisplay_icon.hpp"
+        CONTENT "static constexpr unsigned char waydisplay_icon[] = {@_icon_bytes@};\n" @ONLY)
+    unset(_icon_bytes)
+    unset(_icon_hex)
+    unset(_icon)
+
     waydisplay_apply_common_warnings(waydisplay_client_sdl)
 
     target_include_directories(waydisplay_client_sdl PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src/client
     )
 

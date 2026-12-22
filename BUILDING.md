@@ -39,6 +39,16 @@ By default the server requests transparent huge pages for each buffer of at leas
 
 Prefaulting can reduce first-write faults and increases startup and resize work. At 3840×2160 those three buffers total about 95 MiB. During resize, both the previous and replacement sets may be resident. Leave prefaulting off for sparse workloads or memory-constrained hosts. Unsupported advice is nonfatal. These options do not change GPU mappings or the client.
 
+## Client icon
+
+The [WayDisplay SVG](src/client/icons/waydisplay.svg) is the source artwork.
+After editing it, run `bash src/client/icons/generate.sh` with Inkscape and
+ImageMagick 7 and commit the updated ICO and BMP alongside the SVG. Regular
+builds use the checked-in files. The Windows executable contains the launcher
+and viewer icons. The Linux client embeds a bitmap and installs a scalable
+icon and desktop ID. The desktop entry stays hidden because the Linux client
+requires a server address on the command line.
+
 ## Developer builds and tests
 
 Use `cmake --list-presets` to see available build presets. Use `release` for optimized portable binaries, `debug` for debugging, and `native` for a build tuned to the build machine. The `profile` and `native` presets share `build-native` for GCC profile-guided optimization.
