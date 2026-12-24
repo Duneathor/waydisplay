@@ -1620,6 +1620,15 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
+        # GNU ld rewrites calls after LTO. Keep each test wrapper reachable
+        # even when the compiler sees no direct calls to __wrap_<symbol>.
+        function(waydisplay_wrap_encoder_test target)
+            foreach(symbol IN LISTS ARGN)
+                target_link_options(${target} PRIVATE
+                    "LINKER:--wrap=${symbol}" "LINKER:--undefined=__wrap_${symbol}")
+            endforeach()
+        endfunction()
+
         if(TARGET PkgConfig::NVENC_PRIME AND WAYDISPLAY_HAVE_H264_SERVER_ENCODER)
             waydisplay_add_test(
                 NAME waydisplay.nvenc_recovery
@@ -1631,10 +1640,9 @@ if(WAYDISPLAY_BUILD_TESTS)
                 SKIP_RETURN_CODE 77
                 TIMEOUT 30
             )
-            foreach(symbol dlopen av_hwdevice_ctx_create avcodec_open2 avcodec_send_frame avcodec_receive_packet
-                           wd_nvenc_prime_create wd_nvenc_prime_frames wd_nvenc_prime_convert wd_nvenc_prime_destroy)
-                target_link_options(waydisplay_test_nvenc_recovery PRIVATE "LINKER:--wrap=${symbol}")
-            endforeach()
+            waydisplay_wrap_encoder_test(waydisplay_test_nvenc_recovery
+                dlopen av_hwdevice_ctx_create avcodec_open2 avcodec_send_frame avcodec_receive_packet
+                wd_nvenc_prime_create wd_nvenc_prime_frames wd_nvenc_prime_convert wd_nvenc_prime_destroy)
         endif()
         if(TARGET PkgConfig::NVENC_PRIME)
             waydisplay_add_test(
@@ -1656,8 +1664,7 @@ if(WAYDISPLAY_BUILD_TESTS)
             LABELS "video;codec;encoder;regression"
             TIMEOUT 30
         )
-        target_link_options(waydisplay_test_video_encoder_fallback PRIVATE
-            "LINKER:--wrap=dlopen" "LINKER:--wrap=av_hwdevice_ctx_create")
+        waydisplay_wrap_encoder_test(waydisplay_test_video_encoder_fallback dlopen av_hwdevice_ctx_create)
         waydisplay_add_test(
             NAME waydisplay.video_encoder
             CASES h264 hevc av1
