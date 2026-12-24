@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Measured seconds per case (twelve cases, 10 to 300 seconds each)
+        description: Measured seconds per case (12 base cases plus detected GPU cases, 10 to 300 seconds each)
         required: true
         type: number
         default: 25

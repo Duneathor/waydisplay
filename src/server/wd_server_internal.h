@@ -344,6 +344,10 @@ struct wd_stats {
     uint64_t video_gpu_encode_attempts;
     uint64_t video_gpu_encode_success;
     uint64_t video_gpu_encode_failed;
+    uint64_t video_nvenc_prime_ok;
+    uint64_t video_nvenc_upload_ok;
+    uint64_t video_nvenc_prime_failed;
+    uint64_t video_nvenc_convert_ns;
     uint64_t video_tcp_send_failed;
     uint64_t video_keyframe_skipped_pending;
     uint64_t video_control_frames_tx;

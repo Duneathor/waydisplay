@@ -72,6 +72,9 @@ endif()
 # that dependency attached to the encoder target instead of relying on the
 # wlroots target to contribute an incidental include path.
 if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        pkg_check_modules(NVENC_PRIME QUIET IMPORTED_TARGET egl gbm libdrm)
+    endif()
     pkg_check_modules(VAAPI_SERVER QUIET IMPORTED_TARGET libva)
     if(VAAPI_SERVER_FOUND)
         set(WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK TRUE)

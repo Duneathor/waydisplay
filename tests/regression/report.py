@@ -128,10 +128,24 @@ def summary(report):
             for key in ("profile", "tile_transport", "requested_tile_transport", "vaapi_video", "loopback_sample_s", "loopback_tx_kib_per_sec", "inputs_offered", "inputs_correlated", "input_p50_ms", "input_p95_ms",
                         "input_p99_ms", "remote_present_fps", "frame_interval_p99_ms", "video_presents",
                         "video_resize_recovery_ms", "server_cpu_percent", "client_cpu_percent", "server_rss_bytes_end",
-                        "client_rss_bytes_end", "logs"):
+                        "client_rss_bytes_end", "nvenc_encoders", "gpu_intervals", "gpu_nvenc_prime_ok",
+                        "gpu_nvenc_upload_ok", "gpu_nvenc_prime_failed", "nvenc_prime_pct", "nvenc_convert_avg_us",
+                        "gpu_capture_attempts", "gpu_eligible", "gpu_export_ok", "gpu_encode_attempts", "gpu_encode_ok",
+                        "gpu_encode_failed", "gpu_export_failed", "active_renderer", "encoder_policy", "logs"):
                 if key in metrics:
                     item[key] = metrics[key]
         result["steps"][step["name"]] = item
+    result["prime_minus_upload"] = {}
+    for codec in ("h264", "h265", "av1"):
+        prime = result["steps"].get(f"nvenc-{codec}-prime", {})
+        upload = result["steps"].get(f"nvenc-{codec}-upload", {})
+        if prime.get("status") == upload.get("status") == "passed":
+            result["prime_minus_upload"][codec] = {
+                key: round(prime[key] - upload[key], 3)
+                for key in ("loopback_tx_kib_per_sec", "remote_present_fps", "frame_interval_p99_ms",
+                            "server_cpu_percent", "client_cpu_percent", "server_rss_bytes_end")
+                if isinstance(prime.get(key), (int, float)) and isinstance(upload.get(key), (int, float))
+            }
     result["tcp_minus_udp"] = {}
     for name, tcp in result["steps"].items():
         if not name.endswith("-tcp") or tcp["status"] != "passed":

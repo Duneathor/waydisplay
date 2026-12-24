@@ -34,7 +34,7 @@ By default the server uses TCP and UDP 5000. The viewer tries local UDP 5000 reg
 | `--display-size 1280x720` | Set the initial size of the server’s virtual screen. |
 | `--output-scale 1.25` | Make apps larger on the virtual screen. |
 | `--compositor-renderer pixman` | Use software rendering. Other choices are `auto`, `gles2`, and `vulkan`. |
-| `--video-encoder software` | Encode video on the CPU. Other choices are `auto`, `vaapi` for supported hardware, and `off` for tiles only. |
+| `--video-encoder software` | Encode video on the CPU. Use `nvenc` or `vaapi` to require that hardware backend, or `off` for tiles only. The default `auto` tries direct NVENC, direct VAAPI, NVENC upload, VAAPI upload and software in order for each codec. Use `nvenc-upload` to require CPU uploads for comparison. Pixman defaults to software. |
 
 ## Client options
 

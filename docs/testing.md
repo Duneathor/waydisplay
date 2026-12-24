@@ -21,7 +21,7 @@ Start the server with `-v --display-size 800x600`. In the Windows viewer, enable
 
 ## Automated checks
 
-For a packaged end-to-end run, use the [Arch Docker regression suite](../tests/regression/README.md). It measures five minutes of live traffic by default and also runs CTest and component benchmarks.
+For a packaged end-to-end run, use the [Arch Docker regression suite](../tests/regression/README.md). It measures five minutes of base traffic, discovers VAAPI and NVIDIA render nodes for additional hardware cases, and runs CTest and component benchmarks. Use `--cpu-only` to disable GPU discovery.
 
 The [test directory guide](../tests/README.md) lists the feature groups and shows how to select them by CTest label. Use `ctest --test-dir build-tests-full -V -R '^waydisplay\.udp_receive$'` to check which UDP receive backend ran on this host.
 

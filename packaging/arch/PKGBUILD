@@ -10,7 +10,7 @@ license=('AGPL-3.0-only')
 depends=(
   'glibc' 'gcc-libs' 'liburing' 'zstd' 'openssl>=3.5'
   'sdl3' 'wlroots0.20' 'wayland' 'libxkbcommon' 'pixman' 'libdrm'
-  'ffmpeg' 'libva' 'libpipewire' 'pipewire' 'opus'
+  'ffmpeg' 'libva' 'libglvnd' 'mesa' 'libpipewire' 'pipewire' 'opus'
   'xorg-xwayland' 'vulkan-icd-loader' 'konsole'
 )
 makedepends=(
@@ -22,7 +22,7 @@ optdepends=(
   'vulkan-driver: hardware-specific Vulkan ICD for SDL3/Vulkan rendering'
   'libva-utils: vainfo for checking hardware video encoding'
   'intel-media-driver: VA-API on supported Intel GPUs'
-  'mesa: VA-API on supported AMD GPUs'
+  'nvidia-utils: NVENC encoding and CUDA frame conversion on supported NVIDIA GPUs'
   'x264: software H.264 encoding (if supported by installed FFmpeg)'
   'x265: software H.265 encoding (if supported by installed FFmpeg)'
 )
@@ -36,7 +36,7 @@ prepare() {
   local required=(
     liburing libzstd openssl sdl3 wlroots-0.20
     wayland-server wayland-protocols xkbcommon pixman-1 libdrm
-    libavcodec libavutil libswscale libpipewire-0.3 opus
+    libavcodec libavutil libswscale libpipewire-0.3 opus egl gbm
   )
   pkg-config --print-errors --exists "${required[@]}" || return 1
   pkg-config --atleast-version=3.5 openssl || {

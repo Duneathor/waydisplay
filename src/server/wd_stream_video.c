@@ -127,6 +127,9 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     bool                                 encoded         = false;
     bool                                 no_output       = false;
     bool                                 software_av1    = false;
+    bool                                 nvenc_direct    = false;
+    bool                                 nvenc_upload    = false;
+    uint64_t                             convert_ns      = 0;
     bool                                 payload_invalid = false;
     uint32_t                             payload_size    = 0;
     struct wd_video_frame_payload_header header;
@@ -137,9 +140,14 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
     if (wd_video_encoder_configure(net->video_encoder, &job->config) &&
         (!job->request_keyframe || wd_video_encoder_request_keyframe(net->video_encoder)))
     {
+        nvenc_direct = gpu_input && wd_video_encoder_is_nvenc(net->video_encoder) &&
+                       wd_video_encoder_supports_drm_prime(net->video_encoder);
         encoded   = wd_frame_valid(&job->frame) ? wd_video_encoder_encode_frame(net->video_encoder, &job->frame, &packet)
                                                 : wd_video_encoder_encode_xrgb8888(net->video_encoder, &input, &packet);
         no_output = encoded && (!packet.data || packet.header.data_size == 0);
+        nvenc_upload = !gpu_input && wd_video_encoder_is_nvenc(net->video_encoder);
+        if (nvenc_direct)
+            convert_ns = wd_video_encoder_nvenc_convert_ns(net->video_encoder);
         software_av1 =
             job->config.codec == WD_VIDEO_CODEC_AV1 && strcmp(wd_video_encoder_backend_name(net->video_encoder), "libaom-av1") == 0;
         if (encoded && !no_output)
@@ -193,14 +201,22 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
 
     pthread_mutex_lock(&net->lock);
     net->stats.video_encode_ns += encode_ns;
+    const bool packet_ready = encoded && !no_output && !payload_invalid;
+    if (nvenc_direct)
+    {
+        net->stats.video_nvenc_prime_ok += packet_ready;
+        net->stats.video_nvenc_prime_failed += !packet_ready;
+        net->stats.video_nvenc_convert_ns += convert_ns;
+    }
+    net->stats.video_nvenc_upload_ok += nvenc_upload && packet_ready;
     if (gpu_input)
     {
         net->stats.video_gpu_encode_attempts++;
-        if (encoded)
+        if (packet_ready)
         {
             net->stats.video_gpu_encode_success++;
         }
-        else
+        else if (!encoded || payload_invalid)
         {
             net->stats.video_gpu_encode_failed++;
             net->video_gpu_capture_backoff_until_ns =

@@ -20,6 +20,8 @@ or later, subject to provider and crypto-policy compatibility). The build and
 clean-runtime checks exercise the required algorithms without changing the
 system crypto policy. This is not a claim of FIPS compatibility.
 
+For NVIDIA encoding, the bundled FFmpeg must include `h264_nvenc` or `hevc_nvenc` and the host driver must provide `libcuda.so.1` and `libnvidia-encode.so.1`. The build needs no CUDA toolkit. Check `waydisplay-server -v --video-encoder nvenc` with an active video session. For direct GPU input, the compositor must use the NVIDIA render node with working GBM, EGL and CUDA interoperability. Look for `NVENC DRM PRIME first packet` during video playback. Use `--video-encoder nvenc-upload` to test with CPU uploads. The system `ffmpeg` command may use different libraries from the RPM.
+
 H.264 and HEVC encoding and decoding are enabled. AV1 decoding is enabled, but server AV1 encoding defaults to off because FFmpeg 7.1.5 can corrupt memory during encoder initialization. Use `--build-arg WAYDISPLAY_ENABLE_AV1_ENCODER=ON` only with a patched FFmpeg.
 
 ## Install and connect

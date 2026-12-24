@@ -37,6 +37,24 @@ run_live security --plaintext bench-secure --full bench-secure --provision-secur
 
 The supplied audio workload produces a continuous tone. Repeat the audio case separately with a bursty source using the [custom workload contract](security/performance-live.md#compare-plaintext-and-full-mode). For interaction and resize, use [interactive sessions](security/performance-live.md#interactive-sessions) separately. Loopback cannot establish physical LAN performance, audible quality or display scanout latency.
 
+## Check NVIDIA encoding
+
+With a video-enabled Linux client and an NVIDIA server, use the build and `run_live` function above. Choose a codec supported by the GPU and the server build.
+
+```bash
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+ctest --test-dir bench-secure -V -L nvenc --no-tests=error
+for path in upload prime; do
+    run_live "nvenc-hevc-$path" --plaintext bench-secure --compositor-renderer gles2 --video-mode force --video-codec h265 --nvenc-path "$path"
+done
+```
+
+Use the NVIDIA render node on your machine. The direct path builds on 64-bit Linux with EGL, GBM and libdrm development files. It requires FFmpeg CUDA frames, the NVIDIA driver with CUDA/EGL interop and a compatible DMA-BUF format and modifier. The CUDA toolkit is optional. The driver compiles the embedded PTX at runtime.
+
+The color test reads back a test surface to verify channels, chroma, stride and odd edges. Other tests cover resize, dropped references and recovery. Record skips separately. A server log containing `NVENC DRM PRIME first packet` confirms a direct encode. The `drm_prime=yes` configuration line alone only reports readiness.
+
+Use `--nvenc-path prime` to require direct packets in complete measurement intervals and decoded presentations. Check `nvenc_prime_pct` for the fraction of NVENC packets that used direct capture. `nvenc_convert_avg_us` includes fence wait, import, conversion, synchronization and cleanup. Use `--nvenc-path upload` for a matched CPU-upload baseline. Both use software decoding. The more general `--nvenc-video` accepts either NVENC input path. See the [Arch benchmark](../tests/regression/README.md#using-nvidia-encoding) for paired container runs.
+
 ## Interpret evidence
 
 - Check `initial_output` and `active_renderer` in each run and the viewer's measured `perf-frame` sizes. The FPS setting is a ceiling. The server's `encoder_policy` records only a selection policy.

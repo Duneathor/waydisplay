@@ -26,7 +26,7 @@ static void usage(const char* argv0) {
             "  --display-size <WxH>         Virtual output size, default %ux%u\n"
             "  --output-scale <N>           Output scale, default %.2f\n"
             "  --compositor-renderer <auto|gles2|vulkan|pixman>\n"
-            "  --video-encoder <off|auto|software|vaapi>\n"
+            "  --video-encoder <off|auto|software|vaapi|nvenc|nvenc-upload>\n"
             "  --security <off|lite|full>   Off, password-only plaintext, or encrypted\n"
             "  --help, -h                      Show this help\n\n"
             "Tile policy, Xwayland, and xdg-dialog behavior are configured in wd_config.h.\n\n"

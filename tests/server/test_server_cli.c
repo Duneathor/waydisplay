@@ -185,7 +185,7 @@ static void test_verbose(void) {
 }
 
 static void test_encoder_modes(void) {
-    const char* modes[] = {"off", "auto", "software", "vaapi"};
+    const char* modes[] = {"off", "auto", "software", "vaapi", "nvenc", "nvenc-upload"};
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
     {
         char*                        argv[] = {MUTABLE_ARG("server"), MUTABLE_ARG("--video-encoder"), (char*)modes[i]};
@@ -257,7 +257,7 @@ static void test_renderer_video_encoder_policy(void) {
         CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], true), "software") == 0);
         CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], false), "auto") == 0);
     }
-    const char* explicit_modes[] = {"software", "vaapi", "off"};
+    const char* explicit_modes[] = {"software", "vaapi", "nvenc", "nvenc-upload", "off"};
     for (size_t i = 0; i < sizeof(explicit_modes) / sizeof(explicit_modes[0]); ++i)
     {
         CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], true), explicit_modes[i]) == 0);

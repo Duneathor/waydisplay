@@ -19,6 +19,8 @@ The build and clean-runtime stages check library resolution and run codec and se
 
 The compositor build uses Meson 1.9.2 from the pinned source archive in the SRPM, compatible with EL9 Python 3.9. No system Meson upgrade or pip installation is required. EGL and GLES development dependencies are resolved using pkg-config RPM capabilities.
 
+For NVIDIA encoding, the bundled FFmpeg must include `h264_nvenc` or `hevc_nvenc` and the host driver must provide `libcuda.so.1` and `libnvidia-encode.so.1`. The build needs no CUDA toolkit. Check `waydisplay-server -v --video-encoder nvenc` with an active video session. For direct GPU input, the compositor must use the NVIDIA render node with working GBM, EGL and CUDA interoperability. Look for `NVENC DRM PRIME first packet` during video playback. Use `--video-encoder nvenc-upload` to test with CPU uploads. The system `ffmpeg` command may use different libraries from the RPM.
+
 The Rocky build enables H.264 and HEVC encoding and keeps AV1 decoding.
 Server AV1 encoding is off by default because RPM Fusion's FFmpeg 7.1.5
 can corrupt the heap while initializing the software AV1 encoder.

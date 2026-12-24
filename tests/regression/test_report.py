@@ -1,11 +1,17 @@
+import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
+
 from unittest.mock import patch
 
+import run
 from report import ctest_result, endpoint, event, summary
-from run import CASES, execute, live_command, vaapi_paths
+from gpu_probe import probe_nvenc, probe_vaapi, vaapi_paths, vaapi_prime_codecs
+from run import CASES, execute, live_command, nvenc_cases, step_environment, vaapi_prime_cases
 from seccomp_profile import profile
 
 
@@ -58,6 +64,144 @@ class RegressionTest(unittest.TestCase):
             path.write_text('<testsuite><testcase name="ok"/><testcase name="skip"><skipped/></testcase>'
                             '<testcase name="bad"><failure/></testcase></testsuite>')
             self.assertEqual(ctest_result(path)["counts"], dict(passed=1, skipped=1, failed=1))
+
+    def test_nvenc_pairs(self):
+        pairs = nvenc_cases(["h264", "h265"])
+        self.assertEqual(len(pairs), 4)
+        commands = []
+        for name in ("nvenc-h264-prime", "nvenc-h264-upload"):
+            cmd = live_command(name, pairs[name], 25, Path("/installed"))
+            self.assertNotIn("--software-video", cmd)
+            self.assertEqual(cmd[cmd.index("--compositor-renderer") + 1], "gles2")
+            self.assertEqual(cmd[cmd.index("--nvenc-path") + 1], name.split("-")[-1])
+            commands.append([x for x in cmd if x not in ("prime", "upload") and x != Path("/results") / name])
+        self.assertEqual(commands[0], commands[1])
+        steps = [dict(name="nvenc-h264-" + path, status="passed", metrics=dict(server_cpu_percent=cpu,
+                      gpu_nvenc_prime_ok=count)) for path, cpu, count in (("prime", 24, 383), ("upload", 62, 0))]
+        out = summary(dict(steps=steps))
+        self.assertEqual(out["prime_minus_upload"]["h264"]["server_cpu_percent"], -38)
+        self.assertEqual(out["steps"]["nvenc-h264-prime"]["gpu_nvenc_prime_ok"], 383)
+        steps[0]["status"] = "failed"
+        self.assertFalse(summary(dict(steps=steps))["prime_minus_upload"])
+
+    def test_discovery(self):
+        # Simulate sysfs and Docker, while exercising the launcher's selection
+        # and device arguments without mknod, GPU access or a Docker daemon.
+        script = r"""
+            set -euo pipefail
+            source ./gpu.sh
+            out=$1
+            shift
+            image=arch
+            node= nvnode= nvuuid=
+            suite_args=() requested_codecs=() nvcodecs=()
+            valid_render_node() { return 0; }
+            stat() { echo 987; }
+            render_vendor() {
+                case $1 in
+                    *128) echo 0x1002 ;;
+                    *129|*132) echo 0x10de ;;
+                    *) echo 0x8086 ;;
+                esac
+            }
+            nvidia_uuid() { echo "$1" >> "$out/smi"; echo GPU-abcd; }
+            docker() {
+                [[ $* == *"--network none"* && $* == *"--group-add 987"* && $* == *"--device "* ]] || return 3
+                case $* in
+                    *"nvenc /dev/dri/renderD129"*)
+                        [[ $* == *"--gpus device=GPU-abcd"* ]] || return 4
+                        echo "2 h264 h265" ;;
+                    *"vaapi /dev/dri/renderD128"*)
+                        [[ $* != *"--gpus"* ]] || return 5
+                        echo "52 h264:both h265:both av1:decode" ;;
+                    *"vaapi /dev/dri/renderD130"*) echo "10 h264:decode" ;;
+                    *) return 1 ;;
+                esac
+            }
+            discover_gpus "$@"
+            echo "$node|$nvnode|${nvcodecs[*]}"
+        """
+        for devices, expected in (
+            ([], "||"),
+            ([128], "/dev/dri/renderD128||"),
+            ([129], "|/dev/dri/renderD129|h264 h265"),
+            ([130, 131, 128, 129], "/dev/dri/renderD128|/dev/dri/renderD129|h264 h265"),
+            ([128, 132], "/dev/dri/renderD128||"),
+            ([131, 132], "||"),
+        ):
+            with self.subTest(devices=devices), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(["bash", "-c", script, "test", tmp, *(f"/dev/dri/renderD{d}" for d in devices)],
+                                        cwd=Path(__file__).resolve().parent, capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.splitlines()[-1], expected)
+                if not {129, 132}.intersection(devices):
+                    self.assertFalse((Path(tmp) / "smi").exists())
+
+    def test_vaapi_prime_selection(self):
+        text = ("VAProfileH264High : VAEntrypointEncSliceLP\n"
+                "VAProfileH264High : VAEntrypointVLD\n"
+                "VAProfileAV1Profile0 : VAEntrypointVLD\n")
+        self.assertFalse(vaapi_prime_codecs(text, vaapi_paths(text)))
+        result = subprocess.CompletedProcess([], 0, text + "VAProfileNone : VAEntrypointVideoProc\n")
+        with patch("gpu_probe.subprocess.run", return_value=result) as probe:
+            paths, prime = probe_vaapi("/dev/dri/renderD129", io.StringIO())
+            self.assertIn("/dev/dri/renderD129", probe.call_args.args[0])
+        self.assertEqual(paths, {"h264": "both", "av1": "decode"})
+        self.assertEqual(prime, ["h264"])
+        cases = vaapi_prime_cases(prime)
+        self.assertEqual(list(cases), ["vaapi-h264-prime"])
+        command = live_command("vaapi-h264-prime", cases["vaapi-h264-prime"], 25, Path("/installed"))
+        self.assertIn("--require-gpu-encode", command)
+        self.assertNotIn("--software-video", command)
+        self.assertEqual(command[command.index("--compositor-renderer") + 1], "gles2")
+        result.returncode = 1
+        with patch("gpu_probe.subprocess.run", return_value=result), self.assertRaises(ValueError):
+            probe_vaapi("/dev/dri/renderD129", io.StringIO())
+
+    def test_nvenc_probe_requires_data(self):
+        values = [subprocess.CompletedProcess([], 0, b"frame"), subprocess.CompletedProcess([], 0, b""),
+                  subprocess.CompletedProcess([], 1, b"partial"), subprocess.TimeoutExpired("ffmpeg", 20)]
+        with patch("gpu_probe.subprocess.run", side_effect=values):
+            self.assertEqual(probe_nvenc(["h264", "h265", "av1"], io.StringIO()), ["h264"])
+            self.assertEqual(probe_nvenc(["av1"], io.StringIO()), [])
+
+    def test_distinct_renderers(self):
+        with patch.dict(os.environ, {"LIBGL_ALWAYS_SOFTWARE": "1"}):
+            for name, node in (("nvenc-h265-prime", "renderD128"), ("vaapi-h264-prime", "renderD129")):
+                env = step_environment(name, "renderD128", "renderD129")
+                self.assertEqual(env["WLR_RENDER_DRM_DEVICE"], node)
+                self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", env)
+            self.assertIsNone(step_environment("tiles", "renderD128", "renderD129"))
+            self.assertIn("LIBGL_ALWAYS_SOFTWARE", os.environ)
+
+    def test_detected_matrix_report(self):
+        # Drive the real argument parser, case planner and report writers.
+        # Two VAAPI encoders and an AV1 decoder make 14 live cases. An
+        # NVIDIA GPU with two encoders adds four more on a mixed system.
+        for amd, nvidia, count in ((False, False, 12), (True, False, 14), (False, True, 16), (True, True, 18)):
+            with self.subTest(amd=amd, nvidia=nvidia), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                out = root / "out"
+                out.mkdir()
+                (root / "packages.txt").touch()
+                argv = ["run.py", "--gpu-mode", "auto"]
+                if amd:
+                    argv += ["--render-node", "/dev/dri/renderD129"]
+                if nvidia:
+                    argv += ["--nvenc-node", "/dev/dri/renderD128", "--nvenc-codec", "h264", "--nvenc-codec", "h265"]
+                profiles = ({"h264": "both", "h265": "encode", "av1": "decode"}, ["h264", "h265"])
+                with patch.object(run, "ROOT", root), patch.object(run, "OUT", out), patch("sys.argv", argv), \
+                        patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}), patch.object(run, "probe_vaapi", return_value=profiles), \
+                        patch.object(run, "execute", side_effect=lambda name, *_: dict(name=name, status="passed")) as execute_step:
+                    self.assertEqual(run.main(), 0)
+                result = json.loads((out / "summary.json").read_text())
+                self.assertEqual(result["planned_live_seconds"], 25 * count)
+                self.assertEqual("vaapi-h265-prime" in result["steps"], amd)
+                self.assertNotIn("vaapi-av1-prime", result["steps"])
+                self.assertEqual("nvenc-h264-upload" in result["steps"], nvidia)
+                self.assertNotIn("nvenc-av1-prime", result["steps"])
+                commands = {call.args[0]: call.args[1] for call in execute_step.call_args_list}
+                self.assertEqual("--software-video" in commands["h264"], not amd)
+                self.assertEqual("--vaapi-video" in commands["av1"], amd)
 
     def test_native_support(self):
         paths = vaapi_paths("""

@@ -423,7 +423,8 @@ extern "C" {
 
 /* Encoder implementation policy.
  * Software threads bound CPU parallelism.  GOP controls keyframe cadence.
- * VAAPI probe settings test capability cheaply; pool/async depth control the
+ * Both hardware encoders share the VAAPI probe geometry and rate.
+ * VAAPI pool size and async depth control the
  * number of hardware surfaces and queued operations. */
 #define WD_VIDEO_ENCODER_FALLBACK_FPS            60u
 #define WD_VIDEO_ENCODER_SOFTWARE_THREADS        4u
@@ -439,6 +440,9 @@ extern "C" {
 #define WD_VIDEO_ENCODER_SOFTWARE_PRESET         "ultrafast"
 #define WD_VIDEO_ENCODER_SOFTWARE_TUNE           "zerolatency"
 #define WD_VIDEO_ENCODER_FORCE_IDR_OPTION        "1"
+/* NVENC must emit a packet immediately and honor keyframe requests. */
+#define WD_VIDEO_ENCODER_NVENC_OPTIONS           "preset=p3:tune=ull:rc=cbr:rc-lookahead=0:delay=0:zerolatency=1:forced-idr=" WD_VIDEO_ENCODER_FORCE_IDR_OPTION
+#define WD_VIDEO_ENCODER_NVENC_VBV_FRAMES        2
 #define WD_VIDEO_ENCODER_H264_PRIVATE_PARAMS     "repeat-headers=1:sliced-threads=1"
 #define WD_VIDEO_ENCODER_H265_PRIVATE_PARAMS     "repeat-headers=1:log-level=warning:pools=none:frame-threads=1"
 /* Bound explicit producer waits on a stalled or lost renderer. */

@@ -54,9 +54,17 @@ With `WAYDISPLAY_PERF_TRACE=1` and `-v`, the client's `perf-frame` line reports 
 
 With STATS logging and `-v`, distinguish three observations.
 
-- The server's `video-gpu/interval` records GPU capture, export and encoding. Its `zero_copy_pct` divides successful GPU encodes by GPU encode attempts. Frames that never reached an attempt are outside that denominator.
+- The server's `video-gpu/interval` records DRM PRIME capture, export and encoding. For NVENC, compare `nvenc_prime_ok` with `nvenc_upload_ok` to include CPU snapshots in the denominator. Its `zero_copy_pct` divides successful GPU encodes by GPU encode attempts. Frames that never reached an attempt are outside that denominator.
 - The viewer's decoder can use VAAPI and still copy decoded frames into system memory. Check decoder selection separately from how SDL displays the result.
 - The server's `client/interval` field `gpu_capable` counts client reports advertising DRM PRIME presentation support. Use `client-gpu-present/interval` for reported frame, failure and fallback counts. A missing interval supplies no evidence about that path.
+
+## NVENC frame ownership
+
+For GPU compositing, CUDA must match the renderer's DRM node by PCI bus ID. The encoder opens a separate GBM/EGL display, loads the driver API at runtime and creates an FFmpeg CUDA pool with NV12 surfaces. A single CUDA kernel reads each 2×2 XRGB or ARGB block through a texture and writes limited-range luma and averaged chroma into that pool. Clamped sampling repeats odd edges. The raw frame stays on the GPU. The encoded bitstream still goes to the CPU for transport.
+
+The encoder waits for the producer's explicit fence or implicit DMA-BUF writer, imports the plane and modifier as an EGL image and registers it read-only with CUDA. It synchronizes before releasing the texture, registration, image and pinned source. Each frame gets its own import. The CUDA context, compiled kernel and output pool survive across frames. CPU snapshots are still possible during startup, capture backoff or while a previous buffer is pinned.
+
+A failed direct import disables that path for the codec until session reset or an epoch change. The worker backs off GPU capture and restarts on the next snapshot with a keyframe. Forced NVENC can still use uploads. Automatic selection can also move to VAAPI or software. The capability handshake and wire format stay unchanged.
 
 ## Ownership
 

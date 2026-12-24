@@ -190,11 +190,14 @@ Use `--video-encoder` on the server to select the encoder backend.
 
 ```sh
 waydisplay-server --video-encoder software
+waydisplay-server --video-encoder nvenc
 waydisplay-server --video-encoder vaapi
 waydisplay-server --video-encoder off
 ```
 
-These are alternative server commands, not commands to run together. `auto` is the default backend; `software` requests CPU encoding, `vaapi` requests supported hardware encoding, and `off` disables encoded video. On the client, `--video-decoder software` requests CPU decoding. H.264/H.265/AV1 availability depends on the codecs and backends present in both builds and at runtime.
+Choose one server command. For each negotiated codec, `auto` tries direct GPU input on the compositor's device first (NVENC, then VAAPI), followed by CPU uploads (NVENC, then VAAPI) and finally software. The Pixman compositor defaults to software. You can force either hardware encoder with Pixman. Explicit `nvenc` and `vaapi` restrict video to that backend. If no video codec matches, the session uses tiles. Use `off` for tiles only.
+
+NVENC needs an FFmpeg build with the requested NVIDIA encoder and working NVIDIA driver libraries on the server. The server tests a keyframe before advertising hardware support. With a compatible NVIDIA compositor, the server imports DMA-BUFs through EGL and uses CUDA to convert pixels directly into NVENC input frames. Check for `NVENC DRM PRIME first packet` with `-v` during video playback. Use `--video-encoder nvenc-upload` for a CPU upload comparison. See [hardware acceptance](docs/hardware-acceptance.md#check-nvidia-encoding) for a test. On the client, `--video-decoder software` requests CPU decoding. H.264, HEVC and AV1 availability depends on both builds and the hardware and drivers at runtime.
 
 ## Security (optional)
 

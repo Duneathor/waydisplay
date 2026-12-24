@@ -1620,6 +1620,44 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
+        if(TARGET PkgConfig::NVENC_PRIME AND WAYDISPLAY_HAVE_H264_SERVER_ENCODER)
+            waydisplay_add_test(
+                NAME waydisplay.nvenc_recovery
+                TARGET waydisplay_test_nvenc_recovery
+                SOURCES tests/video/test_nvenc_recovery.c
+                LIBRARIES waydisplay_video_encoder
+                COMPILE_DEFINITIONS WAYDISPLAY_TEST_VAAPI_VPP=$<BOOL:${WAYDISPLAY_HAVE_VAAPI_SERVER_VPP}>
+                LABELS "video;encoder;nvenc;regression"
+                SKIP_RETURN_CODE 77
+                TIMEOUT 30
+            )
+            foreach(symbol dlopen av_hwdevice_ctx_create avcodec_open2 avcodec_send_frame avcodec_receive_packet
+                           wd_nvenc_prime_create wd_nvenc_prime_frames wd_nvenc_prime_convert wd_nvenc_prime_destroy)
+                target_link_options(waydisplay_test_nvenc_recovery PRIVATE "LINKER:--wrap=${symbol}")
+            endforeach()
+        endif()
+        if(TARGET PkgConfig::NVENC_PRIME)
+            waydisplay_add_test(
+                NAME waydisplay.nvenc_prime_color
+                TARGET waydisplay_test_nvenc_prime
+                SOURCES tests/video/test_nvenc_prime.c
+                LIBRARIES waydisplay_video_encoder PkgConfig::NVENC_PRIME
+                SKIP_RETURN_CODE 77
+                RESOURCE_LOCK nvenc
+                LABELS "hardware;nvenc;video;drm-prime"
+                TIMEOUT 30
+            )
+        endif()
+        waydisplay_add_test(
+            NAME waydisplay.video_encoder_fallback
+            TARGET waydisplay_test_video_encoder_fallback
+            SOURCES tests/video/test_video_encoder_fallback.c
+            LIBRARIES waydisplay_video_encoder
+            LABELS "video;codec;encoder;regression"
+            TIMEOUT 30
+        )
+        target_link_options(waydisplay_test_video_encoder_fallback PRIVATE
+            "LINKER:--wrap=dlopen" "LINKER:--wrap=av_hwdevice_ctx_create")
         waydisplay_add_test(
             NAME waydisplay.video_encoder
             CASES h264 hevc av1
@@ -1786,6 +1824,19 @@ if(WAYDISPLAY_BUILD_TESTS)
                 "waydisplay_test_video_resize_roundtrip must link "
                 "waydisplay_client_runtime for video packet validation")
         endif()
+
+        waydisplay_add_test(
+            NAME waydisplay.video_nvenc_roundtrip
+            CASES h264 hevc av1
+            TARGET waydisplay_test_video_nvenc_roundtrip
+            SOURCES tests/video/test_video_codec_roundtrip.cpp
+            LIBRARIES waydisplay_video_encoder waydisplay_video_decoder waydisplay_client_runtime
+            COMPILE_DEFINITIONS WAYDISPLAY_TEST_NVENC=1
+            SKIP_RETURN_CODE 77
+            RESOURCE_LOCK nvenc
+            LABELS "hardware;video;nvenc;roundtrip"
+            TIMEOUT 45
+        )
 
         waydisplay_add_test(
             NAME waydisplay.video_codec_roundtrip

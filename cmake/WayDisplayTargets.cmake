@@ -177,6 +177,7 @@ target_compile_definitions(waydisplay_video_encoder PRIVATE
     WAYDISPLAY_HAVE_H264_SERVER_ENCODER=$<BOOL:${WAYDISPLAY_HAVE_H264_SERVER_ENCODER}>
     WAYDISPLAY_HAVE_AV1_SERVER_ENCODER=$<BOOL:${WAYDISPLAY_HAVE_AV1_SERVER_ENCODER}>
     WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK=$<BOOL:${WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK}>
+    WAYDISPLAY_HAVE_NVENC_PRIME=$<BOOL:$<TARGET_EXISTS:PkgConfig::NVENC_PRIME>>
     WAYDISPLAY_HAVE_VAAPI_SERVER_VPP=$<BOOL:${WAYDISPLAY_HAVE_VAAPI_SERVER_VPP}>
 )
 
@@ -187,7 +188,19 @@ target_link_libraries(waydisplay_video_encoder PUBLIC
 if(WAYDISPLAY_HAVE_H265_SERVER_ENCODER OR WAYDISPLAY_HAVE_H264_SERVER_ENCODER OR WAYDISPLAY_HAVE_AV1_SERVER_ENCODER)
     target_link_libraries(waydisplay_video_encoder PUBLIC
         PkgConfig::FFMPEG_VIDEO_ENCODER
+        PRIVATE ${CMAKE_DL_LIBS}
     )
+endif()
+if(TARGET PkgConfig::NVENC_PRIME)
+    # Embed portable PTX. Only the host NVIDIA driver compiles it to GPU code.
+    set(_ptx "${CMAKE_CURRENT_SOURCE_DIR}/src/server/nvenc_nv12.ptx")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ptx}")
+    file(READ "${_ptx}" _source)
+    string(REPLACE "\n" "\\n\"\n\"" _source "${_source}")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nvenc_nv12.inc" CONTENT "\"${_source}\"" @ONLY)
+    target_sources(waydisplay_video_encoder PRIVATE src/server/wd_nvenc_prime.c)
+    target_include_directories(waydisplay_video_encoder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(waydisplay_video_encoder PRIVATE PkgConfig::NVENC_PRIME)
 endif()
 if(WAYDISPLAY_HAVE_VAAPI_SERVER_PROFILE_CHECK)
     target_link_libraries(waydisplay_video_encoder PRIVATE PkgConfig::VAAPI_SERVER)

@@ -6,7 +6,8 @@ Run from the repository root on an x86-64 Linux Docker host with BuildKit.
 bash tests/regression/run.sh
 ```
 
-The default measures **five minutes of live traffic** across twelve independent cases.
+The base suite measures **five minutes of live traffic** across twelve independent cases.
+GPU discovery is on by default. Hardware cases can extend the run.
 Allow additional time for the image build, CTest, component benchmarks, startup,
 three seconds of warm-up per case, reconnects and shutdown. Use a shorter run
 while changing the harness, or increase the duration for longer samples.
@@ -26,6 +27,33 @@ open **Arch regression and performance**, choose **Run workflow**, select the
 branch and duration, then download the artifact from the completed run.
 The workflow has no automatic triggers. It uploads available diagnostics on
 failure and keeps them for 14 days.
+
+## Automatic GPU selection
+
+The launcher checks local `/dev/dri/renderD*` devices after building the image. It probes each real render node separately with the benchmark image, unprivileged user and device group. Each probe has network access disabled. The benchmark container receives only the selected nodes. Use a local Docker daemon so host device paths refer to the same machine.
+
+- **AMD and Intel** use the image's `vainfo` to discover 8-bit VAAPI encode and decode support. The three codec cases select hardware separately for each direction and keep software for unsupported directions. Each supported encoder with a video processing entrypoint also gets a GLES2 direct capture case. AMD-only machines need no NVIDIA tools.
+- **NVIDIA** nodes are identified by PCI vendor. The launcher resolves the GPU UUID and tries a one-frame FFmpeg encode for H.264, HEVC and AV1 in the container. Each working codec gets an upload and a direct capture run.
+- **Mixed systems** can select one node for each backend. The launcher prefers the most supported VAAPI codec directions, breaking ties by direct capture coverage, and the most working NVIDIA codecs. Equal scores keep the first node in discovery order. Each direct capture case sets the compositor render device separately.
+- **No usable GPU** leaves all twelve base cases enabled with software codecs. Discovery failures are recorded. A failed benchmark on a selected device still fails the suite.
+
+To avoid probing or exposing GPU devices, run `bash tests/regression/run.sh --cpu-only`. Supplying either `--vaapi PATH` or `--nvenc PATH` disables automatic selection. Pass both to test specific devices together. Explicit requests are strict. `--io-uring` remains independent and opt-in.
+
+See `gpu-discovery.log` and `probe-renderD*.log` for decisions and diagnostics. The JSON reports include `gpu_mode`, `gpu_discovery`, `render_node`, `vaapi_paths`, `vaapi_prime_codecs`, selected NVIDIA settings when applicable, and `planned_live_seconds`.
+
+## Using NVIDIA encoding
+
+Use a Linux host with the NVIDIA driver, NVIDIA Container Toolkit configured for Docker and a working NVIDIA DRM render node. Identify the matching PCI device with `nvidia-smi --query-gpu=pci.bus_id,name --format=csv` and `ls -l /dev/dri/by-path`. Substitute that node below.
+
+```sh
+bash tests/regression/run.sh --nvenc /dev/dri/renderD128
+```
+
+This explicit override adds four measured runs (100 seconds at the default duration). H.264 and HEVC each get a CPU-upload baseline followed by a direct DMA-BUF run. Both use the same GLES2 compositor, software decoder, full security and motion workload. Use `--nvenc-codec h265` to limit the comparison, or repeat the option for any combination of `h264`, `h265` and `av1`. Only request codecs that the GPU and FFmpeg can encode. AV1 encoding requires a capable GPU. Using `--nvenc-codec` alone requires automatic selection to find a device that supports every requested codec.
+
+The launcher passes the selected GPU UUID and render node to Docker with compute, video, graphics and utility driver capabilities. The selected node is also used for the CUDA color test. Its linear GBM fixture may skip on drivers without a mappable test surface. A requested live PRIME run fails if only uploads occur, if conversion failures are measured or if no video reaches the decoder. Startup and occasional pinned-buffer snapshots can use CPU uploads and are counted separately.
+
+Check `summary.json` for `gpu_nvenc_prime_ok`, `gpu_nvenc_upload_ok`, `gpu_nvenc_prime_failed`, `nvenc_prime_pct` and `nvenc_convert_avg_us`. Compare the signed `prime_minus_upload` differences in traffic, frame timing, CPU and memory for passing pairs. The first interval is discarded to exclude warmup. Use the full report for raw interval records and failures.
 
 ## Using host io_uring and VA-API
 
@@ -50,9 +78,10 @@ bash tests/regression/run.sh --io-uring --vaapi /dev/dri/renderD128
   The runner saves `vainfo.log` and matches H.264 High, HEVC Main and AV1
   Profile 0 for encode and decode separately. Each advertised direction is
   required to work in that codec's live case. Other directions use software.
-  A failed probe or no matching profile fails the run. Pixman still captures
-  frames on the CPU. Use [hardware acceptance](../../docs/hardware-acceptance.md)
-  separately for GPU compositing and DRM PRIME export.
+  A failed explicit probe or no matching profile fails the run. The base
+  cases retain Pixman capture. Additional `vaapi-<codec>-prime` cases require
+  measured DRM PRIME export and successful hardware encoding with GLES2.
+  See [hardware acceptance](../../docs/hardware-acceptance.md) for details.
 
 Check `summary.json` for `kernel_settings`, `require_io_uring`, `socket_fallbacks`,
 `uring_completions`, `render_node` and `vaapi_paths`. The completion counts
@@ -93,8 +122,8 @@ Pixman compositor and software codecs.
 | h265 | full | Force H.265 and check decoded presentations |
 | av1 | full | Force AV1 and check decoded presentations |
 
-The default container has an isolated loopback interface, no external network, published
-ports, host display, GPU or host credentials. The build needs network access.
+The container uses isolated loopback with no external network, published
+ports, host display or host credentials. GPU access depends on device selection. The build needs network access.
 Secure cases generate temporary local credentials. Run trusted checkouts and
 review logs before sharing them. Live audio is disabled. Without a PipeWire
 service, the server can log a private sink creation error at startup. Separate

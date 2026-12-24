@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import resource
 import shutil
 import subprocess
@@ -14,6 +13,7 @@ import sys
 import time
 from xml.etree.ElementTree import ParseError
 
+from gpu_probe import probe_vaapi
 from report import ctest_result, live_result, summary, value
 
 ROOT = Path("/work")
@@ -37,6 +37,11 @@ for base in ("tiles", "capped", "input", "full"):
     CASES[base + "-tcp"] = CASES[base].copy()
 
 
+def nvenc_cases(codecs):
+    return {f"nvenc-{codec}-{path}": ["--full", "--video-mode", "force", "--video-codec", codec,
+                                      "--nvenc-path", path] for codec in codecs for path in ("upload", "prime")}
+
+
 def kernel_settings():
     settings = {"io_uring_disabled": None, "memlock_bytes": resource.getrlimit(resource.RLIMIT_MEMLOCK)[0]}
     try:
@@ -50,27 +55,9 @@ def kernel_settings():
     return settings
 
 
-def vaapi_paths(text):
-    # Match the same 8-bit profiles and entrypoints as the production probes.
-    paths = {}
-    for codec, profile in (("h264", "H264High"), ("h265", "HEVCMain"), ("av1", "AV1Profile0")):
-        entries = set(re.findall(rf"VAProfile{profile}\s*:\s*VAEntrypoint(\w+)", text))
-        encode = bool(entries & {"EncSlice", "EncSliceLP"})
-        decode = "VLD" in entries
-        if encode or decode:
-            paths[codec] = "both" if encode and decode else "encode" if encode else "decode"
-    return paths
-
-
-def probe_vaapi(node):
-    log = OUT / "vainfo.log"
-    with log.open("w") as stream:
-        probe = subprocess.run(["vainfo", "--display", "drm", "--device", node],
-                               stdout=stream, stderr=subprocess.STDOUT, timeout=30)
-    paths = vaapi_paths(log.read_text(errors="replace"))
-    if probe.returncode or not paths:
-        raise ValueError(f"no compatible VAAPI profiles on {node}, check permissions and driver in vainfo.log")
-    return paths
+def vaapi_prime_cases(codecs):
+    return {f"vaapi-{codec}-prime": ["--full", "--video-mode", "force", "--video-codec", codec,
+                                     "--require-gpu-encode"] for codec in codecs}
 
 
 def csv_rows(path):
@@ -87,11 +74,13 @@ def live_command(name, settings, seconds, installed, vaapi=None):
     flags.extend(["--tile-transport", transport])
     if profile != "--plaintext":
         flags.append("--provision-security")
-    flags.extend(["--vaapi-video", vaapi] if vaapi else ["--software-video"])
+    gpu = "--nvenc-path" in flags or "--require-gpu-encode" in flags
+    if not gpu:
+        flags.extend(["--vaapi-video", vaapi] if vaapi else ["--software-video"])
     return [sys.executable, TOOLS / "live_runner.py", profile, installed, *flags,
             "--workload", RELEASE / "waydisplay_perf_live_workload", "--out", OUT / name,
             "--warmup", "3", "--duration", str(seconds), "--repeats", "1", "--display-size", "800x600",
-            "--session-fps", "60", "--compositor-renderer", "pixman", "--measure-loopback"]
+            "--session-fps", "60", "--compositor-renderer", "gles2" if gpu else "pixman", "--measure-loopback"]
 
 
 def collect(step, require_uring=False):
@@ -103,7 +92,7 @@ def collect(step, require_uring=False):
         if require_uring and any(c["name"] == "waydisplay.performance_secure_udp" and c["status"] == "skipped"
                                  for c in step["cases"]):
             raise ValueError("required secure UDP io_uring test skipped")
-    elif name in CASES:
+    elif name in CASES or name.startswith(("nvenc-", "vaapi-")):
         step.update(live_result(OUT / name))
         run = step["metrics"]
         if run["status"] != "passed":
@@ -132,13 +121,31 @@ def collect(step, require_uring=False):
         step["samples"] = csv_rows(OUT / (name + ".log"))
 
 
-def execute(name, command, require_uring=False):
+def step_environment(name, nvenc_node, render_node):
+    if name == "fallback":
+        return dict(os.environ, WAYDISPLAY_REGRESSION_ISOLATE_UDP="1")
+    if name.startswith("nvenc-") or name == "ctest":
+        node = nvenc_node
+    elif name.startswith("vaapi-"):
+        node = render_node
+    else:
+        node = None
+    if node or (render_node and name in ("ctest", "h264", "h265", "av1")):
+        env = os.environ.copy()
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        if node:
+            env["WLR_RENDER_DRM_DEVICE"] = str(node)
+        return env
+    return None
+
+
+def execute(name, command, require_uring=False, nvenc_node=None, render_node=None):
     print(f"Running {name}", flush=True)
     start = time.monotonic()
     step = dict(name=name, status="failed", command=list(map(str, command)), log=name + ".log")
     try:
         with (OUT / step["log"]).open("w") as log, (OUT / (name + ".stderr")).open("w") as errors:
-            env = dict(os.environ, WAYDISPLAY_REGRESSION_ISOLATE_UDP="1") if name == "fallback" else None
+            env = step_environment(name, nvenc_node, render_node)
             result = subprocess.run(command, stdout=log, stderr=errors, env=env)
         step["exit_code"] = result.returncode
         if name.startswith("transport-") and result.returncode == 77:
@@ -167,8 +174,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=25, help="measured seconds per live case, 10 to 300")
     parser.add_argument("--require-io-uring", action="store_true")
+    parser.add_argument("--gpu-mode", choices=("auto", "cpu", "manual"), default="manual")
+    parser.add_argument("--gpu-note", action="append", default=[])
     parser.add_argument("--render-node", type=Path)
+    parser.add_argument("--nvenc-node", type=Path)
+    parser.add_argument("--nvenc-codec", choices=("h264", "h265", "av1"), action="append")
     args = parser.parse_args()
+    if args.gpu_mode == "cpu" and (args.nvenc_node or args.render_node):
+        parser.error("CPU-only mode cannot select a GPU")
+    if args.nvenc_codec and not args.nvenc_node:
+        parser.error("--nvenc-codec requires --nvenc and a render node")
+    cases = dict(CASES)
     if not 10 <= args.seconds <= 300:
         parser.error("choose 10 to 300 seconds per case")
     if any(OUT.iterdir()):
@@ -176,19 +192,29 @@ def main():
     revision = os.getenv("REVISION", "local")
     report = dict(schema=1, status="running", revision=revision, started_utc=datetime.datetime.now(datetime.UTC).isoformat(),
                   kernel=platform.release(), machine=platform.machine(), cpus=sorted(os.sched_getaffinity(0)),
-                  seconds_per_case=args.seconds, planned_live_seconds=len(CASES) * args.seconds,
+                  seconds_per_case=args.seconds, planned_live_seconds=len(cases) * args.seconds,
                   steps=[], scope="Isolated loopback, Pixman, software Vulkan, audio off, 2 s statistics",
                   require_io_uring=args.require_io_uring, kernel_settings=kernel_settings(),
-                  render_node=str(args.render_node) if args.render_node else None, vaapi_paths={})
+                  gpu_mode=args.gpu_mode, gpu_discovery=args.gpu_note,
+                  render_node=str(args.render_node) if args.render_node else None, vaapi_paths={}, vaapi_prime_codecs=[])
+    if args.nvenc_node:
+        report.update(nvenc_node=str(args.nvenc_node), nvenc_codecs=args.nvenc_codec or ["h264", "h265"])
+        cases.update(nvenc_cases(report["nvenc_codecs"]))
+        report["scope"] += ". NVENC pairs use GLES2 and software decoding"
     if args.render_node:
-        os.environ.pop("LIBGL_ALWAYS_SOFTWARE", None)
         try:
-            report["vaapi_paths"] = probe_vaapi(args.render_node)
+            with (OUT / "vainfo.log").open("w") as stream:
+                paths, prime = probe_vaapi(args.render_node, stream)
+            report.update(vaapi_paths=paths, vaapi_prime_codecs=prime)
+            cases.update(vaapi_prime_cases(prime))
+            if prime:
+                report["scope"] += ". VAAPI direct capture uses GLES2"
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             report.update(status="failed", failures=["vainfo"], error=str(exc))
             save(report)
             print(exc, file=sys.stderr)
             return 1
+    report["planned_live_seconds"] = len(cases) * args.seconds
     save(report)
     shutil.copy(ROOT / "packages.txt", OUT)
     installed = Path(os.environ["XDG_RUNTIME_DIR"]) / "installed"
@@ -207,10 +233,10 @@ def main():
     for mode in ("udp", "tcp-server", "tcp-client"):
         commands["transport-" + mode] = [RELEASE / "waydisplay_perf_transport", "--mode", mode,
                                          "--warmup", "1", "--duration", "2", "--repeats", "2"]
-    for name, settings in CASES.items():
+    for name, settings in cases.items():
         commands[name] = live_command(name, settings, args.seconds, installed, report["vaapi_paths"].get(name))
     for name, command in commands.items():
-        report["steps"].append(execute(name, command, args.require_io_uring))
+        report["steps"].append(execute(name, command, args.require_io_uring, args.nvenc_node, args.render_node))
         save(report)
     failures = [step["name"] for step in report["steps"] if step["status"] == "failed"]
     measured = sum(s.get("metrics", {}).get("loopback_sample_s", 0) for s in report["steps"])

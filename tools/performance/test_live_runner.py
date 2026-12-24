@@ -61,6 +61,63 @@ class LiveRunnerTest(unittest.TestCase):
         server = specs["plaintext"]["server"]
         self.assertEqual(server[server.index("--udp-port") + 1], "5501")
 
+    def test_force_nvenc_with_software_decoder(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        with unittest.mock.patch("sys.argv", [
+            "live_runner", "--plaintext", str(self.directory), "--workload", workload,
+            "--out", str(self.directory / "output"), "--video-mode", "force", "--nvenc-video",
+        ]):
+            specs, _ = live_runner.profiles(live_runner.options())
+        server, client = (specs["plaintext"][key] for key in ("server", "client"))
+        self.assertEqual(server[server.index("--video-encoder") + 1], "nvenc")
+        self.assertEqual(client[client.index("--video-decoder") + 1], "software")
+        actual = "video encoder configured: backend=hevc_nvenc codec=h265"
+        self.assertEqual(live_runner.nvenc_encoders(actual), ["hevc_nvenc"])
+        for log in ("video_encoder_policy=nvenc", actual + "\nvideo encoder configured: backend=libx265"):
+            with self.assertRaises(live_runner.RunFailure):
+                live_runner.nvenc_encoders(log)
+
+    def test_nvenc_path_requires_measured_packets(self):
+        args = unittest.mock.Mock(compositor_renderer="gles2", display_size="800x600", nvenc_path="prime")
+        fields = dict(capture_attempts="6", export_ok="6", eligible="6", encode_attempts="6", encode_ok="6",
+                      nvenc_prime_ok="6", nvenc_upload_ok="2", nvenc_prime_failed="0", nvenc_convert_ns="600000")
+        reports = [dict(group="video-gpu", fields=fields)] * 3
+        run = dict(active_renderer="gles2", initial_output="800x600", encoder_policy="nvenc", video_presents=12,
+                   **live_runner.gpu_metrics(reports))
+        live_runner.check_nvenc_path(args, run)
+        self.assertEqual(run["gpu_nvenc_prime_ok"], 12)
+        self.assertEqual(run["nvenc_convert_avg_us"], 100)
+        self.assertEqual(run["nvenc_prime_pct"], 75)
+        for key, val in (("gpu_nvenc_prime_ok", 0), ("gpu_nvenc_prime_failed", 1), ("gpu_nvenc_convert_ns", 0),
+                         ("gpu_intervals", 0), ("video_presents", 0), ("encoder_policy", "nvenc-upload")):
+            with self.subTest(key=key), self.assertRaises(live_runner.RunFailure):
+                live_runner.check_nvenc_path(args, dict(run, **{key: val}))
+        args.nvenc_path = "upload"
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_nvenc_path(args, run)
+        run.update(encoder_policy="nvenc-upload", gpu_nvenc_prime_ok=0, gpu_nvenc_convert_ns=0)
+        live_runner.check_nvenc_path(args, run)
+        self.assertEqual(run["nvenc_prime_pct"], 0)
+        del run["gpu_nvenc_upload_ok"]
+        with self.assertRaises(live_runner.RunFailure):
+            live_runner.check_nvenc_path(args, run)
+
+    def test_nvenc_path_commands(self):
+        self.binary("waydisplay-server", SERVER)
+        self.binary("waydisplay-client", CLIENT)
+        workload = self.binary("workload", "#!/bin/sh\nexit 0\n")
+        for path, policy in (("prime", "nvenc"), ("upload", "nvenc-upload")):
+            with unittest.mock.patch("sys.argv", [
+                "live_runner", "--plaintext", str(self.directory), "--workload", workload,
+                "--out", str(self.directory / "output"), "--video-mode", "force", "--nvenc-path", path,
+            ]):
+                specs, _ = live_runner.profiles(live_runner.options())
+            server, client = (specs["plaintext"][key] for key in ("server", "client"))
+            self.assertEqual(server[server.index("--video-encoder") + 1], policy)
+            self.assertEqual(client[client.index("--video-decoder") + 1], "software")
+
     def test_force_vaapi_per_endpoint(self):
         self.binary("waydisplay-server", SERVER)
         self.binary("waydisplay-client", CLIENT)

@@ -1,0 +1,88 @@
+// One thread writes a 2x2 NV12 block. Point sampling with clamp addressing
+// replicates the last visible pixel on odd edges. BT.601 limited range.
+.version 6.0
+.target sm_52
+.address_size 64
+
+.visible .entry convert(
+    .param .u64 image, .param .u64 luma, .param .u64 chroma,
+    .param .u32 y_pitch, .param .u32 uv_pitch,
+    .param .u32 width, .param .u32 height, .param .u32 rgba)
+{
+    .reg .pred outside, more, swap;
+    .reg .u64 texobj, yp, uvp, dst, offset;
+    .reg .u32 x, y, dx, dy, i, stride, limit, first, g, last, r, b, a;
+    .reg .s32 sr, sg, sb, val, u, v;
+    .reg .f32 tx, ty;
+    mov.u32 x, %ctaid.x;
+    mov.u32 dx, %ntid.x;
+    mov.u32 dy, %tid.x;
+    mad.lo.u32 x, x, dx, dy;
+    shl.b32 x, x, 1;
+    ld.param.u32 limit, [width];
+    setp.ge.u32 outside, x, limit;
+    @outside ret;
+    mov.u32 y, %ctaid.y;
+    mov.u32 dx, %ntid.y;
+    mov.u32 dy, %tid.y;
+    mad.lo.u32 y, y, dx, dy;
+    shl.b32 y, y, 1;
+    ld.param.u32 limit, [height];
+    setp.ge.u32 outside, y, limit;
+    @outside ret;
+
+    ld.param.u64 texobj, [image];
+    ld.param.u64 yp, [luma];
+    ld.param.u64 uvp, [chroma];
+    ld.param.u32 stride, [uv_pitch];
+    shr.u32 dy, y, 1;
+    mad.wide.u32 uvp, dy, stride, uvp;
+    cvt.u64.u32 offset, x;
+    add.u64 uvp, uvp, offset;
+    ld.param.u32 stride, [y_pitch];
+    ld.param.u32 i, [rgba];
+    setp.ne.u32 swap, i, 0;
+    mov.u32 i, 0;
+    mov.s32 sr, 0;
+    mov.s32 sg, 0;
+    mov.s32 sb, 0;
+pixel:
+    and.b32 dx, i, 1;
+    shr.u32 dy, i, 1;
+    add.u32 dx, x, dx;
+    add.u32 dy, y, dy;
+    cvt.rn.f32.u32 tx, dx;
+    cvt.rn.f32.u32 ty, dy;
+    add.f32 tx, tx, 0.5;
+    add.f32 ty, ty, 0.5;
+    tex.2d.v4.u32.f32 {first,g,last,a}, [texobj, {tx,ty}];
+    selp.u32 r, first, last, swap;
+    selp.u32 b, last, first, swap;
+    add.s32 sr, sr, r;
+    add.s32 sg, sg, g;
+    add.s32 sb, sb, b;
+    mad.lo.s32 val, r, 66, 4224;
+    mad.lo.s32 val, g, 129, val;
+    mad.lo.s32 val, b, 25, val;
+    shr.s32 val, val, 8;
+    mad.wide.u32 dst, dy, stride, yp;
+    cvt.u64.u32 offset, dx;
+    add.u64 dst, dst, offset;
+    st.global.u8 [dst], val;
+    add.u32 i, i, 1;
+    setp.lt.u32 more, i, 4;
+    @more bra pixel;
+
+    // Four-pixel sums, rounded once after the box filter.
+    mad.lo.s32 u, sr, -38, 131584;
+    mad.lo.s32 u, sg, -74, u;
+    mad.lo.s32 u, sb, 112, u;
+    shr.s32 u, u, 10;
+    mad.lo.s32 v, sr, 112, 131584;
+    mad.lo.s32 v, sg, -94, v;
+    mad.lo.s32 v, sb, -18, v;
+    shr.s32 v, v, 10;
+    st.global.u8 [uvp], u;
+    st.global.u8 [uvp+1], v;
+    ret;
+}

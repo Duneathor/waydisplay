@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <numeric>
 #include <vector>
@@ -31,11 +32,18 @@ using waydisplay::ClientVideoPixelFormat;
         }                                                                                                                                  \
     } while (false)
 
+#ifdef WAYDISPLAY_TEST_NVENC
+// Use a surface above the hardware minimum and exercise odd-edge padding.
+constexpr const char* kBackend = "nvenc";
+constexpr uint32_t kWidth = 321, kHeight = 257, kResizeWidth = 335, kResizeHeight = 263, kStride = 344;
+#else
+constexpr const char* kBackend = "software";
 constexpr uint32_t kWidth         = 65;
 constexpr uint32_t kHeight        = 49;
 constexpr uint32_t kResizeWidth   = 67;
 constexpr uint32_t kResizeHeight  = 51;
 constexpr uint32_t kStride        = 72;
+#endif
 constexpr uint64_t kFrameStepUsec = UINT64_C(33333);
 
 uint32_t coded_dimension(uint32_t value) {
@@ -126,6 +134,12 @@ bool configure_pair(wd_video_encoder* encoder, ClientVideoDecoder* decoder, uint
     encoder_config.bitrate_kib_per_second = 4096;
     encoder_config.codec                  = codec;
     CHECK(wd_video_encoder_configure(encoder, &encoder_config));
+#ifdef WAYDISPLAY_TEST_NVENC
+    const char* expected = codec == WD_VIDEO_CODEC_H264 ? "h264_nvenc" : codec == WD_VIDEO_CODEC_H265 ? "hevc_nvenc" : "av1_nvenc";
+    CHECK(std::strcmp(wd_video_encoder_backend_name(encoder), expected) == 0);
+    CHECK((wd_video_encoder_capabilities(encoder).hardware & codec) != 0);
+    CHECK(!wd_video_encoder_supports_drm_prime(encoder));
+#endif
 
     ClientVideoDecoderConfig decoder_config{};
     decoder_config.session_id       = encoder_config.session_id;
@@ -145,7 +159,7 @@ bool configure_pair(wd_video_encoder* encoder, ClientVideoDecoder* decoder, uint
 bool run_codec(uint32_t codec) {
     wd_video_encoder*   encoder = nullptr;
     ClientVideoDecoder* decoder = nullptr;
-    CHECK(wd_video_encoder_create(&encoder, "software"));
+    CHECK(wd_video_encoder_create(&encoder, kBackend));
     CHECK(waydisplay::client_video_decoder_create(&decoder));
     CHECK(configure_pair(encoder, decoder, codec, 1));
 
@@ -316,7 +330,7 @@ bool run_codec(uint32_t codec) {
 bool run_dropped_reference_recovery(uint32_t codec) {
     wd_video_encoder*   encoder = nullptr;
     ClientVideoDecoder* decoder = nullptr;
-    CHECK(wd_video_encoder_create(&encoder, "software"));
+    CHECK(wd_video_encoder_create(&encoder, kBackend));
     CHECK(waydisplay::client_video_decoder_create(&decoder));
     CHECK(configure_pair(encoder, decoder, codec, 7));
 
@@ -396,7 +410,7 @@ int main(int argc, char** argv) {
         return 1;
     wd_video_encoder*   encoder = nullptr;
     ClientVideoDecoder* decoder = nullptr;
-    if (!wd_video_encoder_create(&encoder, "software") || !waydisplay::client_video_decoder_create(&decoder))
+    if (!wd_video_encoder_create(&encoder, kBackend) || !waydisplay::client_video_decoder_create(&decoder))
     {
         wd_video_encoder_destroy(encoder);
         waydisplay::client_video_decoder_destroy(decoder);

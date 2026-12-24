@@ -307,7 +307,8 @@ def gpu_metrics(reports):
     # Like the client counters, the first report may include warmup.
     samples = [row["fields"] for row in reports if row["group"] == "video-gpu"][1:]
     keys = ("capture_attempts", "export_ok", "export_failed", "eligible", "ineligible",
-            "import_unavailable", "backoff_frames", "encode_attempts", "encode_ok", "encode_failed")
+            "import_unavailable", "backoff_frames", "encode_attempts", "encode_ok", "encode_failed",
+            "nvenc_prime_ok", "nvenc_upload_ok", "nvenc_prime_failed", "nvenc_convert_ns")
     totals = {"gpu_intervals": len(samples)}
     for key in keys:
         if samples and all(row.get(key, "").isdecimal() for row in samples):
@@ -315,12 +316,12 @@ def gpu_metrics(reports):
     return totals
 
 
-def check_gpu_encode(args, run):
+def check_gpu_encode(args, run, policy="vaapi"):
     renderer = run.get("active_renderer")
     if renderer not in ("gles2", "vulkan") or args.compositor_renderer not in (None, "auto", renderer):
         raise RunFailure(f"unexpected GPU renderer: {renderer}")
-    if run.get("encoder_policy") != "vaapi":
-        raise RunFailure("server did not select the requested VAAPI policy")
+    if run.get("encoder_policy") != policy:
+        raise RunFailure(f"server did not select the requested {policy.upper()} policy")
     if run.get("initial_output") != args.display_size:
         raise RunFailure("initial server output differs from requested display size")
     if not run["gpu_intervals"]:
@@ -334,6 +335,31 @@ def check_gpu_encode(args, run):
             raise RunFailure(f"no measured GPU activity for {field}")
 
 
+def check_nvenc_path(args, run):
+    if not run.get("video_presents"):
+        raise RunFailure("no decoded NVENC video presentations")
+    keys = ("gpu_nvenc_prime_ok", "gpu_nvenc_upload_ok", "gpu_nvenc_prime_failed", "gpu_nvenc_convert_ns")
+    if not run.get("gpu_intervals") or any(key not in run for key in keys):
+        run["status"] = "insufficient"
+        raise RunFailure("missing complete NVENC interval counters")
+    direct, uploaded, failed, elapsed = (run[key] for key in keys)
+    if args.nvenc_path == "prime":
+        check_gpu_encode(args, run, "nvenc")
+        if not direct or not elapsed or failed or direct != run["gpu_encode_ok"]:
+            raise RunFailure("NVENC DRM PRIME conversion or encoding failed or produced no packets")
+        run["nvenc_convert_avg_us"] = elapsed / direct / 1000
+    elif run.get("encoder_policy") != "nvenc-upload" or not uploaded or direct or failed:
+        raise RunFailure("expected an NVENC upload-only run")
+    run["nvenc_prime_pct"] = direct * 100.0 / (direct + uploaded)
+
+
+def nvenc_encoders(server_text):
+    encoders = sorted(set(re.findall(r"video encoder configured: backend=([\w-]+)", server_text)))
+    if not encoders or any(name not in ("h264_nvenc", "hevc_nvenc", "av1_nvenc") for name in encoders):
+        raise RunFailure(f"expected exclusively NVENC video, found configured encoders {encoders}")
+    return encoders
+
+
 def compare_results(current, baseline):
     if current.get("schema") != 2 or baseline.get("schema") != 2:
         raise RunFailure("comparison requires schema 2 manifests with validated shutdown and build settings")
@@ -343,8 +369,8 @@ def compare_results(current, baseline):
     if current["options"].get("require_gpu_encode", False) != baseline["options"].get("require_gpu_encode", False):
         raise RunFailure("comparison mismatch in require_gpu_encode")
     for key in ("tile_transport", "link_cap_kib_per_sec", "measure_loopback", "scenario", "duration", "warmup", "input_timeout", "display_size", "session_fps", "video_mode", "video_codec",
-                "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "vaapi_video", "diagnostics"):
-        default = False if key == "measure_loopback" else None
+                "audio", "interactive", "reconnect", "compositor_renderer", "software_video", "vaapi_video", "nvenc_video", "nvenc_path", "diagnostics"):
+        default = False if key in ("measure_loopback", "nvenc_video") else None
         if current["options"].get(key, default) != baseline["options"].get(key, default):
             raise RunFailure(f"comparison mismatch in {key}")
     rows = []
@@ -555,8 +581,12 @@ def measure_session(args, spec, profile, directory, run, env, password):
         run.update(tile_transport=selections[0], requested_tile_transport=args.tile_transport)
         if args.tile_transport not in ("auto", selections[0]):
             raise RunFailure(f"server did not honor {args.tile_transport} tile transport")
-    if ready := re.search(r"server ready: tcp=.*? output=(\d+x\d+) renderer=(\w+) video_encoder_policy=(\w+)", server_text):
+    if ready := re.search(r"server ready: tcp=.*? output=(\d+x\d+) renderer=(\w+) video_encoder_policy=([\w-]+)", server_text):
         run.update(initial_output=ready[1], active_renderer=ready[2], encoder_policy=ready[3])
+    if args.nvenc_video or args.nvenc_path:
+        run["nvenc_encoders"] = nvenc_encoders(server_text)
+        if args.nvenc_path:
+            check_nvenc_path(args, run)
     if args.vaapi_video:
         run["vaapi_video"] = args.vaapi_video
         if args.vaapi_video in ("encode", "both") and not re.search(
@@ -612,6 +642,10 @@ def options():
     parser.add_argument("--compositor-renderer", choices=("auto", "pixman", "gles2", "vulkan"))
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument("--software-video", action="store_true")
+    backend.add_argument("--nvenc-path", choices=("prime", "upload"),
+                         help="Require measured NVENC DRM PRIME or upload packets and software decoding")
+    backend.add_argument("--nvenc-video", action="store_true",
+                         help="Require confirmed NVIDIA encoding with software decoding")
     backend.add_argument("--vaapi-video", choices=("encode", "decode", "both"),
                          help="Force VAAPI on selected endpoints and software on the other endpoint")
     backend.add_argument("--require-gpu-encode", action="store_true",
@@ -620,6 +654,10 @@ def options():
     args = parser.parse_args()
     if args.link_cap_kib_per_sec is not None and not 1 <= args.link_cap_kib_per_sec <= 0xffffffff:
         parser.error("link cap must be a positive uint32")
+    if args.nvenc_path and (args.video_mode != "force" or (args.nvenc_path == "prime" and args.compositor_renderer == "pixman")):
+        parser.error("--nvenc-path requires forced video and PRIME needs a GPU compositor")
+    if args.nvenc_video and args.video_mode != "force":
+        parser.error("--nvenc-video requires --video-mode force")
     if args.vaapi_video and args.video_mode != "force":
         parser.error("--vaapi-video requires --video-mode force")
     if args.require_gpu_encode and (args.video_mode != "force" or args.compositor_renderer == "pixman"):
@@ -684,6 +722,9 @@ def profiles(args):
             server.extend(("--compositor-renderer", args.compositor_renderer))
         if args.diagnostics != "off" and args.video_mode == "off":
             server.extend(("--video-encoder", "off"))
+        elif args.nvenc_video or args.nvenc_path:
+            server.extend(("--video-encoder", "nvenc-upload" if args.nvenc_path == "upload" else "nvenc"))
+            client.extend(("--video-decoder", "software"))
         elif args.vaapi_video:
             server.extend(("--video-encoder", "software" if args.vaapi_video == "decode" else "vaapi"))
             client.extend(("--video-decoder", "software" if args.vaapi_video == "encode" else "vaapi"))

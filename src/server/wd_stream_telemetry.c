@@ -136,6 +136,10 @@ static void wd_stats_accumulate(struct wd_stats* dst, const struct wd_stats* src
     dst->video_gpu_encode_attempts += src->video_gpu_encode_attempts;
     dst->video_gpu_encode_success += src->video_gpu_encode_success;
     dst->video_gpu_encode_failed += src->video_gpu_encode_failed;
+    dst->video_nvenc_prime_ok += src->video_nvenc_prime_ok;
+    dst->video_nvenc_upload_ok += src->video_nvenc_upload_ok;
+    dst->video_nvenc_prime_failed += src->video_nvenc_prime_failed;
+    dst->video_nvenc_convert_ns += src->video_nvenc_convert_ns;
     dst->video_tcp_send_failed += src->video_tcp_send_failed;
     dst->video_keyframe_skipped_pending += src->video_keyframe_skipped_pending;
     dst->video_control_frames_tx += src->video_control_frames_tx;
@@ -875,12 +879,13 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
             (unsigned long long)s.video_resets, (unsigned long long)s.video_resize_resets);
 
         if (s.video_gpu_capture_attempts != 0 || s.video_gpu_unavailable_frames != 0 || s.video_gpu_backoff_frames != 0 ||
-            s.video_gpu_encode_attempts != 0)
+            s.video_gpu_encode_attempts != 0 || s.video_nvenc_upload_ok != 0)
         {
             WD_LOG_STATS(
                 "video-gpu/interval: capture_attempts=%llu export_ok=%llu export_failed=%llu ineligible=%llu "
                 "eligible=%llu invalid=%llu dimensions=%llu planes=%llu format=%llu stride=%llu fence_export=%llu "
-                "import_unavailable=%llu backoff_frames=%llu encode_attempts=%llu encode_ok=%llu encode_failed=%llu zero_copy_pct=%.1f",
+                "import_unavailable=%llu backoff_frames=%llu encode_attempts=%llu encode_ok=%llu encode_failed=%llu zero_copy_pct=%.1f "
+                "nvenc_prime_ok=%llu nvenc_upload_ok=%llu nvenc_prime_failed=%llu nvenc_convert_ns=%llu",
                 (unsigned long long)s.video_gpu_capture_attempts, (unsigned long long)s.video_gpu_export_success,
                 (unsigned long long)s.video_gpu_export_failed, (unsigned long long)s.video_gpu_frame_ineligible,
                 (unsigned long long)s.video_gpu_capture_eligibility[WD_GPU_CAPTURE_ELIGIBLE],
@@ -893,7 +898,9 @@ void wd_stream_sample_and_maybe_log_stats(struct wd_server* server, bool log_sta
                 (unsigned long long)s.video_gpu_unavailable_frames, (unsigned long long)s.video_gpu_backoff_frames,
                 (unsigned long long)s.video_gpu_encode_attempts, (unsigned long long)s.video_gpu_encode_success,
                 (unsigned long long)s.video_gpu_encode_failed,
-                s.video_gpu_encode_attempts ? (double)s.video_gpu_encode_success * 100.0 / (double)s.video_gpu_encode_attempts : 0.0);
+                s.video_gpu_encode_attempts ? (double)s.video_gpu_encode_success * 100.0 / (double)s.video_gpu_encode_attempts : 0.0,
+                (unsigned long long)s.video_nvenc_prime_ok, (unsigned long long)s.video_nvenc_upload_ok,
+                (unsigned long long)s.video_nvenc_prime_failed, (unsigned long long)s.video_nvenc_convert_ns);
         }
     }
 
