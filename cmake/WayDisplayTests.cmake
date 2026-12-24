@@ -1395,6 +1395,25 @@ if(WAYDISPLAY_BUILD_TESTS)
             )
             set_tests_properties(waydisplay.xdg_configure_guards PROPERTIES LABELS "wayland;wlroots;xdg;regression;compositor")
         endif()
+        if(WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE)
+            pkg_check_modules(TEST_DBUS QUIET IMPORTED_TARGET dbus-1)
+            find_program(DBUS_RUN_SESSION dbus-run-session)
+            if(TARGET PkgConfig::TEST_DBUS AND DBUS_RUN_SESSION)
+                add_executable(waydisplay_test_audio_dbus_shutdown
+                    tests/audio/test_audio_dbus_shutdown.c src/server/wd_audio_capture.c)
+                waydisplay_apply_common_warnings(waydisplay_test_audio_dbus_shutdown)
+                target_include_directories(waydisplay_test_audio_dbus_shutdown PRIVATE src/server)
+                target_compile_definitions(waydisplay_test_audio_dbus_shutdown PRIVATE WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE=1)
+                target_link_libraries(waydisplay_test_audio_dbus_shutdown PRIVATE waydisplay_common
+                    PkgConfig::PIPEWIRE_AUDIO PkgConfig::TEST_DBUS Threads::Threads ${CMAKE_DL_LIBS})
+                add_test(NAME waydisplay.audio_dbus_shutdown
+                    COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:waydisplay_test_audio_dbus_shutdown>)
+                set_tests_properties(waydisplay.audio_dbus_shutdown PROPERTIES
+                    ENVIRONMENT "PIPEWIRE_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-waydisplay-runtime;PIPEWIRE_REMOTE=waydisplay-missing"
+                    LABELS "audio;lifecycle;regression" TIMEOUT 15)
+                set_property(GLOBAL APPEND PROPERTY WAYDISPLAY_TEST_TARGETS waydisplay_test_audio_dbus_shutdown)
+            endif()
+        endif()
         if(WAYDISPLAY_HAVE_PIPEWIRE_AUDIO_CAPTURE AND WAYDISPLAY_HAVE_OPUS_AUDIO AND NOT WAYDISPLAY_LOG_LEVEL STREQUAL "OFF")
             add_test(
                 NAME waydisplay.server_startup_shutdown

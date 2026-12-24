@@ -42,7 +42,6 @@ struct wd_audio_capture {
 static pthread_once_t wd_audio_pipewire_init_once = PTHREAD_ONCE_INIT;
 static pthread_once_t wd_audio_dbus_once          = PTHREAD_ONCE_INIT;
 static bool           wd_audio_pipewire_initialized;
-static void*          wd_audio_dbus;
 
 static void wd_audio_pipewire_init(void) {
     pw_init(NULL, NULL);
@@ -50,9 +49,14 @@ static void wd_audio_pipewire_init(void) {
 }
 
 static void wd_audio_retain_dbus(void) {
-    /* The last stream can unload the D-Bus plugin even during failed
-     * initialization. Never load libdbus on systems that did not use it. */
-    wd_audio_dbus = dlopen("libdbus-1.so.3", RTLD_NOLOAD | RTLD_NOW);
+    /* PipeWire may unload its plugin when the last stream disappears.
+     * Keep an already loaded libdbus mapped for other users' exit handlers.
+     * Calling dbus_shutdown here invalidates their live connections. */
+    void* dbus = dlopen("libdbus-1.so.3", RTLD_NOLOAD | RTLD_NOW | RTLD_NODELETE);
+    if (dbus)
+    {
+        dlclose(dbus);
+    }
 }
 
 void wd_audio_capture_shutdown_process(void) {
@@ -60,19 +64,6 @@ void wd_audio_capture_shutdown_process(void) {
     {
         pw_deinit();
         wd_audio_pipewire_initialized = false;
-    }
-    if (wd_audio_dbus)
-    {
-        void* symbol = dlsym(wd_audio_dbus, "dbus_shutdown");
-        if (symbol)
-        {
-            void (*shutdown_bus)(void);
-            _Static_assert(sizeof(shutdown_bus) == sizeof(symbol), "dlsym requires POSIX function pointers");
-            memcpy(&shutdown_bus, &symbol, sizeof(shutdown_bus));
-            shutdown_bus();
-        }
-        dlclose(wd_audio_dbus);
-        wd_audio_dbus = NULL;
     }
 }
 

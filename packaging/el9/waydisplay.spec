@@ -13,7 +13,7 @@
 
 Name:           waydisplay
 Version:        @VERSION@
-Release:        12%{?dist}
+Release:        13%{?dist}
 Summary:        Low-latency remote Wayland display client and compositor
 License:        AGPL-3.0-only AND Zlib AND MIT AND BSD-3-Clause AND HPND AND @BUNDLE_LICENSES@
 URL:            https://github.com/Duneathor/waydisplay
@@ -203,6 +203,7 @@ require_private_library() {
     return 1
 }
 require_private_library server-ldd.txt libwlroots-0.20.so
+require_private_library server-ldd.txt libxkbcommon.so.0
 for lib in libavcodec.so.61 libavutil.so.59 libswscale.so.8 libSDL3.so.0; do
     require_private_library client-ldd.txt "$lib"
 done

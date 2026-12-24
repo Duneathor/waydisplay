@@ -19,7 +19,10 @@ meson_build wayland -Ddocumentation=false -Dtests=false
 meson_build wayland-protocols -Dtests=false
 meson_build pixman -Dtests=disabled
 meson_build libdrm -Dtests=false -Dman-pages=disabled
-meson_build xkbcommon -Denable-docs=false -Denable-tools=false -Denable-x11=false -Denable-xkbregistry=false
+# The private build prefix disappears after rpmbuild. Use EL9's installed
+# keyboard layouts and Compose data even without xkeyboard-config.pc.
+meson_build xkbcommon -Denable-docs=false -Denable-tools=false -Denable-x11=false -Denable-xkbregistry=false \
+    -Dxkb-config-root=/usr/share/X11/xkb -Dxkb-config-extra-path=/etc/xkb -Dx-locale-root=/usr/share/X11/locale
 meson_build libdisplay-info
 (cd xcb-proto && ./autogen.sh --prefix="$prefix" --libdir="$prefix/lib" && make install)
 # xcb-proto installs its Python generator into the selected Python site directory.

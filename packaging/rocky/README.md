@@ -15,7 +15,7 @@ Podman supports the same build arguments. Use `--build-arg WAYDISPLAY_ENABLE_SEC
 
 The RPM replaces the old client-only RPM. It uses native Mesa, PipeWire, OpenSSL and liburing; newer compositor libraries, SDL3 and the existing RPM Fusion FFmpeg snapshot are private to `/opt/waydisplay`. Enable EPEL and CRB on the target if required by compositor dependencies (notably libseat). RPM Fusion is not required at runtime. The source RPM contains the compositor source snapshots and their revision manifest. System graphics libraries are not replaced.
 
-The build and clean-runtime stages check library resolution and run codec/security fixtures. Actual compositor startup, GPU rendering, audio capture, Xwayland and network interoperability require host testing. Private compositor libraries must be rebuilt for upstream security fixes.
+The build and clean-runtime stages check library resolution and run codec and security fixtures. The clean runtime starts and stops the installed server on loopback with Pixman and no XKB overrides. See [keyboard initialization on older EL9 builds](../rhel/README.md#keyboard-initialization-on-older-el9-builds) for a temporary workaround. GPU rendering, audio capture, Xwayland applications and network interoperability require host testing. Private compositor libraries must be rebuilt for upstream security fixes.
 
 The compositor build uses Meson 1.9.2 from the pinned source archive in the SRPM, compatible with EL9 Python 3.9. No system Meson upgrade or pip installation is required. EGL and GLES development dependencies are resolved using pkg-config RPM capabilities.
 

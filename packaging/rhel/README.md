@@ -35,9 +35,26 @@ sysctl kernel.io_uring_disabled
 
 Run `waydisplay-server` on the server. Then run `waydisplay-client 192.168.1.50`, replacing the address with your server’s IPv4 address. The server listens on TCP 5000 and sends tiles from UDP 5000. The viewer prefers UDP and can switch to TCP during setup. See [network setup](../../docs/deployment.md) for firewall rules and port overrides.
 
+## Keyboard initialization on older EL9 builds
+
+If xkbcommon reports a path under `/tmp/waydisplay-rpm/BUILD/` and the server
+cannot create an XKB context, check that `rpm -q xkeyboard-config` succeeds
+and `/usr/share/X11/xkb/rules/evdev` exists. Until you install the rebuilt
+RPM, point just the server process at the system layouts. Keep your usual
+security setting. For a server already configured for password login, run
+
+```sh
+XKB_CONFIG_ROOT=/usr/share/X11/xkb waydisplay-server --security lite
+```
+
+The updated RHEL and Rocky RPMs use the system layouts by default. Remove
+any temporary override after upgrading. If GPU errors persist, add
+`--compositor-renderer pixman --video-encoder off -v` to isolate graphics
+driver issues while testing keyboard initialization.
+
 ## For package maintainers
 
-Rocky and RHEL share the spec, build scripts and installed-package tests in `packaging/el9`. The builder accepts `RHEL_BASE`, `RHEL_CRB_REPO`, and `RHEL_RUNTIME_REPOS` overrides. The clean runtime check installs the completed RPM and verifies loader resolution, codec fixtures and removal. Check `runtime-validation.txt` before testing display, sound and networking on a workstation.
+Rocky and RHEL share the spec, build scripts and installed-package tests in `packaging/el9`. The builder accepts `RHEL_BASE`, `RHEL_CRB_REPO`, and `RHEL_RUNTIME_REPOS` overrides. The clean runtime check installs the completed RPM and checks library resolution, starts and stops the installed server on loopback with Pixman and no XKB overrides, runs codec fixtures and verifies package removal. Check `runtime-validation.txt` before testing display, sound and networking on a workstation.
 
 The package loads its private compositor, SDL3 and FFmpeg libraries from `/opt/waydisplay/lib64`. It includes the EPEL `noopenh264` dependency placeholder and uses native FFmpeg H.264 decoding. Review bundled dependencies separately from host updates. Rebuild the RPM when a bundled library needs a security update.
 

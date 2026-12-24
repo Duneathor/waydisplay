@@ -41,6 +41,28 @@ require_private_library() {
     return 1
 }
 require_private_library /opt/waydisplay/bin/waydisplay-server libwlroots-0.20.so
+require_private_library /opt/waydisplay/bin/waydisplay-server libxkbcommon.so.0
+# --help never initializes the keyboard. Run the installed server without
+# builder paths, user keymaps, a GPU, or access to an external interface.
+check_server_startup() (
+    set -eu
+    unset XKB_CONFIG_ROOT XKB_CONFIG_EXTRA_PATH XKB_DEFAULT_RULES XKB_DEFAULT_MODEL
+    unset XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS XDG_CONFIG_HOME
+    export XDG_RUNTIME_DIR
+    XDG_RUNTIME_DIR=$(mktemp -d)
+    trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
+    export HOME="$XDG_RUNTIME_DIR"
+    log="$XDG_RUNTIME_DIR/server.log"
+    if ! timeout --preserve-status --kill-after=5s 10s /usr/bin/waydisplay-server \
+        --listen-ipv4 127.0.0.1 --compositor-renderer pixman --video-encoder off \
+        --security off --launch-command '/usr/bin/sleep 30' -v >"$log" 2>&1 ||
+       ! grep -Fq 'server ready:' "$log" || ! grep -Fq 'server stopped' "$log"; then
+        cat "$log" >&2
+        exit 1
+    fi
+    grep -E 'server ready:|server stopped' "$log"
+)
+check_server_startup
 for name in libSDL3.so.0 libavcodec.so.61 libavutil.so.59 libswscale.so.8; do
     require_private_library "$client" "$name"
 done
@@ -87,4 +109,4 @@ test ! -e "$client"
 test ! -e /usr/bin/waydisplay-security
 test ! -e /opt/waydisplay/bin/waydisplay-security
 test ! -e /usr/lib/sysctl.d/60-waydisplay-io-uring.conf
-echo 'Clean EL9 RPM install, client/server library resolution, codec fixtures, SDL pixel fixture and removal passed.'
+echo 'Clean EL9 RPM install, headless server startup and shutdown, client/server library resolution, codec fixtures, SDL pixel fixture and removal passed.'
