@@ -9,12 +9,18 @@ RUN curl -fsSL --retry 3 https://github.com/openssl/openssl/releases/download/op
     tar xzf openssl.tar.gz && cd openssl-$OPENSSL_VERSION && \
     perl Configure mingw64 --cross-compile-prefix=x86_64-w64-mingw32- no-shared no-tests no-module no-dso no-autoload-config --prefix=C:/openssl --libdir=lib && \
     make -j4 build_libs && mkdir /crypto && cp -r include libcrypto.a libssl.a LICENSE.txt /crypto/
+FROM tools AS codecs
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev pkg-config meson nasm xz-utils && rm -rf /var/lib/apt/lists/*
+WORKDIR /codec-build
+COPY packaging/windows/build-codecs.sh .
+RUN bash build-codecs.sh /ffmpeg
 FROM tools AS build
+COPY --from=codecs /ffmpeg /ffmpeg
 COPY --from=openssl /crypto /crypto
 WORKDIR /src
 COPY . .
 RUN cmake -S packaging/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCRYPTO_ROOT=/crypto -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+    -DFFMPEG_ROOT=/ffmpeg -DCRYPTO_ROOT=/crypto -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
     -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ && \
     cmake --build build --target waydisplay-client --parallel 4 && \
     cmake --install build --component Client --prefix /export && \

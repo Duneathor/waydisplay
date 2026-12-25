@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import run
+from windows_video import measure
 from report import ctest_result, endpoint, event, summary
 from gpu_probe import probe_nvenc, probe_vaapi, vaapi_paths, vaapi_prime_codecs
 from run import CASES, execute, live_command, nvenc_cases, step_environment, vaapi_prime_cases
@@ -16,6 +17,33 @@ from seccomp_profile import profile
 
 
 class RegressionTest(unittest.TestCase):
+    def test_desktop_results(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(run, "OUT", Path(folder)):
+            for case, metrics in (("taskbar", {"windows": 3, "rendered_strip_checks": 6}),
+                                  ("private-bus", {"distinct_buses": 3})):
+                step = dict(name=case, log=case + ".log", status="passed", exit_code=0)
+                (run.OUT / step["log"]).write_text(json.dumps(metrics))
+                run.collect(step)
+                self.assertEqual(summary(dict(steps=[step]))["steps"][case], dict(metrics, status="passed", exit_code=0))
+                step["exit_code"] = 1
+                with self.assertRaises(ValueError):
+                    run.collect(step)
+
+    def test_windows_video_metrics(self):
+        log = "Video negotiation: codec=av1 decoder=software\n"
+        with self.assertRaises(ValueError):
+            measure(log + "Presented first tile update\n", "av1", 10)
+        log += "".join(f"windows-video time_us={i * 1000000} frame={i + 1} decode_us={i * 1000} "
+                       f"present_us=12000 skipped={i // 4} bytes={i * 1024}\n" for i in range(11))
+        sample = measure(log, "av1", 10)
+        self.assertEqual(sample["decode_p50_ms"], 5)
+        self.assertEqual(sample["present_p95_ms"], 12)
+        self.assertEqual(sample["video_payload_kib_s"], 1)
+        self.assertEqual(sample["superseded"], 2)
+        for codec, seconds in [("h265", 10), ("av1", 25)]:
+            with self.assertRaises(ValueError):
+                measure(log, codec, seconds)
+
     def test_telemetry(self):
         text = ("[2026-01-01 00:00:00.100] WayDisplay [stats]: tile-stream/interval: "
                 "fresh_kib=1.5 tile_sizes=128x64:3,16x16:9 encode_jobs=9/10 new_metric=-4")
@@ -175,9 +203,9 @@ class RegressionTest(unittest.TestCase):
 
     def test_detected_matrix_report(self):
         # Drive the real argument parser, case planner and report writers.
-        # Two VAAPI encoders and an AV1 decoder make 14 live cases. An
+        # Two VAAPI encoders and an AV1 decoder make 17 live cases. An
         # NVIDIA GPU with two encoders adds four more on a mixed system.
-        for amd, nvidia, count in ((False, False, 12), (True, False, 14), (False, True, 16), (True, True, 18)):
+        for amd, nvidia, count in ((False, False, 15), (True, False, 17), (False, True, 19), (True, True, 21)):
             with self.subTest(amd=amd, nvidia=nvidia), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root / "out"
@@ -200,6 +228,8 @@ class RegressionTest(unittest.TestCase):
                 self.assertEqual("nvenc-h264-upload" in result["steps"], nvidia)
                 self.assertNotIn("nvenc-av1-prime", result["steps"])
                 commands = {call.args[0]: call.args[1] for call in execute_step.call_args_list}
+                for codec in ("h264", "h265", "av1"):
+                    self.assertIn(codec, commands["windows-video-" + codec])
                 self.assertEqual("--software-video" in commands["h264"], not amd)
                 self.assertEqual("--vaapi-video" in commands["av1"], amd)
 

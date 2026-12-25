@@ -254,14 +254,16 @@ static void test_renderer_video_encoder_policy(void) {
     const char* automatic[] = {NULL, "", "auto"};
     for (size_t i = 0; i < sizeof(automatic) / sizeof(automatic[0]); ++i)
     {
-        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], true), "software") == 0);
-        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], false), "auto") == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], true, false), "software") == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], true, true), "auto") == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(automatic[i], false, false), "auto") == 0);
     }
     const char* explicit_modes[] = {"software", "vaapi", "nvenc", "nvenc-upload", "off"};
     for (size_t i = 0; i < sizeof(explicit_modes) / sizeof(explicit_modes[0]); ++i)
     {
-        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], true), explicit_modes[i]) == 0);
-        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], false), explicit_modes[i]) == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], true, false), explicit_modes[i]) == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], true, true), explicit_modes[i]) == 0);
+        CHECK(strcmp(wd_renderer_video_encoder_backend(explicit_modes[i], false, false), explicit_modes[i]) == 0);
     }
 }
 

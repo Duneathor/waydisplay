@@ -5,6 +5,8 @@
 #include <windows.h>
 #include "tiles.hpp"
 #include "transport.hpp"
+#include "video.hpp"
+#include "waydisplay/wd_video_offer.h"
 #include "waydisplay/wd_protocol_dispatch.h"
 #include <array>
 #include <cstdio>
@@ -16,7 +18,15 @@ struct Connection {
     Surface surface;
     Socket control;
     Security security;
-    Socket input, selection, udp;
+    Socket input, selection, udp, video;
+    wd_client_hello_payload hello{};
+    VideoWorker decoder;
+    std::vector<uint8_t> videoStream;
+    uint64_t feedbackSequence = 0, nextFeedback = 0, videoBytes = 0;
+    bool receivedVideo = false;
+    wd_client_stats_payload stats{};
+    uint64_t paintedEpoch = 0, tilePresented = 0, videoPresented = 0;
+
     Path paths[2];
     bool probed[2]{};
     std::array<uint8_t, WD_IPV4_UDP_PAYLOAD_MAX> plain{};
@@ -29,6 +39,20 @@ struct Connection {
     bool receivedTile = false;
     bool tcpDirty = false;
     bool logging = false;
+
+    // The server waits for the bootstrap tile presentation before switching
+    // to video. Repeat the last actual presentation epoch during idle periods.
+    void report(bool visible, bool focused) {
+        stats.session_id = surface.config.session_id;
+        stats.connection_token = surface.config.connection_token;
+        stats.flags = (visible ? WD_CLIENT_STATS_RENDER_VISIBLE : 0) |
+                      (focused ? WD_CLIENT_STATS_WINDOW_FOCUSED : 0);
+        stats.tile_content_epoch_presented = tilePresented;
+        stats.video_content_epoch_presented = videoPresented;
+        decoder.collect(stats);
+        control.message(WD_MSG_CLIENT_STATS, stats);
+        stats = {};
+    }
 
     void start(Settings& settings) {
         logging = settings.logging;
@@ -59,10 +83,19 @@ struct Connection {
         }
         control.tcp(server);
         if (logging) std::puts("TCP control connection established.");
-        wd_client_hello_payload hello{};
         hello.tile_transport = requested;
         hello.client_udp_port = settings.udp;
-        hello.video_mode = WD_VIDEO_MODE_OFF;
+        auto offer = wd_client_video_offer_decide(settings.videoMode, WD_CLIENT_VIDEO_DECODER_SOFTWARE,
+                                                  softwareCodecs(), settings.videoCodec);
+        hello.capabilities = offer.capabilities;
+        hello.video_mode = settings.videoMode;
+        hello.video_codecs = offer.codecs;
+        hello.video_transport = offer.transport;
+        hello.video_decode_cpus = offer.codecs ? wd_video_cpu_bucket(av_cpu_count()) : 0;
+        hello.video_min_dirty_percent = WD_VIDEO_MIN_DIRTY_PERCENT_DEFAULT;
+        hello.video_enter_seconds = WD_VIDEO_ENTER_SECONDS_DEFAULT;
+        hello.video_exit_dirty_percent = WD_VIDEO_EXIT_DIRTY_PERCENT_DEFAULT;
+        hello.video_exit_seconds = WD_VIDEO_EXIT_SECONDS_DEFAULT;
         security.start(control, settings);
         security.hello(control, WD_MSG_CLIENT_HELLO, hello);
         const auto deadline = GetTickCount64() + WD_TCP_NEGOTIATION_TIMEOUT_MS;
@@ -190,8 +223,14 @@ struct Connection {
 
     void configure(wd_server_config_payload c) {
         const bool initial = surface.config.session_id == 0;
-        require(wd_tile_transport_matches(requested, c.tile_transport), "Unrequested tile transport");
+        require(client_server_config_matches_offer(c, hello), "Server selected an unrequested transport or codec");
+        const bool reset = initial || c.content_epoch != surface.config.content_epoch ||
+                           c.width != surface.config.width || c.height != surface.config.height;
         if (!surface.configure(c)) throw std::runtime_error("Unsupported server configuration");
+        if (reset) {
+            paintedEpoch = 0;
+            decoder.reset();
+        }
         if (initial) {
             if (logging) std::printf("Tile transport: selected=%s\n", c.tile_transport == WD_TILE_TCP ? "tcp" : "udp");
             if (c.tile_transport == WD_TILE_UDP) {
@@ -207,11 +246,20 @@ struct Connection {
             selection.tcp(server);
             security.bindChannel(selection, WD_SECURITY_CHANNEL_SELECTION);
             security.hello(selection, WD_MSG_SELECTION_CHANNEL_HELLO, wd_selection_channel_hello_payload{c.session_id, c.connection_token});
+            if (c.video_codecs) {
+                video.tcp(server);
+                security.bindChannel(video, WD_SECURITY_CHANNEL_VIDEO);
+                security.hello(video, WD_MSG_VIDEO_CHANNEL_HELLO,
+                               wd_video_channel_hello_payload{c.session_id, c.connection_token, c.video_codecs, WD_VIDEO_TRANSPORT_TCP});
+                decoder.start();
+            }
+            std::printf("Video negotiation: codec=%s decoder=%s\n", videoName(c.video_codecs),
+                        c.video_codecs ? "software" : "off");
         }
         if (initial && security.keys)
             require(!wd_security_auth_mark_active(security.auth, GetTickCount64()), "Session expired");
         control.message(WD_MSG_CONFIG_APPLIED, wd_config_applied_payload{c.session_id, c.connection_token, c.config_epoch});
-        std::printf("%s: %ux%u software tiles\n", initial ? "Connected" : "Applied server display",
+        std::printf("%s: %ux%u software display\n", initial ? "Connected" : "Applied server display",
                     unsigned(c.width), unsigned(c.height));
         std::fflush(stdout);
     }
@@ -247,7 +295,10 @@ struct Connection {
             case WD_MSG_TCP_TILE:
                 require(surface.config.tile_transport == WD_TILE_TCP && wd_tcp_tile_valid(data, h.payload_size),
                         "Unexpected or malformed TCP tile");
-                if (surface.packet(data, h.payload_size)) tcpDirty = receivedTile = true;
+                if (surface.packet(data, h.payload_size)) {
+                    tcpDirty = receivedTile = true;
+                    paintedEpoch = surface.config.content_epoch;
+                }
                 break;
             case WD_MSG_MTU_PROBE_START: {
                 require(requested != WD_TILE_TCP, "Unexpected UDP probe");
@@ -272,11 +323,74 @@ struct Connection {
         stream.erase(stream.begin(), stream.begin() + pos);
     }
 
+    void receiveVideo(int n) {
+        videoStream.insert(videoStream.end(), buffer.begin(), buffer.begin() + n);
+        const auto& c = surface.config;
+        size_t pos = 0;
+        while (videoStream.size() - pos >= sizeof(wd_tcp_header)) {
+            const auto* data = videoStream.data() + pos;
+            auto tcp = decode<wd_tcp_header>(data);
+            require(tcp.magic == WD_TCP_MAGIC && tcp.protocol_version == WD_PROTOCOL_VERSION &&
+                    tcp.message_type == WD_MSG_VIDEO_FRAME &&
+                    wd_protocol_message_allowed(tcp.message_type, WD_PROTOCOL_CHANNEL_VIDEO, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                WD_PROTOCOL_SERVER_TO_CLIENT, tcp.payload_size), "Invalid video message");
+            if (videoStream.size() - pos < sizeof(tcp) + tcp.payload_size) break;
+            pos += sizeof(tcp) + tcp.payload_size;
+            data += sizeof(tcp);
+            auto h = decode<wd_video_frame_payload_header>(data);
+            // The video and tile sockets may cross during a handoff. Only
+            // a newer content epoch can transfer ownership of the pixels.
+            const bool videoFrame = (h.flags & WD_VIDEO_FRAME_END_OF_STREAM) == 0;
+            if (h.content_epoch < c.content_epoch ||
+                (h.content_epoch == c.content_epoch && surface.videoOwner != videoFrame)) continue;
+            wd_client_video_packet_expectation expected{c.session_id, c.connection_token, c.width, c.height, c.video_codecs};
+            bool controlFrame = false;
+            require(wd_client_video_packet_validate(&h, tcp.payload_size, &expected, &controlFrame) == WD_CLIENT_VIDEO_PACKET_VALID,
+                    "Invalid video packet");
+            ++stats.video_messages_rx;
+            if (controlFrame) ++stats.video_control_frames_rx;
+            if (h.content_epoch != c.content_epoch || controlFrame) decoder.reset();
+            surface.switchOwner(h.content_epoch, !controlFrame);
+            if (!controlFrame) {
+                ++stats.video_frames_rx;
+                ++stats.video_data_frames_rx;
+                stats.video_bytes_rx += h.data_size;
+                stats.video_last_frame_id_rx = h.frame_id;
+                videoBytes += h.data_size;
+                decoder.submit(h, data + sizeof(h));
+            }
+        }
+        if (pos) videoStream.erase(videoStream.begin(), videoStream.begin() + pos);
+    }
+
+    void serviceVideo(bool readable) {
+        video.service();
+        while (int n = video.read(buffer.data(), int(buffer.size()), readable)) {
+            receiveVideo(n);
+            readable = false;
+        }
+        auto& c = surface.config;
+        auto now = GetTickCount64();
+        if (now < nextFeedback || !(c.capabilities & WD_SERVER_CAP_VIDEO_FEEDBACK)) return;
+        wd_video_feedback_payload feedback{};
+        feedback.flags = decoder.takeFeedback();
+        if (!feedback.flags) return;
+        feedback.session_id = c.session_id;
+        feedback.connection_token = c.connection_token;
+        feedback.content_epoch = c.content_epoch;
+        feedback.sequence = ++feedbackSequence;
+        feedback.decoder_phase = WD_VIDEO_DECODER_PHASE_RECOVERING;
+        control.message(WD_MSG_VIDEO_FEEDBACK, feedback);
+        nextFeedback = now + 250;
+        std::fprintf(stderr, "Video recovery: requesting keyframe flags=%u\n", unsigned(feedback.flags));
+    }
+
     bool pollNetwork(int waitMs) {
         fd_set read{};
         FD_SET(control.fd, &read);
         if (requested != WD_TILE_TCP && security.keys && !surface.config.session_id) FD_SET(udp.fd, &read);
         if (surface.config.session_id) {
+            if (video.fd != INVALID_SOCKET) FD_SET(video.fd, &read);
             FD_SET(selection.fd, &read);
             FD_SET(input.fd, &read);
             if (surface.config.tile_transport == WD_TILE_UDP) FD_SET(udp.fd, &read);
@@ -284,6 +398,7 @@ struct Connection {
         timeval timeout{0, waitMs * 1000};
         if (select(0, &read, nullptr, nullptr, &timeout) < 0) throw std::runtime_error("Socket wait failed");
         auto epoch = surface.config.config_epoch;
+        auto content = surface.config.content_epoch;
         control.service();
         bool ready = FD_ISSET(control.fd, &read);
         while (int n = control.read(buffer.data(), int(buffer.size()), ready)) {
@@ -308,20 +423,25 @@ struct Connection {
         if (surface.config.tile_transport == WD_TILE_TCP) {
             dirty |= tcpDirty;
             tcpDirty = false;
-            return dirty;
-        }
-        if (FD_ISSET(udp.fd, &read)) {
+        } else if (FD_ISSET(udp.fd, &read)) {
             for (int i = 0; i < 256; ++i) {
                 int n = recv(udp.fd, reinterpret_cast<char*>(buffer.data()), int(buffer.size()), 0);
                 if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) break;
                 if (n < 0) throw std::runtime_error("UDP receive failed");
                 ++datagrams;
                 if (security.keys) n = openPacket(paths[0], n, WD_SECURITY_UDP_TILE);
-                if (n && surface.packet(security.keys ? plain.data() : buffer.data(), n)) dirty = receivedTile = true;
+                if (n && surface.packet(security.keys ? plain.data() : buffer.data(), n)) {
+                    dirty = receivedTile = true;
+                    paintedEpoch = surface.config.content_epoch;
+                }
             }
         }
         auto now = GetTickCount64();
-        if (now >= nextRepair) {
+        if (video.fd != INVALID_SOCKET) {
+            if (surface.config.content_epoch != content) decoder.reset();
+            serviceVideo(FD_ISSET(video.fd, &read));
+        }
+        if (surface.config.tile_transport == WD_TILE_UDP && !surface.videoOwner && now >= nextRepair) {
             nextRepair = now + std::max<unsigned>(100, surface.config.retransmit_request_interval_ms);
             auto data = surface.repairs();
             if (!data.empty()) control.frame(WD_MSG_TILE_REPAIR_REQUEST, data.data(), uint32_t(data.size()));

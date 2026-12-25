@@ -57,6 +57,11 @@ if ((uring)); then
     docker_args+=(--security-opt "seccomp=$out/seccomp.json")
     suite_args+=(--require-io-uring)
 fi
+win=$(mktemp -d)
+trap 'rm -rf "$win"' EXIT
+docker buildx build -f packaging/windows/Dockerfile.mingw --target artifacts \
+    --output "type=local,dest=$win" . 2>&1 | tee "$out/windows-build.log"
+chmod 755 "$win"
 docker build --build-arg "JOBS=${JOBS:-4}" -t "$image" -f tests/regression/Dockerfile . 2>&1 | tee "$out/build.log"
 if [[ $mode == auto ]]; then
     discover_gpus /dev/dri/renderD*
@@ -87,7 +92,8 @@ if [[ -n $nvnode ]]; then
 fi
 id=$(docker create --init --network none --shm-size=256m -e "REVISION=$revision" \
     "${docker_args[@]}" "$image" "${suite_args[@]}")
-trap 'docker rm -f "$id" >/dev/null' EXIT
+trap 'docker rm -f "$id" >/dev/null; rm -rf "$win"' EXIT
+docker cp "$win" "$id:/work/windows"
 status=0
 docker start -a "$id" 2>&1 | tee "$out/run.log" || status=$?
 # Preserve artifacts even if a test fails. Avoid UID-sensitive bind mounts.

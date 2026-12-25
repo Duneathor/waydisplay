@@ -1,5 +1,6 @@
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_eventfd.h"
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
 #include "video_encode_pacing.h"
@@ -136,7 +137,7 @@ static bool server_spawn_app_command(struct wd_server* server, const char* comma
         return false;
     }
 
-    struct wd_process_env_change environment[20];
+    struct wd_process_env_change environment[24];
     size_t                       environment_count = 0;
 #define WD_ADD_ENV(name_value, value_value, action_value)                                                                                  \
     do                                                                                                                                     \
@@ -190,6 +191,28 @@ static bool server_spawn_app_command(struct wd_server* server, const char* comma
 #if WAYDISPLAY_ENABLE_XWAYLAND
     WD_ADD_ENV("_JAVA_AWT_WM_NONREPARENTING", "1", WD_PROCESS_ENV_SET_IF_ABSENT);
 #endif
+    if (!server->use_host_bus)
+    {
+        WD_ADD_ENV("DBUS_SESSION_BUS_PID", NULL, WD_PROCESS_ENV_UNSET);
+        WD_ADD_ENV("DBUS_SESSION_BUS_WINDOWID", NULL, WD_PROCESS_ENV_UNSET);
+        WD_ADD_ENV("DBUS_STARTER_ADDRESS", NULL, WD_PROCESS_ENV_UNSET);
+        WD_ADD_ENV("DBUS_STARTER_BUS_TYPE", NULL, WD_PROCESS_ENV_UNSET);
+        WD_ADD_ENV("DBUS_SESSION_BUS_ADDRESS", NULL, WD_PROCESS_ENV_UNSET);
+        struct wd_session_bus* bus = &server->session_bus;
+        if (!bus->address[0])
+        {
+            int error = wd_session_bus_start(bus, environment, environment_count);
+            if (error)
+            {
+                WD_LOG_ERROR("cannot start private dbus-daemon: %s (install dbus-daemon or set WAYDISPLAY_SESSION_BUS=host)",
+                             strerror(error));
+                return false;
+            }
+            WD_LOG_INFO("private application D-Bus ready pid=%d", bus->process.pid);
+        }
+        environment[environment_count - 1].action = WD_PROCESS_ENV_SET;
+        environment[environment_count - 1].value  = bus->address;
+    }
 #undef WD_ADD_ENV
 
     int spawn_error = 0;
@@ -631,6 +654,12 @@ static int server_frame_timer(void* data) {
     server->frame_timer_deadline_ns = 0;
     server_reap_startup_process(server);
     server_reap_launched_processes(server);
+    if (server->session_bus.process.pid > 0 &&
+        wd_spawned_process_reap_nonblocking(&server->session_bus.process, NULL, NULL) == WD_PROCESS_REAP_EXITED)
+    {
+        WD_LOG_WARN("private D-Bus exited, next application launch will start a new bus");
+        wd_session_bus_stop(&server->session_bus);
+    }
 
     if (g_terminate_requested)
     {
@@ -659,6 +688,10 @@ static int server_frame_timer(void* data) {
      * is idle. */
     server_apply_pending_compositor_requests(server);
     server_drain_pending_input(server);
+    if (WD_UNLIKELY(server->taskbar.dirty))
+    {
+        wd_taskbar_refresh(server);
+    }
 
     uint64_t t = wd_now_ns();
 
@@ -1562,6 +1595,7 @@ bool wd_server_apply_display_size(struct wd_server* server, uint32_t width, uint
      * while resize is still swapping the old stream state can corrupt
      * resize-time queues.
      */
+    server->taskbar.dirty = true;
     wd_scene_handle_output_resize(server);
 #if WAYDISPLAY_ENABLE_XWAYLAND
     wd_xwayland_handle_output_resize(server);
@@ -1614,6 +1648,9 @@ bool wd_server_apply_display_mode(struct wd_server* server, uint32_t width, uint
 static bool wd_server_init(struct wd_server* server, const struct wd_server_config* config) {
     memset(server, 0, sizeof(*server));
     atomic_init(&server->gpu_capture.in_use, false);
+    const char* policy   = getenv("WAYDISPLAY_SESSION_BUS");
+    server->use_host_bus = policy && strcmp(policy, "host") == 0;
+    wd_spawned_process_init(&server->session_bus.process);
     wd_spawned_process_init(&server->startup_process);
     for (size_t i = 0; i < sizeof(server->launched_processes) / sizeof(server->launched_processes[0]); ++i)
     {
@@ -1622,6 +1659,8 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
     server->input_wakeup_fd = -1;
 
     wl_list_init(&server->views);
+    wl_list_init(&server->taskbar.tasks);
+    server->taskbar.dirty = true;
     wl_list_init(&server->popup_commit_trackers);
     wl_list_init(&server->keyboard_shortcuts_inhibitors);
     wl_list_init(&server->new_keyboard_shortcuts_inhibitor.link);
@@ -1662,12 +1701,13 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
 
     /* Resolve the actual renderer before creating the encoder or starting any
      * worker that probes VAAPI. Explicit video encoder choices remain independent. */
-    if (!wd_wlroots_init_renderer(server))
+    bool gpu_output_failed;
+    if (!wd_wlroots_init_renderer(server, &gpu_output_failed))
     {
         return false;
     }
     server->video_encoder_backend =
-        wd_renderer_video_encoder_backend(config->video_encoder_backend, wlr_renderer_is_pixman(server->renderer));
+        wd_renderer_video_encoder_backend(config->video_encoder_backend, wlr_renderer_is_pixman(server->renderer), gpu_output_failed);
     WD_LOG_INFO("video encoder: requested=%s selected=%s",
                 config->video_encoder_backend && config->video_encoder_backend[0] ? config->video_encoder_backend : "auto",
                 server->video_encoder_backend);
@@ -1700,12 +1740,7 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
         return false;
     }
 
-    if (!wd_wlroots_start(server))
-    {
-        return false;
-    }
-
-    if (!wd_wlroots_create_headless_output(server))
+    if (!wd_wlroots_publish_headless_output(server))
     {
         return false;
     }
@@ -1765,6 +1800,8 @@ static void wd_server_destroy(struct wd_server* server) {
             }
         }
     }
+
+    wd_session_bus_stop(&server->session_bus);
 
     if (server->frame_timer)
     {

@@ -908,6 +908,7 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
 
     if (reset_pointer_state)
     {
+        server->taskbar.grabbed_button = 0;
         pointer_release_session_state(server);
     }
 
@@ -996,6 +997,14 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
             continue;
         }
 
+        const double scale = server->output_scale > 0 ? server->output_scale : 1;
+        if (!server->pointer_button_grab_count &&
+            (server->taskbar.grabbed_button || (server->taskbar.height && ly >= server->taskbar.y * scale)) &&
+            wd_taskbar_pointer(server, lx / scale, ly / scale, event->event_type == WD_POINTER_EVENT_BUTTON ? event->button : 0,
+                               event->button_state == WD_POINTER_BUTTON_PRESSED))
+        {
+            continue;
+        }
         double sx = 0.0;
         double sy = 0.0;
 

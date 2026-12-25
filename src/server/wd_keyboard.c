@@ -3,6 +3,8 @@
 #include "waydisplay/wd_time.h"
 #include "wd_server_internal.h"
 
+#include "waydisplay/wd_branch.h"
+#include <linux/input-event-codes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -209,6 +211,47 @@ static bool notify_key_and_modifiers(struct wd_server* server, const struct wd_q
         return false;
     }
 
+    struct wd_taskbar* bar = &server->taskbar;
+    const uint32_t     key = event->evdev_key_code;
+    if (WD_UNLIKELY(key == WD_INPUT_TOGGLE_TASKBAR || key == WD_INPUT_CYCLE_WINDOWS))
+    {
+        if (event->pressed)
+        {
+            if (key == WD_INPUT_TOGGLE_TASKBAR)
+            {
+                wd_taskbar_toggle(server);
+            }
+            else
+            {
+                wd_taskbar_cycle(server, false);
+            }
+        }
+        return true;
+    }
+    if (WD_UNLIKELY(key == KEY_TAB))
+    {
+        /* Keep both edges local even if Alt is released before Tab. */
+        if (bar->tab_down)
+        {
+            bar->tab_down = event->pressed;
+            return true;
+        }
+        if (event->pressed && wd_keyboard_find_pressed_key(server, KEY_TAB) < 0 &&
+            (wd_keyboard_find_pressed_key(server, KEY_LEFTALT) >= 0 || wd_keyboard_find_pressed_key(server, KEY_RIGHTALT) >= 0) &&
+            !wd_keyboard_shortcuts_inhibit_active(server))
+        {
+            wd_taskbar_cycle(server, wd_keyboard_find_pressed_key(server, KEY_LEFTSHIFT) >= 0 ||
+                                         wd_keyboard_find_pressed_key(server, KEY_RIGHTSHIFT) >= 0);
+            bar->cycling  = true;
+            bar->tab_down = true;
+            return true;
+        }
+    }
+    if (!event->pressed && (key == KEY_LEFTALT || key == KEY_RIGHTALT))
+    {
+        bar->cycling = false;
+    }
+
     const enum wd_key_transition transition = wd_key_transition_classify(
         server->pressed_keycodes, server->pressed_keycode_count, WD_SERVER_PRESSED_KEY_CAPACITY, event->evdev_key_code, event->pressed);
     if (transition != WD_KEY_TRANSITION_ACCEPT)
@@ -335,6 +378,7 @@ void wd_keyboard_drain_and_inject(struct wd_server* server) {
 
     if (reset_key_state)
     {
+        server->taskbar.cycling = server->taskbar.tab_down = false;
         wd_keyboard_release_all_pressed_keys(server);
     }
 

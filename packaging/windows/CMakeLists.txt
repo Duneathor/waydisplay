@@ -38,6 +38,9 @@ FetchContent_MakeAvailable(zstd)
 get_filename_component(root "../.." ABSOLUTE)
 add_executable(waydisplay-client
     ${root}/src/windows/client.cpp
+    ${root}/src/client/video_keyframe_recovery.c
+    ${root}/src/client/video_packet_validation.c
+    ${root}/src/client/video_transition.c
     ${root}/src/client/sdl_input.cpp
     ${root}/src/client/client_config_validation.cpp
     ${root}/src/common/wd_protocol_dispatch.c
@@ -77,3 +80,30 @@ else()
 endif()
 target_link_libraries(waydisplay-client PRIVATE ws2_32 crypt32 bcrypt advapi32 user32)
 install(FILES ${CRYPTO_ROOT}/LICENSE.txt DESTINATION . RENAME OpenSSL-LICENSE.txt COMPONENT Client)
+
+set(FFMPEG_ROOT "" CACHE PATH "Windows x64 shared FFmpeg prefix from build-codecs.sh")
+if(NOT EXISTS "${FFMPEG_ROOT}/include/libavcodec/avcodec.h")
+    message(FATAL_ERROR "Build the decoder DLLs with packaging/windows/build-codecs.sh and set FFMPEG_ROOT")
+endif()
+target_include_directories(waydisplay-client SYSTEM PRIVATE "${FFMPEG_ROOT}/include")
+foreach(component avcodec avutil swscale)
+    file(GLOB dll "${FFMPEG_ROOT}/bin/${component}-*.dll")
+    list(LENGTH dll count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "Expected one Windows ${component} DLL in ${FFMPEG_ROOT}/bin")
+    endif()
+    if(MSVC)
+        get_filename_component(name "${dll}" NAME)
+        set(import_lib "${CMAKE_CURRENT_BINARY_DIR}/${component}.lib")
+        execute_process(COMMAND "${CMAKE_AR}" /nologo /machine:x64 "/name:${name}"
+                        "/def:${FFMPEG_ROOT}/lib/${component}.def" "/out:${import_lib}"
+                        COMMAND_ERROR_IS_FATAL ANY)
+    else()
+        set(import_lib "${FFMPEG_ROOT}/lib/lib${component}.dll.a")
+    endif()
+    target_link_libraries(waydisplay-client PRIVATE "${import_lib}")
+    install(FILES "${dll}" DESTINATION . COMPONENT Client)
+endforeach()
+install(FILES "${FFMPEG_ROOT}/FFmpeg-LICENSE.txt" "${FFMPEG_ROOT}/dav1d-LICENSE.txt" DESTINATION . COMPONENT Client)
+install(DIRECTORY "${FFMPEG_ROOT}/sources/" DESTINATION sources COMPONENT Client)
+install(FILES build-codecs.sh DESTINATION sources COMPONENT Client)

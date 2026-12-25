@@ -57,7 +57,7 @@ Section: x11
 Priority: optional
 Architecture: $(dpkg --print-architecture)
 Maintainer: WayDisplay local build <noreply@localhost>
-Depends: $runtime_deps
+Depends: dbus-daemon, fonts-dejavu-core, $runtime_deps
 Description: WayDisplay server and client, Ubuntu-native runtime dependencies
  Private source-built libraries are installed under /opt/waydisplay/lib.
  Ubuntu-provided libraries are supplied through normal apt dependencies.

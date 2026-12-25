@@ -118,7 +118,7 @@ jobs:
           libpixman-1-dev libdrm-dev libgbm-dev libinput-dev libseat-dev libudev-dev
           libdisplay-info-dev libliftoff-dev liblcms2-dev libavcodec-dev libavutil-dev libswscale-dev
           libopus-dev libpipewire-0.3-dev libva-dev libsdl3-dev libegl-dev libgles-dev hwdata
-          libvulkan-dev glslang-tools
+          libvulkan-dev glslang-tools libpango1.0-dev dbus-daemon fonts-dejavu-core
       - uses: actions/checkout@v4
       - name: Check packaged SDL3 and VAAPI
         run: pkg-config --modversion sdl3 libva

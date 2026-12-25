@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  liblcms2-dev hwdata xwayland libzstd-dev liburing-dev libpipewire-0.3-dev \
  libopus-dev libasound2-dev libva-dev libva-drm2 libva-x11-2 \
  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
- libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev \
+ libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev dbus-daemon libpango1.0-dev \
  libpulse-dev patchelf file binutils pax-utils dpkg-dev \
  libssl-dev libffi-dev libxml2-dev libmount-dev libexpat1-dev \
  libasound2-dev libpulse-dev libjack-jackd2-dev libsamplerate0-dev \

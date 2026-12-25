@@ -121,6 +121,10 @@ def summary(report):
         if "cases" in step:
             item["failed"] = [c["name"] for c in step["cases"] if c["status"] == "failed"]
             item["skipped"] = [c["name"] for c in step["cases"] if c["status"] == "skipped"]
+        if "desktop" in step:
+            item.update(step["desktop"])
+        if "windows_video" in step:
+            item.update(step["windows_video"])
         if "metrics" in step:
             metrics = step["metrics"]
             item["uring_completions"] = {n: e["uring_completions"] for n, e in step.get("endpoints", {}).items()}

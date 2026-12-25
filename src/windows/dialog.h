@@ -10,3 +10,5 @@
 #define ID_FULLSCREEN 109
 #define ID_LOG 110
 #define ID_TRANSPORT 111
+#define ID_VIDEO_MODE 112
+#define ID_VIDEO_CODEC 113

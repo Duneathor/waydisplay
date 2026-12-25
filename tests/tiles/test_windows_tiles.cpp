@@ -124,4 +124,16 @@ int main() {
     WD_TEST_CHECK(!send());
     h.content_epoch = c.content_epoch;
     WD_TEST_CHECK(send() && surface.pixels.back() == 0x42424242);
+    // Late repairs may not overwrite a video frame or queue tile requests.
+    surface.switchOwner(++h.content_epoch, true);
+    ++h.tile_generation;
+    WD_TEST_CHECK(!send() && surface.videoOwner);
+    summary.content_epoch = h.content_epoch;
+    std::memcpy(packet, &summary, sizeof(summary));
+    std::memcpy(packet + sizeof(summary), &missing, sizeof(missing));
+    surface.summary(packet, sizeof(summary) + sizeof(missing));
+    WD_TEST_CHECK(surface.repairs().empty());
+    ++h.content_epoch;
+    WD_TEST_CHECK(wd_zstd_compress(raw, sizeof(raw), payload, 512, 1, &size));
+    WD_TEST_CHECK(send() && !surface.videoOwner);
 }

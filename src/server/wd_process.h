@@ -25,6 +25,14 @@ struct wd_spawned_process {
     pid_t process_group;
 };
 
+struct wd_session_bus {
+    struct wd_spawned_process process;
+    char address[1024];
+};
+
+int wd_session_bus_start(struct wd_session_bus* bus, const struct wd_process_env_change* changes, size_t count);
+void wd_session_bus_stop(struct wd_session_bus* bus);
+
 enum wd_process_reap_result {
     WD_PROCESS_REAP_NONE = 0,
     WD_PROCESS_REAP_RUNNING,

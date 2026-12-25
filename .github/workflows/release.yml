@@ -93,8 +93,8 @@ jobs:
           docker buildx build -f packaging/windows/Dockerfile.mingw --target artifacts \
             --output type=local,dest=out/windows .
           cd out/windows
-          sha256sum waydisplay-client.exe SDL3.dll > SHA256SUMS
-          zip -q "../waydisplay-$VERSION-windows-x64.zip" ./*
+          sha256sum waydisplay-client.exe *.dll > SHA256SUMS
+          zip -qr "../waydisplay-$VERSION-windows-x64.zip" ./*
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows

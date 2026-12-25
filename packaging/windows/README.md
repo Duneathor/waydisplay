@@ -1,6 +1,6 @@
 # WayDisplay for Windows x64
 
-Extract the whole package to one folder. Keep `SDL3.dll` beside
+Extract the whole package to one folder. Keep all four DLLs beside
 `waydisplay-client.exe`. Double-click the executable to open the connection
 dialog. The server runs on Linux.
 
@@ -12,7 +12,11 @@ dialog. The server runs on Linux.
 3. Choose **Auto (prefer UDP)** for UDP with TCP fallback at connection
    time, **UDP only** to require a working UDP path or **TCP only** to skip
    UDP. The transport choice leaves the security setting unchanged.
-4. Select fullscreen if desired, then **Connect**. Close the viewer with
+4. Leave **Video mode** and **Video codec** on **Auto** for normal use.
+   **Disabled** keeps the viewer on tiles. **Force video** requests video
+   after the first tiles are presented. The server must support the chosen
+   codec. If no common codec is available the session uses tiles.
+5. Select fullscreen if desired, then **Connect**. Close the viewer with
    Alt+F4.
 
 Resizing or maximizing the viewer changes the remote desktop resolution.
@@ -37,8 +41,37 @@ For a plaintext connection on the default ports, run
 `waydisplay-client.exe 192.168.1.50` with the server address. Use the dialog
 for security settings. The client supports software XRGB tiles, Zstandard,
 keyboard, mouse and scroll input. It uses Winsock and SDL3 CPU surfaces.
-This minimal build omits video codecs, hardware acceleration, audio, clipboard
+This build omits hardware acceleration, audio, clipboard
 sync, remote launch controls, the server and the provisioning utility.
+
+## Window switching
+
+On an updated server, click a taskbar button to focus or restore a window. Click
+the active button to minimize it. **Ctrl+Alt+right-click** opens the desktop menu.
+Use **Toggle taskbar** to hide or show the bar and **Switch window** to change
+focus. Choose **Grab keyboard** to pass Alt+Tab and Alt+Shift+Tab to WayDisplay
+where Windows allows it. **Release keyboard** undoes this setting.
+
+## Software video
+
+The viewer decodes H.264, H.265 (HEVC) and AV1 on the CPU. FFmpeg uses
+dav1d for AV1. The extra video connection uses the same TCP port and
+security mode as the session. The tile transport selector only controls
+tiles. No additional SSH forward or local codec installation is needed.
+
+To test an NVIDIA server over an existing TCP tunnel on port 5000, choose
+**TCP only**, **Force video** and **H.264** in the dialog. For a trusted,
+unauthenticated test session the command-line equivalent is
+
+```powershell
+.\waydisplay-client.exe 127.0.0.1 --tile-transport tcp --video-mode force --video-codec h264
+```
+
+Address-mode options are `--tile-transport auto|udp|tcp`,
+`--video-mode auto|off|force` and `--video-codec auto|h264|h265|av1`.
+Use the dialog for Lite or Full security. A server-side encoder probe
+only reports capabilities. Look for `Presented first software video frame`
+in the viewer log to verify playback.
 
 ## Connection diagnostics
 
@@ -91,6 +124,12 @@ docker buildx build -f packaging/windows/Dockerfile.mingw --target artifacts --o
 
 Both builds use a separate CMake project to exclude Linux runtime and
 server dependencies. They include the official SDL 3.4.2 x64 DLL and
-statically link Zstandard 1.5.7 and OpenSSL 3.5.10. Rebuild for library
+statically link Zstandard 1.5.7 and OpenSSL 3.5.10. Both build FFmpeg
+8.1.4 as shared libraries with dav1d 1.5.3. The MSVC build uses MSYS2
+UCRT64 for the codec DLLs and the Visual Studio toolchain for the viewer.
+The ZIP includes FFmpeg's LGPL 2.1 license, the dav1d license and the
+corresponding source archives and build script in `sources/`. Run
+`bash build-codecs.sh /path/to/output` from that directory with the
+dependencies in `Dockerfile.mingw` to rebuild the replaceable DLLs. Rebuild for library
 security updates. Retain the included licenses and corresponding source
 when distributing. The Windows binaries are unsigned.

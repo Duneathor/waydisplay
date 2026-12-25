@@ -1683,6 +1683,17 @@ if(WAYDISPLAY_BUILD_TESTS)
 
     if(WAYDISPLAY_HAVE_H265_CLIENT_DECODER OR WAYDISPLAY_HAVE_H264_CLIENT_DECODER OR WAYDISPLAY_HAVE_AV1_CLIENT_DECODER)
         waydisplay_add_test(
+            NAME waydisplay.windows_video
+            TARGET waydisplay_test_windows_video
+            SOURCES tests/video/test_windows_video.cpp
+            LIBRARIES waydisplay_client_runtime PkgConfig::FFMPEG_VIDEO_DECODER Threads::Threads
+            INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/windows
+            COMPILE_DEFINITIONS WAYDISPLAY_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+            SKIP_RETURN_CODE 77
+            LABELS "video;codec;decoder;windows"
+            TIMEOUT 30
+        )
+        waydisplay_add_test(
             NAME waydisplay.video_decoder
             TARGET waydisplay_test_video_decoder
             SOURCES tests/video/test_video_decoder.cpp

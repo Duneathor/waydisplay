@@ -115,6 +115,14 @@ def collect(step, require_uring=False):
                 raise ValueError(f"missing io_uring completions for {endpoint}")
             if not step["endpoints"][endpoint]["interval_records_in_window"]:
                 raise ValueError(f"missing measured interval logs for {endpoint}")
+    elif name in ("private-bus", "taskbar"):
+        if step["exit_code"]:
+            raise ValueError(f"Desktop regression failed, see {name}.stderr")
+        step["desktop"] = json.loads((OUT / step["log"]).read_text())
+    elif name.startswith("windows-video-"):
+        if step["exit_code"]:
+            raise ValueError(f"Windows viewer measurement failed, see {name}.stderr")
+        step["windows_video"] = json.loads((OUT / step["log"]).read_text())
     elif name == "synthetic":
         step["samples"] = csv_rows(OUT / name / "results.csv")
     elif name.startswith("transport-"):
@@ -193,7 +201,7 @@ def main():
     report = dict(schema=1, status="running", revision=revision, started_utc=datetime.datetime.now(datetime.UTC).isoformat(),
                   kernel=platform.release(), machine=platform.machine(), cpus=sorted(os.sched_getaffinity(0)),
                   seconds_per_case=args.seconds, planned_live_seconds=len(cases) * args.seconds,
-                  steps=[], scope="Isolated loopback, Pixman, software Vulkan, audio off, 2 s statistics",
+                  steps=[], scope="Isolated loopback, Pixman, Linux software Vulkan and Windows CPU surfaces under Wine, audio off, 2 s statistics",
                   require_io_uring=args.require_io_uring, kernel_settings=kernel_settings(),
                   gpu_mode=args.gpu_mode, gpu_discovery=args.gpu_note,
                   render_node=str(args.render_node) if args.render_node else None, vaapi_paths={}, vaapi_prime_codecs=[])
@@ -214,7 +222,7 @@ def main():
             save(report)
             print(exc, file=sys.stderr)
             return 1
-    report["planned_live_seconds"] = len(cases) * args.seconds
+    report["planned_live_seconds"] = (len(cases) + 3) * args.seconds
     save(report)
     shutil.copy(ROOT / "packages.txt", OUT)
     installed = Path(os.environ["XDG_RUNTIME_DIR"]) / "installed"
@@ -224,6 +232,8 @@ def main():
     (installed / "CMakeCache.txt").symlink_to(RELEASE / "CMakeCache.txt")
 
     commands = {
+        "private-bus": ["dbus-run-session", "--", sys.executable, ROOT / "tests/regression/desktop.py", "private-bus"],
+        "taskbar": [sys.executable, ROOT / "tests/regression/desktop.py", "taskbar"],
         "report-tests": [sys.executable, ROOT / "tests/regression/test_report.py"],
         "ctest": ["ctest", "--test-dir", BUILD / "build-tests", "--output-on-failure", "--no-tests=error",
                   "--output-junit", OUT / "ctest.xml", "--parallel", "2"],
@@ -235,11 +245,15 @@ def main():
                                          "--warmup", "1", "--duration", "2", "--repeats", "2"]
     for name, settings in cases.items():
         commands[name] = live_command(name, settings, args.seconds, installed, report["vaapi_paths"].get(name))
+    for codec in ("h264", "h265", "av1"):
+        name = "windows-video-" + codec
+        commands[name] = [sys.executable, ROOT / "tests/regression/windows_video.py", codec,
+                          RELEASE / "waydisplay_perf_live_workload", OUT / name, str(args.seconds)]
     for name, command in commands.items():
         report["steps"].append(execute(name, command, args.require_io_uring, args.nvenc_node, args.render_node))
         save(report)
     failures = [step["name"] for step in report["steps"] if step["status"] == "failed"]
-    measured = sum(s.get("metrics", {}).get("loopback_sample_s", 0) for s in report["steps"])
+    measured = sum(s.get("metrics", {}).get("loopback_sample_s", 0) + s.get("windows_video", {}).get("measured_s", 0) for s in report["steps"])
     report.update(status="failed" if failures else "passed", failures=failures,
                   measured_live_seconds=round(measured, 3), finished_utc=datetime.datetime.now(datetime.UTC).isoformat())
     save(report)

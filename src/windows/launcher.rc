@@ -3,7 +3,7 @@
 
 ID_APP_ICON ICON "icons/waydisplay.ico"
 
-ID_CONNECT DIALOGEX 0, 0, 300, 283
+ID_CONNECT DIALOGEX 0, 0, 300, 313
 STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "WayDisplay"
 FONT 9, "Segoe UI"
@@ -24,8 +24,12 @@ BEGIN
     LTEXT "Tile t&ransport", -1, 14, 168, 132, 10
     COMBOBOX ID_TRANSPORT, 14, 181, 132, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL "Start in &fullscreen", ID_FULLSCREEN, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 154, 182, 132, 12
-    CONTROL "Write &log to waydisplay-client.log in working directory", ID_LOG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 205, 272, 12
-    LTEXT "Software rendering   /   Tiles only", -1, 14, 225, 272, 11
-    DEFPUSHBUTTON "&Connect", IDOK, 145, 251, 68, 19
-    PUSHBUTTON "Cancel", IDCANCEL, 219, 251, 67, 19
+    LTEXT "&Video mode", -1, 14, 203, 132, 10
+    COMBOBOX ID_VIDEO_MODE, 14, 216, 132, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Video &codec (software)", -1, 154, 203, 132, 10
+    COMBOBOX ID_VIDEO_CODEC, 154, 216, 132, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "Write &log to waydisplay-client.log in working directory", ID_LOG, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 242, 272, 12
+    LTEXT "Auto uses tiles for desktop updates and video for motion.", -1, 14, 260, 272, 11
+    DEFPUSHBUTTON "&Connect", IDOK, 145, 282, 68, 19
+    PUSHBUTTON "Cancel", IDCANCEL, 219, 282, 67, 19
 END

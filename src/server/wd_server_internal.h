@@ -101,7 +101,21 @@ struct wd_selection_transfer;
 struct wd_video_encoder;
 struct wd_stream_frame_worker;
 
+struct wd_taskbar {
+    struct wl_list         tasks; /* creation order, independent of scene stacking */
+    struct wlr_scene_tree* tree;
+    struct wlr_scene_rect* background;
+    int                    width, y, height;
+    bool                   hidden, dirty, cycling, tab_down;
+    uint16_t               grabbed_button;
+};
+
 struct wd_view {
+    struct wl_list           task_link;
+    struct wlr_scene_buffer* task_button;
+    unsigned                 switch_rank;
+    int                      task_x, task_width;
+    bool                     task_dirty, task_active, task_minimized;
     struct wd_server* server;
 
     struct wl_list link;
@@ -1029,6 +1043,7 @@ struct wd_server {
     size_t                                            pressed_keycode_count;
 
     struct wl_list views;
+    struct wd_taskbar taskbar;
     struct wl_list popup_commit_trackers;
 
     struct wd_spawned_process launched_processes[32];
@@ -1114,6 +1129,8 @@ struct wd_server {
 
     const char*               socket_name;
     const char*               startup_command;
+    struct wd_session_bus     session_bus;
+    bool                      use_host_bus;
     struct wd_spawned_process startup_process;
     const char*               video_encoder_backend;
 

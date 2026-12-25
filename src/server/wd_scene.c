@@ -255,6 +255,7 @@ static void server_clear_focus_if_view(struct wd_server* server, struct wd_view*
         return;
     }
 
+    server->taskbar.dirty   = true;
     server->focused_view    = NULL;
     server->focused_surface = NULL;
 
@@ -444,6 +445,7 @@ static void view_pick_initial_size(struct wd_view* view, uint32_t* out_width, ui
     uint32_t output_w = output_logical_width(view ? view->server : NULL);
     uint32_t output_h = output_logical_height(view ? view->server : NULL);
     uint32_t width    = output_w;
+    output_h          = wd_taskbar_work_height(view->server, output_h);
     uint32_t height   = output_h;
 
     if (view_is_transient(view) || (view && view->is_dialog))
@@ -735,6 +737,17 @@ void wd_scene_focus_view(struct wd_view* view) {
         view_set_activated(server->focused_view, false);
     }
 
+    server->taskbar.dirty = true;
+    if (view->scene_tree)
+    {
+        wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+    }
+#if WAYDISPLAY_ENABLE_XWAYLAND
+    if (view->xwayland_surface && view->minimized)
+    {
+        wlr_xwayland_surface_set_minimized(view->xwayland_surface, false);
+    }
+#endif
     view->minimized         = false;
     server->focused_view    = view;
     server->focused_surface = surface;
@@ -996,6 +1009,10 @@ static void view_configure_idle(void* data) {
         view->y                    = 0;
         width                      = output_logical_width(view->server);
         height                     = output_logical_height(view->server);
+        if (!requested_fullscreen)
+        {
+            height = wd_taskbar_work_height(view->server, height);
+        }
         wd_scene_set_view_position(view);
     }
 
@@ -1067,7 +1084,9 @@ static void view_handle_map(struct wl_listener* listener, void* data) {
     view_update_parent_and_position(view, false);
     view_update_metadata(view);
 
+    wlr_scene_node_set_enabled(&view->scene_tree->node, true);
     view->mapped    = true;
+    view->server->taskbar.dirty = true;
     view->minimized = false;
 
     wd_scene_set_view_position(view);
@@ -1089,6 +1108,7 @@ static void view_handle_unmap(struct wl_listener* listener, void* data) {
     bool was_focused = server->focused_view == view;
 
     view->mapped = false;
+    view->server->taskbar.dirty = true;
     view_set_activated(view, false);
 
     server_clear_focus_if_view(server, view, true);
@@ -1164,6 +1184,7 @@ static void view_handle_xdg_surface_destroy(struct wl_listener* listener, void* 
     remove_listener_if_linked(&view->commit);
     remove_listener_if_linked(&view->xdg_surface_destroy);
 
+    wd_taskbar_remove(view);
     if (view->link.prev && view->link.next)
     {
         wl_list_remove(&view->link);
@@ -1838,6 +1859,7 @@ static void view_handle_set_app_id(struct wl_listener* listener, void* data) {
 
     struct wd_view* view = wl_container_of(listener, view, set_app_id);
     view_update_app_id(view);
+    view->task_dirty = view->server->taskbar.dirty = true;
 
     WD_LOG_DEBUG("toplevel metadata app_id=%s title=%s", view_app_id(view), view_title(view));
 }
@@ -1847,6 +1869,7 @@ static void view_handle_set_title(struct wl_listener* listener, void* data) {
 
     struct wd_view* view = wl_container_of(listener, view, set_title);
     view_update_title(view);
+    view->task_dirty = view->server->taskbar.dirty = true;
 
     WD_LOG_DEBUG("toplevel metadata app_id=%s title=%s", view_app_id(view), view_title(view));
 }
@@ -2001,7 +2024,12 @@ static void view_apply_special_state(struct wd_view* view, bool maximized, bool 
         wd_scene_set_view_position(view);
         if (xdg_toplevel_can_configure(view))
         {
-            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_logical_width(view->server), output_logical_height(view->server));
+            uint32_t height = output_logical_height(view->server);
+            if (!fullscreen)
+            {
+                height = wd_taskbar_work_height(view->server, height);
+            }
+            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_logical_width(view->server), height);
         }
         view_mark_geometry_after_change(view);
     }
@@ -2049,7 +2077,8 @@ void wd_scene_handle_output_resize(struct wd_server* server) {
             continue;
         }
 
-        view_set_bounds(view, output_w, output_h);
+        uint32_t height = view->fullscreen ? output_h : wd_taskbar_work_height(server, output_h);
+        view_set_bounds(view, output_w, height);
         view_apply_fractional_scale(view);
 
         if (!view->mapped || !xdg_toplevel_can_configure(view))
@@ -2062,7 +2091,7 @@ void wd_scene_handle_output_resize(struct wd_server* server) {
             view->x = 0;
             view->y = 0;
             wd_scene_set_view_position(view);
-            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_w, output_h);
+            wlr_xdg_toplevel_set_size(view->xdg_surface->toplevel, output_w, height);
         }
         else
         {
@@ -2093,13 +2122,26 @@ static void view_handle_request_minimize(struct wl_listener* listener, void* dat
         return;
     }
 
-    /*
-     * WayDisplay does not have a taskbar/window-list yet, so there is nowhere
-     * useful to park a minimized window. Track the state and deactivate it, but
-     * keep it mapped. Future UI can use view->minimized to actually hide/list it.
-     */
-    bool was_focused = view->server->focused_view == view;
+    wd_scene_minimize(view);
+}
 
+void wd_scene_minimize(struct wd_view* view) {
+#if WAYDISPLAY_ENABLE_XWAYLAND
+    if (view->xwayland_surface)
+    {
+        wd_xwayland_set_minimized(view, true);
+        return;
+    }
+#endif
+    struct wd_server* server      = view->server;
+    const bool        was_focused = server->focused_view == view;
+    server->taskbar.dirty         = true;
+    wd_server_mark_view_dirty(view);
+    if (view->scene_tree)
+    {
+        wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+    }
+    wd_pointer_clear_button_grab_for_view(server, view);
     view->minimized = true;
     view_set_activated(view, false);
 
@@ -2255,6 +2297,7 @@ static void server_handle_new_xdg_toplevel(struct wl_listener* listener, void* d
     view_track_surface_commits(view);
 
     wl_list_insert(server->views.prev, &view->link);
+    wl_list_insert(server->taskbar.tasks.prev, &view->task_link);
 
     view->commit.notify = view_handle_commit;
     wl_signal_add(&xdg_surface->surface->events.commit, &view->commit);

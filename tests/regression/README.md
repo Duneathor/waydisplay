@@ -6,10 +6,10 @@ Run from the repository root on an x86-64 Linux Docker host with BuildKit.
 bash tests/regression/run.sh
 ```
 
-The base suite measures **five minutes of live traffic** across twelve independent cases.
+The base suite measures **six minutes and fifteen seconds of live traffic** across fifteen independent cases.
 GPU discovery is on by default. Hardware cases can extend the run.
 Allow additional time for the image build, CTest, component benchmarks, startup,
-three seconds of warm-up per case, reconnects and shutdown. Use a shorter run
+warm-up per case, reconnects and shutdown. Use a shorter run
 while changing the harness, or increase the duration for longer samples.
 
 ```sh
@@ -35,7 +35,7 @@ The launcher checks local `/dev/dri/renderD*` devices after building the image. 
 - **AMD and Intel** use the image's `vainfo` to discover 8-bit VAAPI encode and decode support. The three codec cases select hardware separately for each direction and keep software for unsupported directions. Each supported encoder with a video processing entrypoint also gets a GLES2 direct capture case. AMD-only machines need no NVIDIA tools.
 - **NVIDIA** nodes are identified by PCI vendor. The launcher resolves the GPU UUID and tries a one-frame FFmpeg encode for H.264, HEVC and AV1 in the container. Each working codec gets an upload and a direct capture run.
 - **Mixed systems** can select one node for each backend. The launcher prefers the most supported VAAPI codec directions, breaking ties by direct capture coverage, and the most working NVIDIA codecs. Equal scores keep the first node in discovery order. Each direct capture case sets the compositor render device separately.
-- **No usable GPU** leaves all twelve base cases enabled with software codecs. Discovery failures are recorded. A failed benchmark on a selected device still fails the suite.
+- **No usable GPU** leaves all fifteen base cases enabled with software codecs. Discovery failures are recorded. A failed benchmark on a selected device still fails the suite.
 
 To avoid probing or exposing GPU devices, run `bash tests/regression/run.sh --cpu-only`. Supplying either `--vaapi PATH` or `--nvenc PATH` disables automatic selection. Pass both to test specific devices together. Explicit requests are strict. `--io-uring` remains independent and opt-in.
 
@@ -106,13 +106,15 @@ receive port unspecified to exercise automatic selection of a free local
 port. The fallback case binds the client on a different loopback address
 to simulate a missing UDP path.
 
-The suite first checks report generation, runs CTest, benchmarks synthetic workloads
-and tries native UDP and TCP transport benchmarks. The following cases each start
+The suite checks private sessions and window switching, checks report generation, runs CTest, benchmarks synthetic workloads
+and tries native UDP and TCP transport benchmarks. The desktop checks use loopback ports 5500 through 5502. The following cases each start
 at 800×600 with a requested 60 FPS. By default they use Xvfb, Mesa software Vulkan, the
 Pixman compositor and software codecs.
 
 | Case | Security | Exercise |
 | --- | --- | --- |
+| private-bus | off | Run two independent servers under a third bus. Check distinct D-Bus IDs, independent shutdown and explicit host reuse. |
+| taskbar | off | Drive the SDL viewer over TCP against two Wayland windows and one Xwayland window. Verify shared private bus, actual keyboard targets, minimize and restore, forward and reverse cycling, menu commands and rendered pixels before and after hiding the bar. |
 | tiles, tiles-tcp | off | Motion with auto selecting UDP and with forced TCP |
 | capped, capped-tcp | off | Same motion with a 512 KiB/s budget verified in the server log |
 | input, input-tcp | lite | Reconnect the viewer, inject pointer and keyboard events, resize and correlate presentations |
@@ -121,6 +123,18 @@ Pixman compositor and software codecs.
 | h264 | full | Force H.264, inject input, resize, check recovery tiles and video resumption |
 | h265 | full | Force H.265 and check decoded presentations |
 | av1 | full | Force AV1 and check decoded presentations |
+| windows-video-h264, windows-video-h265, windows-video-av1 | off | Run the MinGW release client with bundled DLLs under Wine against the Arch server over TCP. Verify negotiation and sustained video presentation. |
+
+The launcher builds the Windows artifacts with `packaging/windows/Dockerfile.mingw`
+and copies them into the regression container before startup. Each Windows
+case warms up for one second after the first video presentation. The report
+records presented FPS, compressed video payload KiB/s, superseded decoded
+frames, recovery requests and p50/p95/p99 timings. Decode includes CPU color
+conversion. Presentation runs from receipt of a complete video packet through
+the SDL surface update, including queuing and decode. It excludes network
+travel and physical scanout. These are Wine loopback measurements. Use
+the same environment and workload for comparisons. Each case retains
+`viewer.log` and `server.log`.
 
 The container uses isolated loopback with no external network, published
 ports, host display or host credentials. GPU access depends on device selection. The build needs network access.

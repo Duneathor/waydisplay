@@ -66,7 +66,7 @@ archives for the tagged commit.
 | Download | Contents |
 | --- | --- |
 | Ubuntu 24.04 and 26.04 DEBs | One DEB per Ubuntu release, each containing the client and server |
-| Windows x64 ZIP | Unsigned portable SDL3 client with DLL, notices and setup guide. Extract it before starting the EXE. |
+| Windows x64 ZIP | Unsigned portable client with SDL3 and FFmpeg DLLs, codec sources, notices and setup guide. Extract it before starting the EXE. |
 | EL9 x86_64 RPM | Client and server for Rocky Linux and RHEL 9.9. Check the [system-wide io_uring change](../packaging/rhel/README.md) before installation. |
 | EL9 sources archive | Source RPMs, dependency sources, input manifest and validation log |
 | SHA256SUMS | Digests of the downloads above |

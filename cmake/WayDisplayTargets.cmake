@@ -459,6 +459,7 @@ if(WAYDISPLAY_BUILD_WLROOTS_SERVER)
             Threads::Threads
         )
 
+        pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo)
         add_executable(waydisplay_server_wlroots
             ${GENERATED_PROTOCOL_DIR}/xdg-shell-protocol.c
             ${GENERATED_PROTOCOL_DIR}/xdg-dialog-v1-protocol.c
@@ -488,6 +489,7 @@ if(WAYDISPLAY_BUILD_WLROOTS_SERVER)
             src/server/wd_wlroots_backend.c
             src/server/wd_xwayland.c
             src/server/wd_scene.c
+            src/server/wd_taskbar.c
             src/server/wd_scene_graph.c
             src/server/wd_readback.c
             src/server/wd_gpu_capture.c
@@ -506,6 +508,7 @@ if(WAYDISPLAY_BUILD_WLROOTS_SERVER)
         )
 
         target_link_libraries(waydisplay_server_wlroots PRIVATE
+            PkgConfig::PANGOCAIRO
             waydisplay_wlroots_dependencies
             waydisplay_server_runtime
             waydisplay_server_support

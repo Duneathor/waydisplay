@@ -107,6 +107,9 @@ enum class ContextMenuAction {
     Disabled,
     LaunchDefault,
     LaunchApplication,
+    ToggleTaskbar,
+    SwitchWindow,
+    ToggleKeyboard,
     ToggleFullscreen,
     ActualSize,
     Quit,
@@ -141,11 +144,14 @@ void log_sdl_warning(const char* action) {
     WD_LOG_WARN("%s failed: %s", action, sdl_error_or_unknown());
 }
 
-const std::array<ContextMenuItem, 7> CONTEXT_MENU_ITEMS{{
+const std::array<ContextMenuItem, 10> CONTEXT_MENU_ITEMS{{
     {"COPY FROM REMOTE", ContextMenuAction::Disabled, false},
     {"PASTE TO REMOTE", ContextMenuAction::Disabled, false},
     {"LAUNCH DEFAULT", ContextMenuAction::LaunchDefault, true},
     {"LAUNCH APPLICATION", ContextMenuAction::LaunchApplication, true},
+    {"TOGGLE TASKBAR", ContextMenuAction::ToggleTaskbar, true},
+    {"SWITCH WINDOW", ContextMenuAction::SwitchWindow, true},
+    {"GRAB KEYBOARD", ContextMenuAction::ToggleKeyboard, true},
     {"TOGGLE FULLSCREEN", ContextMenuAction::ToggleFullscreen, true},
     {"ACTUAL SIZE", ContextMenuAction::ActualSize, true},
     {"DISCONNECT", ContextMenuAction::Quit, true},
@@ -552,7 +558,9 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
                            item_rect.y - 1.0f);
         }
 
-        draw_text(renderer, CONTEXT_MENU_ITEMS[i].label, static_cast<int>(item_rect.x) + WD_CLIENT_CONTEXT_MENU_TEXT_X,
+        const auto& item = CONTEXT_MENU_ITEMS[i];
+        const bool release = item.action == ContextMenuAction::ToggleKeyboard && SDL_GetWindowKeyboardGrab(SDL_GetRenderWindow(renderer));
+        draw_text(renderer, release ? "RELEASE KEYBOARD" : item.label, static_cast<int>(item_rect.x) + WD_CLIENT_CONTEXT_MENU_TEXT_X,
                   static_cast<int>(item_rect.y) + WD_CLIENT_CONTEXT_MENU_TEXT_Y, WD_CLIENT_CONTEXT_MENU_TEXT_SCALE,
                   CONTEXT_MENU_ITEMS[i].enabled);
     }
@@ -572,6 +580,18 @@ void execute_context_menu_action(ClientState& state, SDL_Window* window, Context
         // The prompt is handled by handle_context_menu_event, not here.
         break;
 
+    case ContextMenuAction::ToggleTaskbar:
+    case ContextMenuAction::SwitchWindow: {
+        const uint16_t code = action == ContextMenuAction::ToggleTaskbar ? WD_INPUT_TOGGLE_TASKBAR : WD_INPUT_CYCLE_WINDOWS;
+        if (!client_send_keyboard_key(state, code, true) || !client_send_keyboard_key(state, code, false))
+            WD_LOG_WARN("could not send desktop shortcut");
+        break;
+    }
+    case ContextMenuAction::ToggleKeyboard:
+        SDL_SetHint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, "0");
+        if (!SDL_SetWindowKeyboardGrab(window, !SDL_GetWindowKeyboardGrab(window)))
+            log_sdl_warning("SDL_SetWindowKeyboardGrab");
+        break;
     case ContextMenuAction::ToggleFullscreen: {
         const SDL_WindowFlags flags      = SDL_GetWindowFlags(window);
         const bool            fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;

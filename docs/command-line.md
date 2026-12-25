@@ -33,8 +33,8 @@ By default the server uses TCP and UDP 5000. The viewer tries local UDP 5000 reg
 | `--launch-command 'konsole'` | Choose the app that opens on the server. Konsole is the default. |
 | `--display-size 1280x720` | Set the initial size of the server’s virtual screen. |
 | `--output-scale 1.25` | Make apps larger on the virtual screen. |
-| `--compositor-renderer pixman` | Use software rendering. Other choices are `auto`, `gles2`, and `vulkan`. |
-| `--video-encoder software` | Encode video on the CPU. Use `nvenc` or `vaapi` to require that hardware backend, or `off` for tiles only. The default `auto` tries direct NVENC, direct VAAPI, NVENC upload, VAAPI upload and software in order for each codec. Use `nvenc-upload` to require CPU uploads for comparison. Pixman defaults to software. |
+| `--compositor-renderer pixman` | Use software rendering. The default `auto` retries with Pixman if the GPU cannot create the initial headless output. Explicit `gles2` and `vulkan` requests fail on that error. |
+| `--video-encoder software` | Encode video on the CPU. Use `nvenc` or `vaapi` to require that hardware backend, or `off` for tiles only. The default `auto` tries direct NVENC, direct VAAPI, NVENC upload, VAAPI upload and software in order for each codec. Use `nvenc-upload` to require CPU uploads for comparison. Explicit Pixman defaults to software. After a GPU output allocation failure, automatic encoding still tries hardware uploads before software. |
 
 ## Client options
 
@@ -53,4 +53,4 @@ By default the server uses TCP and UDP 5000. The viewer tries local UDP 5000 reg
 
 In automatic video mode, the default dirty-area thresholds are 30% to enter video and 15% to return to tiles. The policy also requires sustained activity and considers available bandwidth. [How streaming works](architecture.md#streaming)
 
-Inside a connected viewer, press **Ctrl+Alt+right-click** for **Launch Default** or **Launch Application**. Commands run on the server as its Linux user.
+In either viewer, **Ctrl+Alt+right-click** opens the menu for **Toggle taskbar**, **Switch window** and **Grab keyboard**. The Linux viewer also offers **Launch Default** and **Launch Application**. Commands run on the server as its Linux user and share the desktop's private D-Bus session by default. See [window switching and session isolation](../README.md#switch-windows-and-launch-applications).

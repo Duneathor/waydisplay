@@ -276,6 +276,7 @@ static void xwayland_view_update_metadata(struct wd_view* view) {
         return;
     }
 
+    view->task_dirty = view->server->taskbar.dirty = true;
     char* title  = dup_or_empty(view->xwayland_surface->title);
     char* app_id = dup_or_empty(view->xwayland_surface->class);
 
@@ -292,6 +293,18 @@ static void xwayland_view_update_metadata(struct wd_view* view) {
     }
 }
 
+static void task_title_changed(struct wl_listener* listener, void* data) {
+    (void)data;
+    struct wd_view* view = wl_container_of(listener, view, set_title);
+    xwayland_view_update_metadata(view);
+}
+
+static void task_class_changed(struct wl_listener* listener, void* data) {
+    (void)data;
+    struct wd_view* view = wl_container_of(listener, view, set_app_id);
+    xwayland_view_update_metadata(view);
+}
+
 static void xwayland_view_clear_focus_and_grabs(struct wd_view* view) {
     if (!view || !view->server)
     {
@@ -302,6 +315,7 @@ static void xwayland_view_clear_focus_and_grabs(struct wd_view* view) {
 
     if (server->focused_view == view)
     {
+        server->taskbar.dirty   = true;
         server->focused_view    = NULL;
         server->focused_surface = NULL;
         wd_keyboard_shortcuts_inhibit_refresh(server);
@@ -411,6 +425,10 @@ static uint16_t xwayland_view_display_height(struct wd_view* view) {
     }
 
     uint16_t display_height = sane_height((uint16_t)((double)view->server->display_height / scale));
+    if (!view->fullscreen)
+    {
+        display_height = (uint16_t)wd_taskbar_work_height(view->server, display_height);
+    }
     return wd_xwayland_content_height(display_height, wd_xwayland_view_has_decoration(view), WD_XWAYLAND_TITLEBAR_HEIGHT);
 }
 
@@ -485,6 +503,7 @@ static void xwayland_view_mark_mapped(struct wd_view* view, bool focus) {
     }
 #endif
     view->mapped    = true;
+    view->server->taskbar.dirty = true;
     view->minimized = false;
 
     wd_scene_set_view_position(view);
@@ -598,6 +617,7 @@ static void handle_xwayland_surface_unmap(struct wl_listener* listener, void* da
 #endif
 
     view->mapped    = false;
+    view->server->taskbar.dirty = true;
     view->activated = false;
     if (view->scene_tree)
     {
@@ -644,6 +664,7 @@ static void xwayland_view_disassociate(struct wd_view* view) {
     bool was_focused = view->server && view->server->focused_view == view;
 
     view->mapped    = false;
+    view->server->taskbar.dirty = true;
     view->activated = false;
     xwayland_view_clear_focus_and_grabs(view);
     if (was_focused)
@@ -797,6 +818,7 @@ static void xwayland_view_apply_special_state(struct wd_view* view, bool maximiz
      * target state before deriving the output-sized configure. */
     view->maximized   = maximized;
     view->fullscreen  = fullscreen;
+    view->server->taskbar.dirty = true;
     view->minimized   = false;
     view->tiled_edges = 0;
 
@@ -879,12 +901,13 @@ static void handle_xwayland_request_fullscreen(struct wl_listener* listener, voi
     xwayland_view_apply_special_state(view, view->maximized, view->xwayland_surface->fullscreen);
 }
 
-static void xwayland_view_set_minimized(struct wd_view* view, bool minimize) {
+void wd_xwayland_set_minimized(struct wd_view* view, bool minimize) {
     if (!view || !view->xwayland_surface || !view->server)
     {
         return;
     }
 
+    view->server->taskbar.dirty = true;
     view->minimized = minimize;
     wlr_xwayland_surface_set_minimized(view->xwayland_surface, minimize);
     if (view->scene_tree)
@@ -917,7 +940,7 @@ static void handle_xwayland_request_minimize(struct wl_listener* listener, void*
     }
 
     const bool minimize = event ? event->minimize : view->xwayland_surface->minimized;
-    xwayland_view_set_minimized(view, minimize);
+    wd_xwayland_set_minimized(view, minimize);
 }
 
 static void handle_xwayland_request_close(struct wl_listener* listener, void* data) {
@@ -1067,6 +1090,8 @@ static void handle_xwayland_surface_destroy(struct wl_listener* listener, void* 
     remove_listener_if_linked(&view->xwayland_request_fullscreen);
     remove_listener_if_linked(&view->xwayland_request_minimize);
     remove_listener_if_linked(&view->xwayland_request_close);
+    remove_listener_if_linked(&view->set_app_id);
+    remove_listener_if_linked(&view->set_title);
 
     if (server)
     {
@@ -1079,6 +1104,7 @@ static void handle_xwayland_surface_destroy(struct wl_listener* listener, void* 
         }
     }
 
+    wd_taskbar_remove(view);
     if (view->link.prev && view->link.next)
     {
         wl_list_remove(&view->link);
@@ -1149,6 +1175,10 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
     view->server           = server;
     view->xwayland_surface = xsurface;
     xsurface->data         = view;
+    view->set_title.notify  = task_title_changed;
+    view->set_app_id.notify = task_class_changed;
+    wl_signal_add(&xsurface->events.set_title, &view->set_title);
+    wl_signal_add(&xsurface->events.set_class, &view->set_app_id);
     view->x                = xsurface->x;
     view->y                = xsurface->y;
     view->positioned       = true;
@@ -1156,6 +1186,7 @@ static void handle_new_xwayland_surface(struct wl_listener* listener, void* data
     xwayland_view_update_metadata(view);
 
     wl_list_insert(server->views.prev, &view->link);
+    wl_list_insert(server->taskbar.tasks.prev, &view->task_link);
 
     WD_LOG_DEBUG("Xwayland lifecycle event=new_surface window=0x%08x (%u) view=%p "
                  "geom=%dx%d+%d+%d associated=%d",
@@ -1227,7 +1258,7 @@ bool wd_xwayland_view_handle_decoration_press(struct wd_view* view, double sx, d
         xwayland_view_set_maximized(view, !view->maximized);
         return true;
     case WD_XWAYLAND_DECORATION_MINIMIZE:
-        xwayland_view_set_minimized(view, true);
+        wd_xwayland_set_minimized(view, true);
         return true;
     case WD_XWAYLAND_DECORATION_TITLEBAR:
         wd_pointer_begin_move(view->server, view);

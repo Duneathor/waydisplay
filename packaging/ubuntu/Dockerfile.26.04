@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  libopus-dev libasound2-dev libavcodec-dev libavformat-dev libavutil-dev \
  libswscale-dev libswresample-dev libavfilter-dev libva-dev libva-drm2 libva-x11-2 \
  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
- libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev \
+ libxss-dev libxtst-dev libxkbcommon-x11-dev libdecor-0-dev libdbus-1-dev dbus-daemon libpango1.0-dev \
  libpulse-dev libssl-dev patchelf file binutils pax-utils dpkg-dev && rm -rf /var/lib/apt/lists/*
 ARG WLROOTS_REF=0.20.2
 ARG WAYDISPLAY_REF=main

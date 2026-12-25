@@ -41,7 +41,8 @@ BuildRequires:  libXrandr-devel, libXfixes-devel, libXScrnSaver-devel, libXinera
 BuildRequires:  libXtst-devel
 BuildRequires:  libxkbcommon-devel, libglvnd-devel
 BuildRequires:  vulkan-headers, vulkan-loader-devel, glslang
-BuildRequires:  systemd-devel, dbus-devel
+BuildRequires:  systemd-devel, dbus-devel, dbus-daemon, pango-devel, cairo-devel
+Requires:       dbus-daemon, dejavu-sans-fonts
 BuildRequires:  ninja-build, git, autoconf, automake, libtool, xorg-x11-util-macros
 BuildRequires:  python3-mako, python3, bison, flex, expat-devel, libffi-devel, libxml2-devel
 BuildRequires:  wayland-devel, libdrm-devel, pixman-devel, libinput-devel, libseat-devel

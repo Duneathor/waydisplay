@@ -28,6 +28,7 @@ class Surface {
     std::vector<uint64_t> received, wanted;
 
     void reset(uint64_t epoch) {
+        videoOwner = false;
         config.content_epoch = epoch;
         pending.clear();
         received.assign(config.total_tiles, 0);
@@ -70,12 +71,19 @@ class Surface {
   public:
     wd_server_config_payload config{};
     std::vector<uint32_t> pixels;
+    bool videoOwner = false;
+
+    void switchOwner(uint64_t epoch, bool video) {
+        if (epoch != config.content_epoch || video != videoOwner) reset(epoch);
+        videoOwner = video;
+    }
 
     bool configure(wd_server_config_payload next) {
-        if (!client_normalize_and_validate_server_config(next) || next.capabilities ||
+        if (!client_normalize_and_validate_server_config(next) ||
+            (next.capabilities & ~(WD_SERVER_CAP_VIDEO_STREAM | WD_SERVER_CAP_VIDEO_FEEDBACK)) ||
             next.tile_width != WD_TILE_WIDTH || next.tile_height != WD_TILE_HEIGHT) return false;
         if (config.session_id && (next.session_id != config.session_id ||
-            next.tile_transport != config.tile_transport || next.connection_token != config.connection_token || next.server_udp_port != config.server_udp_port ||
+            next.video_codecs != config.video_codecs || next.tile_transport != config.tile_transport || next.connection_token != config.connection_token || next.server_udp_port != config.server_udp_port ||
             next.config_epoch < config.config_epoch || next.content_epoch < config.content_epoch)) return false;
         const bool newContent = config.content_epoch != next.content_epoch ||
                                 config.width != next.width || config.height != next.height;
@@ -93,7 +101,7 @@ class Surface {
         wd_udp_tile_packet_decoded h{};
         if (!wd_udp_tile_packet_decode(bytes, size, &h) ||
             wd_tile_fragment_validate(&h, size, config.udp_payload_target, &config) != WD_TILE_FRAGMENT_VALID ||
-            h.content_epoch < config.content_epoch) [[unlikely]] return false;
+            h.content_epoch < config.content_epoch || (videoOwner && h.content_epoch == config.content_epoch)) [[unlikely]] return false;
         if (h.content_epoch > config.content_epoch) [[unlikely]] reset(h.content_epoch);
 
         const auto key = (uint32_t(h.tile_size) << 16) | h.tile_id;
@@ -131,7 +139,7 @@ class Surface {
         if (size < sizeof(s)) return;
         std::memcpy(&s, data, sizeof(s));
         if (s.session_id != config.session_id || s.connection_token != config.connection_token ||
-            s.content_epoch < config.content_epoch || (s.flags & ~WD_TILE_SUMMARY_FLAG_MASK) ||
+            s.content_epoch < config.content_epoch || (videoOwner && s.content_epoch == config.content_epoch) || (s.flags & ~WD_TILE_SUMMARY_FLAG_MASK) ||
             !wd_tile_summary_count_is_valid(s.flags, s.tile_count, config.total_tiles) ||
             size != sizeof(s) + sizeof(wd_tile_generation_entry) * s.tile_count) return;
         std::vector<wd_tile_generation_entry> entries(s.tile_count);

@@ -13,7 +13,7 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 
 On two hosts use the default ports with verbose logging. Confirm `tcp=` and `udp_sender=` both show port 5000 on the server, the viewer binds UDP 5000 and auto selects UDP. On one Linux host expect a free viewer port if the server already owns UDP 5000. Try the [independent port overrides](command-line.md#addresses-and-ports) and check the actual endpoints in the logs.
 
-On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports software tiles. Video, audio and clipboard checks above apply to Linux.
+On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports tiles and CPU video decoding. Test **Force video** with each codec, then resize and check the log for resumed presentations. Audio and clipboard checks apply to Linux.
 
 ### Verify Windows resizing
 
@@ -21,7 +21,7 @@ Start the server with `-v --display-size 800x600`. In the Windows viewer, enable
 
 ## Automated checks
 
-For a packaged end-to-end run, use the [Arch Docker regression suite](../tests/regression/README.md). It measures five minutes of base traffic, discovers VAAPI and NVIDIA render nodes for additional hardware cases, and runs CTest and component benchmarks. Use `--cpu-only` to disable GPU discovery.
+For a packaged end-to-end run, use the [Arch Docker regression suite](../tests/regression/README.md). It measures 375 seconds of base traffic including Windows software video under Wine, discovers VAAPI and NVIDIA render nodes for additional hardware cases, and runs CTest and component benchmarks. Use `--cpu-only` to disable GPU discovery.
 
 The [test directory guide](../tests/README.md) lists the feature groups and shows how to select them by CTest label. Use `ctest --test-dir build-tests-full -V -R '^waydisplay\.udp_receive$'` to check which UDP receive backend ran on this host.
 
@@ -68,6 +68,7 @@ Pass a saved crash file as the sole argument to the corresponding fuzz executabl
 ## Graphics troubleshooting
 
 - **Rendering fails on a server without a GPU**. Start the server with `--compositor-renderer pixman`. This also selects software encoding when the encoder is set to auto.
+- **NVENC probes pass but GBM cannot allocate the first output buffer**. With `--compositor-renderer auto -v`, look for `retrying with pixman`, then `server ready` with `renderer=pixman`. To test NVIDIA uploads independently, use `--compositor-renderer pixman --video-encoder nvenc-upload` and a video-capable client with `--video-mode force --video-codec h264`. Check the negotiated codec and decoded frames. A session with `video_stream=no` uses tiles and does not exercise NVENC.
 - **Video is blank, soft, or uneven**. Start with tiles, then compare the same content, resolution and scale with video forced. Use `--video-decoder software` to narrow down a hardware decoding issue. A build with STATS logging reports capture, decode, and present rates separately when run with `-v`.
 - **An X11 app has a menu or focus problem**. Build the popup fixture below, then run it in a terminal launched inside WayDisplay. Check popup clicks and focus changes after resizing. Add `--check-software` when checking the Pixman/Xwayland software path. The probe reports whether the X server advertises DRI3.
 

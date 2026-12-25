@@ -15,7 +15,7 @@ Start in the WayDisplay folder in a terminal. Run the build as your normal user.
 
 ## Manual build with secure mode
 
-Use little-endian Linux. The network endpoints prefer io_uring and automatically use nonblocking sockets when ring setup or the required opcode probe fails. Install GCC and G++ with C++20 support, CMake 3.20 or newer, Make, pkg-config, and the development packages for liburing, Zstandard, SDL3, Wayland, Wayland protocols, wlroots 0.20, libxkbcommon, Pixman, libdrm, and OpenSSL 3.5 or newer. Package names vary by distribution. Install Konsole on the server or choose a different installed app with `--launch-command`.
+Use little-endian Linux. The network endpoints prefer io_uring and automatically use nonblocking sockets when ring setup or the required opcode probe fails. Install GCC and G++ with C++20 support, CMake 3.20 or newer, Make, pkg-config, and the development packages for liburing, Zstandard, SDL3, Wayland, Wayland protocols, wlroots 0.20, libxkbcommon, Pixman, libdrm, Pango with Cairo (`pangocairo`), and OpenSSL 3.5 or newer. Package names vary by distribution. Install `dbus-daemon` and a sans-serif font such as DejaVu Sans for the server. Install Konsole on the server or choose a different installed app with `--launch-command`.
 
 FFmpeg provides encoded video. Opus and PipeWire enable audio. Xwayland enables X11 apps on the server. Check CMake’s output to see which features it found.
 

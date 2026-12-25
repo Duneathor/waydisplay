@@ -50,7 +50,23 @@ static void output_handle_destroy(struct wl_listener* listener, void* data) {
     server->scene_output = NULL;
 }
 
-bool wd_wlroots_init_renderer(struct wd_server* server) {
+static bool prepare_headless_output(struct wd_server* server);
+
+static bool try_renderer(struct wd_server* server, bool pixman) {
+    /* A working GL context and allocator don't guarantee that GBM can
+     * allocate the first swapchain. Commit the actual output before exposing
+     * renderer globals or starting workers, and keep it on success. */
+    server->renderer = pixman ? wlr_pixman_renderer_create() : wlr_renderer_autocreate(server->backend);
+    if (!server->renderer)
+    {
+        return false;
+    }
+    server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+    return server->allocator && prepare_headless_output(server);
+}
+
+bool wd_wlroots_init_renderer(struct wd_server* server, bool* gpu_output_failed) {
+    *gpu_output_failed = false;
     server->display = wl_display_create();
     if (!server->display)
     {
@@ -60,8 +76,9 @@ bool wd_wlroots_init_renderer(struct wd_server* server) {
     server->event_loop = wl_display_get_event_loop(server->display);
 
     server->backend = wlr_headless_backend_create(server->event_loop);
-    if (!server->backend)
+    if (!server->backend || !wlr_backend_start(server->backend))
     {
+        WD_LOG_ERROR("failed to start headless backend");
         return false;
     }
 
@@ -69,38 +86,37 @@ bool wd_wlroots_init_renderer(struct wd_server* server) {
     const bool  automatic        = !requested || requested[0] == '\0' || strcmp(requested, "auto") == 0;
     const bool  pixman_requested = !automatic && strcmp(requested, "pixman") == 0;
 
-    /* Pixman does not need an EGL device or a DRM render node. Do not ask
-     * wlroots to discover a GPU when the software renderer was requested. */
-    server->renderer = pixman_requested ? wlr_pixman_renderer_create() : wlr_renderer_autocreate(server->backend);
-    if (server->renderer)
+    bool ready = try_renderer(server, pixman_requested);
+    if (!ready && automatic && (!server->renderer || !wlr_renderer_is_pixman(server->renderer)))
     {
-        server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
-    }
-
-    /* A DRM node may exist even when the VM exposes no usable 3D device.
-     * Retry with a CPU renderer before publishing any renderer globals. */
-    if (automatic && !server->allocator && (!server->renderer || !wlr_renderer_is_pixman(server->renderer)))
-    {
-        WD_LOG_WARN("automatic renderer/allocator initialization failed; retrying with pixman");
-        if (server->renderer)
+        *gpu_output_failed = server->allocator != NULL;
+        WD_LOG_WARN("automatic renderer %s failed to prepare %ux%u headless output; retrying with pixman",
+                    wd_wlroots_renderer_name(server->renderer), server->display_width, server->display_height);
+        /* The unpublished output owns its swapchain. Release it before
+         * destroying the allocator and renderer that back its buffers. */
+        if (server->output)
         {
-            wlr_renderer_destroy(server->renderer);
+            wlr_output_destroy(server->output);
+            server->output = NULL;
         }
-        server->renderer = wlr_pixman_renderer_create();
-        if (server->renderer)
+        if (server->allocator)
         {
-            server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+            wlr_allocator_destroy(server->allocator);
+            server->allocator = NULL;
         }
-    }
-
-    if (!server->renderer || !server->allocator)
-    {
-        WD_LOG_ERROR("failed to initialize wlroots renderer/allocator (requested=%s)", automatic ? "auto" : requested);
         if (server->renderer)
         {
             wlr_renderer_destroy(server->renderer);
             server->renderer = NULL;
         }
+        ready = try_renderer(server, true);
+    }
+
+    if (!ready)
+    {
+        WD_LOG_ERROR("failed to initialize %ux%u headless output (requested=%s renderer=%s)",
+                     server->display_width, server->display_height, automatic ? "auto" : requested,
+                     wd_wlroots_renderer_name(server->renderer));
         return false;
     }
 
@@ -305,16 +321,7 @@ bool wd_wlroots_init(struct wd_server* server) {
     return true;
 }
 
-bool wd_wlroots_start(struct wd_server* server) {
-    if (!wlr_backend_start(server->backend))
-    {
-        return false;
-    }
-
-    return true;
-}
-
-bool wd_wlroots_create_headless_output(struct wd_server* server) {
+static bool prepare_headless_output(struct wd_server* server) {
     server->output = wlr_headless_add_output(server->backend, (int)server->display_width, (int)server->display_height);
 
     if (!server->output)
@@ -342,11 +349,10 @@ bool wd_wlroots_create_headless_output(struct wd_server* server) {
 
     wlr_output_state_finish(&state);
 
-    if (!ok)
-    {
-        return false;
-    }
+    return ok;
+}
 
+bool wd_wlroots_publish_headless_output(struct wd_server* server) {
     /*
      * Important: clients need a wl_output global.
      * Without this, Qt and other clients may create placeholder screens.

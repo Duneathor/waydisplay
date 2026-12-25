@@ -36,3 +36,9 @@ Auto prefers UDP and selects TCP if UDP setup fails. A TCP-only connection needs
 5. A message ending in `using nonblocking sockets` describes the I/O backend. It can appear with either transport. Only [ring-specific benchmarks](security/benchmarks.md) require a working io_uring backend.
 
 See the [command-line examples](command-line.md#addresses-and-ports) for independent overrides.
+
+## Applications opening on another desktop
+
+By default the server launches `/usr/bin/dbus-daemon` for its applications with the virtual display environment. Start applications from the remote terminal or the Linux viewer's launch menu. If a program returns immediately, try `gedit --standalone` for gedit or check whether the application uses its own single-instance mechanism. A separate SSH shell does not automatically join the WayDisplay session.
+
+With `-v`, look for `private application D-Bus ready`. A failure to start the private bus stops the launch. Install the distribution's dbus-daemon package or explicitly choose `WAYDISPLAY_SESSION_BUS=host` before starting WayDisplay to inherit the login bus. Desktop portals, keyrings and other login services may behave differently on the private bus. The server's own audio and display setup retains its original environment.

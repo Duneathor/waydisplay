@@ -67,6 +67,7 @@ static void handle_set_xdg_toplevel_icon(struct wl_listener* listener, void* dat
         return;
     }
 
+    view->task_dirty = server->taskbar.dirty = true;
     if (view->toplevel_icon)
     {
         wlr_xdg_toplevel_icon_v1_unref(view->toplevel_icon);
@@ -99,11 +100,7 @@ bool wd_xdg_toplevel_icon_init(struct wd_server* server) {
         return false;
     }
 
-    /*
-     * Advertise common shell/taskbar sizes. WayDisplay does not render a
-     * taskbar yet, but these preferences help clients choose sensible buffers
-     * if/when we expose icons in a future shell UI.
-     */
+    /* Prefer small buffers for taskbar buttons. */
     int preferred_sizes[] = {
         16, 24, 32, 48, 64, 128, 256,
     };

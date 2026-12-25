@@ -18,6 +18,8 @@ struct Settings {
     uint16_t tcp = WD_DEFAULT_TCP_PORT, udp = WD_CLIENT_DEFAULT_UDP_PORT;
     Mode mode = Mode::Off;
     uint8_t tileTransport = WD_TILE_AUTO;
+    uint8_t videoMode = WD_VIDEO_MODE_AUTO;
+    uint32_t videoCodec = WD_VIDEO_CODEC_MASK;
     bool fullscreen = false;
     bool logging = false;
     char fingerprint[WD_SECURITY_PIN_TEXT_BYTES + 1]{};
@@ -53,6 +55,7 @@ inline void showPolicy(HWND window, Mode mode) {
 
 inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     auto* settings = reinterpret_cast<Settings*>(GetWindowLongPtrW(window, DWLP_USER));
+    static constexpr uint32_t codecs[] = {WD_VIDEO_CODEC_MASK, WD_VIDEO_CODEC_H264, WD_VIDEO_CODEC_H265, WD_VIDEO_CODEC_AV1};
     if (msg == WM_INITDIALOG) {
         setWindowIcons(window);
         SetWindowLongPtrW(window, DWLP_USER, lp);
@@ -71,6 +74,14 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         SendDlgItemMessageW(window, ID_TRANSPORT, CB_SETCURSEL,
                             settings->tileTransport == WD_TILE_AUTO ? 0 : settings->tileTransport == WD_TILE_UDP ? 1 : 2, 0);
         EnableWindow(GetDlgItem(window, ID_UDP), settings->tileTransport != WD_TILE_TCP);
+        for (auto label : {L"Auto", L"Disabled (tiles only)", L"Force video"})
+            SendDlgItemMessageW(window, ID_VIDEO_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendDlgItemMessageW(window, ID_VIDEO_MODE, CB_SETCURSEL, settings->videoMode, 0);
+        for (auto label : {L"Auto", L"H.264", L"H.265 (HEVC)", L"AV1"})
+            SendDlgItemMessageW(window, ID_VIDEO_CODEC, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        for (size_t i = 0; i < std::size(codecs); ++i)
+            if (codecs[i] == settings->videoCodec) SendDlgItemMessageW(window, ID_VIDEO_CODEC, CB_SETCURSEL, i, 0);
+        EnableWindow(GetDlgItem(window, ID_VIDEO_CODEC), settings->videoMode != WD_VIDEO_MODE_OFF);
         showPolicy(window, settings->mode);
         return TRUE;
     }
@@ -84,6 +95,11 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         const auto index = SendDlgItemMessageW(window, ID_TRANSPORT, CB_GETCURSEL, 0, 0);
         s.tileTransport = index == 0 ? WD_TILE_AUTO : index == 1 ? WD_TILE_UDP : WD_TILE_TCP;
         EnableWindow(GetDlgItem(window, ID_UDP), s.tileTransport != WD_TILE_TCP);
+        return TRUE;
+    }
+    if (LOWORD(wp) == ID_VIDEO_MODE && HIWORD(wp) == CBN_SELCHANGE) {
+        s.videoMode = uint8_t(SendDlgItemMessageW(window, ID_VIDEO_MODE, CB_GETCURSEL, 0, 0));
+        EnableWindow(GetDlgItem(window, ID_VIDEO_CODEC), s.videoMode != WD_VIDEO_MODE_OFF);
         return TRUE;
     }
     if (LOWORD(wp) == ID_MODE && HIWORD(wp) == CBN_SELCHANGE) {
@@ -108,6 +124,9 @@ inline INT_PTR CALLBACK launcher(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     if (!udp || udp > 65535) return invalid(ID_UDP, L"Enter a UDP port from 1 to 65535.");
     s.tcp = uint16_t(tcp);
     s.udp = uint16_t(udp);
+    const auto codec = size_t(SendDlgItemMessageW(window, ID_VIDEO_CODEC, CB_GETCURSEL, 0, 0));
+    if (codec >= std::size(codecs) || s.videoMode > WD_VIDEO_MODE_FORCE) return TRUE;
+    s.videoCodec = codecs[codec];
     s.fullscreen = IsDlgButtonChecked(window, ID_FULLSCREEN) == BST_CHECKED;
     s.logging = IsDlgButtonChecked(window, ID_LOG) == BST_CHECKED;
     GetDlgItemTextA(window, ID_PIN, s.fingerprint, sizeof(s.fingerprint));
