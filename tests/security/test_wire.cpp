@@ -8,7 +8,7 @@
 int main() {
     // Validate the independent security framing and fixed field offsets in a
     // crypto-disabled build as well. No native integer serialization.
-    static_assert(WD_PROTOCOL_VERSION == 4u);
+    static_assert(WD_PROTOCOL_VERSION == 5u);
     static_assert(WD_SECURITY_PROTOCOL_VERSION == 1u);
     static_assert(WD_SECURITY_TCP_MAGIC == 0x43534457u);
     static_assert(WD_SECURITY_UDP_MAGIC == 0x4457u);

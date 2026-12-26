@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "../test_check.h"
 #include "waydisplay/wd_net.h"
 #include "waydisplay/wd_tcp_connect.h"
@@ -10,10 +11,10 @@
 #include <string.h>
 #include <unistd.h>
 
-static int make_listener(struct sockaddr_in* peer) {
+static int make_listener(struct wd_endpoint* peer) {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     WD_TEST_CHECK(fd >= 0);
-    *peer = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    *peer = (struct wd_endpoint){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(bind(fd, (struct sockaddr*)peer, sizeof(*peer)) == 0);
     WD_TEST_CHECK(listen(fd, WD_NET_LISTEN_BACKLOG) == 0);
     socklen_t size = sizeof(*peer);
@@ -27,7 +28,7 @@ static bool configure(int fd, const char* label) {
 }
 
 static void test_batch(void) {
-    struct sockaddr_in                        peer;
+    struct wd_endpoint                        peer;
     const int                                 listener   = make_listener(&peer);
     struct wd_input_channel_hello_payload     input      = {.session_id = 7, .connection_token = 12345};
     struct wd_selection_channel_hello_payload selection  = {.session_id = 7, .connection_token = 12345};
@@ -73,7 +74,7 @@ static void test_batch(void) {
 }
 
 static void test_failures(void) {
-    struct sockaddr_in            peer;
+    struct wd_endpoint            peer;
     int                           listener = make_listener(&peer);
     struct wd_tcp_connect_request req[]    = {
         {.label = "required", .required = true},

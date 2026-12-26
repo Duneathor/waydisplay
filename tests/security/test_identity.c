@@ -160,8 +160,12 @@ int main(void) {
     WD_TEST_CHECK(wd_security_trust_replace(root, endpoint, &pin, &other) == 0);
     WD_TEST_CHECK(wd_security_trust_load(root, endpoint, &parsed) == 0 && CRYPTO_memcmp(other.bytes, parsed.bytes, sizeof(pin.bytes)) == 0);
     WD_TEST_CHECK(wd_security_trust_load(root, "192.0.2.1:5001", &parsed) < 0 && errno == ENOENT);
-    const char* invalid_endpoints[] = {"192.0.2.1:05000", "192.0.2.1:65536",  "192.0.2.1:0",     "192.0.2.1:-1",
-                                       "../x:5000",       "example.com:5000", "192.000.2.1:5000"};
+    WD_TEST_CHECK(wd_security_trust_add(root, "[2001:db8::1]:5000", &pin) == 0);
+    WD_TEST_CHECK(wd_security_trust_load(root, "[2001:db8::1]:5000", &parsed) == 0 &&
+                  !CRYPTO_memcmp(pin.bytes, parsed.bytes, sizeof(pin.bytes)));
+    WD_TEST_CHECK(!unlinkat(root, "trust-2001:db8::1-5000.pin", 0));
+    const char* invalid_endpoints[] = {"[2001:0db8::1]:5000", "::1:5000",     "[127.0.0.1]:5000", "192.0.2.1:05000",  "192.0.2.1:65536",
+                                       "192.0.2.1:0",         "192.0.2.1:-1", "../x:5000",        "example.com:5000", "192.000.2.1:5000"};
     for (size_t i = 0; i < sizeof(invalid_endpoints) / sizeof(invalid_endpoints[0]); ++i)
         WD_TEST_CHECK(wd_security_trust_add(root, invalid_endpoints[i], &pin) < 0 && errno == EINVAL);
     WD_TEST_CHECK(wd_security_identity_renew(root) == 0);

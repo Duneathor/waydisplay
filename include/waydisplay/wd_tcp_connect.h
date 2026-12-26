@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_config.h"
 
 #include <netinet/in.h>
@@ -37,7 +38,7 @@ uint64_t wd_tcp_aux_accept_timeout_ns(uint16_t rtt_ms);
  * failure, all batch fds are closed; optional failures are independent.
  * Caller owns successful fds, and must not publish them until its remaining
  * local setup succeeds. No threads, heap allocation, or application reads. */
-bool wd_tcp_connect_batch(const struct sockaddr_in* peer, struct wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
+bool wd_tcp_connect_batch(const struct wd_endpoint* peer, struct wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
                           int control_fd, wd_tcp_connect_configure_fn configure);
 
 #ifdef __cplusplus

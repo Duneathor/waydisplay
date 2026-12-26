@@ -1,6 +1,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "waydisplay/wd_endpoint.h"
 #include "wd_async_udp.h"
 
 #include "waydisplay/wd_branch.h"
@@ -36,7 +37,7 @@ struct wd_async_udp_packet {
     struct wd_async_udp_packet* next;
     struct wd_async_udp_packet* prev;
     struct wd_async_udp_packet* free_next;
-    struct sockaddr_in          addr;
+    struct wd_endpoint          addr;
     struct iovec                iov[2];
     struct msghdr               msg;
     int                         fd;
@@ -464,7 +465,7 @@ bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender) {
 }
 
 static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd_async_udp_sender* sender, int fd,
-                                                                       const struct sockaddr_in* addr, const void* header,
+                                                                       const struct wd_endpoint* addr, const void* header,
                                                                        uint32_t header_size, const void* payload, uint32_t payload_size,
                                                                        struct wd_buffer* payload_owner, wd_async_udp_fill_fn fill,
                                                                        void* fill_data, wd_async_udp_completion_fn completion,
@@ -565,7 +566,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
 
     packet->syscall_result = 0;
     packet->msg.msg_name    = &packet->addr;
-    packet->msg.msg_namelen = sizeof(packet->addr);
+    packet->msg.msg_namelen = wd_endpoint_len(&packet->addr);
     packet->msg.msg_iov     = packet->iov;
     packet->msg.msg_iovlen  = iov_count;
 
@@ -617,14 +618,14 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
     return WD_ASYNC_UDP_SEND_QUEUED;
 }
 
-enum wd_async_udp_send_status wd_async_udp_send_packet(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                        const void* header, uint32_t header_size, const void* payload, uint32_t payload_size,
                                                        wd_async_udp_completion_fn completion, void* completion_data) {
     return wd_async_udp_send_packet_internal(sender, fd, addr, header, header_size, payload, payload_size, NULL, NULL, NULL, completion,
                                              completion_data);
 }
 
-enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                              const void* header, uint32_t header_size, struct wd_buffer* payload,
                                                              size_t payload_offset, uint32_t payload_size,
                                                              wd_async_udp_completion_fn completion, void* completion_data) {
@@ -642,7 +643,7 @@ enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp
                                              completion_data);
 }
 
-enum wd_async_udp_send_status wd_async_udp_send_packet_generated(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet_generated(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                                  uint32_t capacity, wd_async_udp_fill_fn fill, void* fill_data,
                                                                  wd_async_udp_completion_fn completion, void* completion_data) {
     return wd_async_udp_send_packet_internal(sender, fd, addr, NULL, 0, NULL, capacity, NULL, fill, fill_data, completion, completion_data);

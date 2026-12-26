@@ -10,6 +10,13 @@
 extern "C" {
 #endif
 
+/* PNG has a non-UTF-8 signature, so existing binary-safe delivery queues
+ * can identify it without a parallel MIME queue. Never decode the image here. */
+static inline bool wd_selection_is_png(const void* data, size_t bytes) {
+    return data && bytes >= 45 && bytes <= WD_SELECTION_MAX_TEXT_BYTES && !memcmp(data, "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR", 16) &&
+           !memcmp((const uint8_t*)data + bytes - 12, "\x00\x00\x00\x00IEND\xae\x42\x60\x82", 12);
+}
+
 struct wd_selection_text_view {
     uint16_t       mime_type;
     const uint8_t* data;

@@ -22,6 +22,19 @@ uint64_t pct(uint64_t value, uint32_t percent) {
 } // namespace
 
 int main() {
+    CHECK(wd_audio_limit_for_rate(999999, true, false));
+    CHECK(!wd_audio_limit_for_rate(1000000, true, false));
+    CHECK(!wd_audio_limit_for_rate(999999, true, true));
+    CHECK(!wd_audio_limit_for_rate(999999, false, false));
+    CHECK(wd_audio_limit_for_rate(wd_bandwidth_session_rate(10000000, 512), true, false));
+    constexpr uint64_t initial = 1024u * 1024u;
+    CHECK(wd_tcp_tile_estimate(initial, 0, false, 0) == initial);
+    CHECK(wd_tcp_tile_estimate(initial, 2048, true, 0) < initial);
+    CHECK(wd_tcp_tile_estimate(initial, initial, true, 0) > initial);
+    CHECK(wd_tcp_tile_estimate(initial, initial, true, 512) == initial / 2);
+    CHECK(wd_tcp_tile_queue_limit(1) > 32768);
+    CHECK(wd_tcp_tile_queue_limit(initial) == initial / 10);
+    CHECK(wd_tcp_tile_queue_limit(UINT64_MAX) == WD_SERVER_CONTROL_TX_PENDING_BYTES / 8);
     constexpr uint64_t link = 12399ull * 1024ull;
 
     const auto video = wd_bandwidth_plan_build(link, WD_BANDWIDTH_MODE_VIDEO, true, 128000u);

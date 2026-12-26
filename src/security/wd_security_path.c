@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_tile_packet.h"
 #include "wd_security_memory.h"
@@ -17,7 +18,7 @@
 struct wd_security_path {
     struct wd_security_control* control;
     struct wd_security_rekey    tx, rx;
-    struct sockaddr_in          peer;
+    struct wd_endpoint          peer;
     enum wd_security_udp_domain domain;
     int                         fd, server, token_live, registered;
     unsigned int                attempts;
@@ -32,14 +33,15 @@ static int info(const struct wd_security_path* p, struct wd_security_path_info* 
 static int socket_port(int fd, int df, uint16_t* port) {
     if (fd < 0)
         return -EINVAL;
-    struct sockaddr_in address;
+    struct wd_endpoint address;
     socklen_t          len = sizeof(address);
     if (getsockname(fd, (struct sockaddr*)&address, &len) < 0)
         return -errno;
-    if (len != sizeof(address) || address.sin_family != AF_INET || !address.sin_port)
+    if (!wd_endpoint_valid(&address, len) || !address.sin_port)
         return -EINVAL;
     *port = ntohs(address.sin_port);
     int type;
+    const bool ipv6 = address.sin_family == AF_INET6;
     len = sizeof(type);
     if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) < 0)
         return -errno;
@@ -59,7 +61,7 @@ static int socket_port(int fd, int df, uint16_t* port) {
     {
         int mode;
         len = sizeof(mode);
-        if (getsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &mode, &len) < 0)
+        if (getsockopt(fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP, ipv6 ? IPV6_MTU_DISCOVER : IP_MTU_DISCOVER, &mode, &len) < 0)
             return -errno;
         if (mode != IP_PMTUDISC_DO && mode != IP_PMTUDISC_PROBE)
             return -EINVAL;
@@ -105,8 +107,7 @@ int wd_security_path_create(struct wd_security_path** out, struct wd_security_co
     p->domain                     = domain;
     p->fd                         = fd;
     p->server                     = state.server;
-    p->peer.sin_family            = AF_INET;
-    p->peer.sin_addr.s_addr       = state.peer_ipv4;
+    p->peer                       = state.peer;
     p->peer.sin_port              = htons(state.server ? state.client_port : state.server_port);
     struct wd_security_keys* keys = wd_security_control_keys(control);
     rc = wd_security_rekey_init(&p->tx, keys, domain,
@@ -141,7 +142,7 @@ void wd_security_path_destroy(struct wd_security_path* p) {
     wd_security_path_retire_keys(p);
     wd_security_secret_free(p, sizeof(*p));
 }
-int wd_security_path_peer(const struct wd_security_path* p, int* fd, struct sockaddr_in* peer) {
+int wd_security_path_peer(const struct wd_security_path* p, int* fd, struct wd_endpoint* peer) {
     if (!fd || !peer)
         return -EINVAL;
     *fd = -1;
@@ -178,9 +179,8 @@ uint64_t wd_security_path_deadline(const struct wd_security_path* p) {
     }
     return state.deadline_ms;
 }
-static int source_matches(struct wd_security_path* p, int fd, const struct sockaddr_in* source) {
-    const int match = p && source && fd == p->fd && source->sin_family == AF_INET && source->sin_addr.s_addr == p->peer.sin_addr.s_addr &&
-                      source->sin_port == p->peer.sin_port;
+static int source_matches(struct wd_security_path* p, int fd, const struct wd_endpoint* source) {
+    const int match = p && source && fd == p->fd && wd_endpoint_same_host(source, &p->peer) && source->sin_port == p->peer.sin_port;
     if (p && !match)
         ++p->endpoint_drops;
     return match;
@@ -241,7 +241,7 @@ int wd_security_path_challenge(struct wd_security_path* p, void* wire, size_t ca
         OPENSSL_cleanse(p->token, sizeof(p->token));
     return rc;
 }
-int wd_security_path_receive(struct wd_security_path* p, int fd, const struct sockaddr_in* source, const void* wire, size_t size,
+int wd_security_path_receive(struct wd_security_path* p, int fd, const struct wd_endpoint* source, const void* wire, size_t size,
                              void* reply, size_t capacity, size_t* written, uint64_t now) {
     if (!written)
         return -EINVAL;
@@ -380,7 +380,7 @@ int wd_security_tile_seal(struct wd_security_path* p, const struct wd_security_t
     return wd_security_path_seal_bulk(p, WD_SECURITY_UDP_TILE, header, h.header_size, wd_buffer_const_data(encoded) + offset + start,
                                       length, wire, capacity, written, now);
 }
-int wd_security_tile_open(struct wd_security_path* p, int fd, const struct sockaddr_in* source, void* wire, size_t size,
+int wd_security_tile_open(struct wd_security_path* p, int fd, const struct wd_endpoint* source, void* wire, size_t size,
                           struct wd_security_tile_packet* result, uint64_t now) {
     if (!result)
         return -EINVAL;
@@ -440,7 +440,7 @@ int wd_security_path_probe_seal(struct wd_security_path* p, const void* plain, s
     return wd_security_udp_seal(p->tx.current, p->domain == WD_SECURITY_UDP_DOMAIN_MAIN ? WD_SECURITY_UDP_THROUGHPUT : WD_SECURITY_UDP_MTU,
                                 plain, size, wire, capacity, written, now);
 }
-int wd_security_path_probe_open(struct wd_security_path* p, int fd, const struct sockaddr_in* source, void* wire, size_t size,
+int wd_security_path_probe_open(struct wd_security_path* p, int fd, const struct wd_endpoint* source, void* wire, size_t size,
                                 size_t* written, uint64_t now) {
     if (!source_matches(p, fd, source) || !wd_security_path_probe_round(p, 0))
         return -EACCES;

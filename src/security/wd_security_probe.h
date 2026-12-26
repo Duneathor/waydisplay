@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_path.h"
 #include "wd_security_telemetry.h"
 
@@ -39,7 +40,7 @@ int wd_security_probe_finish(struct wd_security_path* path);
 /* Client receives actual UDP completion metadata; mutable wire storage is
  * decrypted in place. Count only fresh, authenticated, structurally valid
  * probes. No packet storage or extra copies. */
-int wd_security_probe_receive(struct wd_security_path* path, int fd, const struct sockaddr_in* source, void* wire, size_t size,
+int wd_security_probe_receive(struct wd_security_path* path, int fd, const struct wd_endpoint* source, void* wire, size_t size,
                               uint64_t now_ns);
 /* Client report is ready after the receive deadline, or all MTU candidates.
  * Returns an owned serialized protocol frame. Queue using control_queue;

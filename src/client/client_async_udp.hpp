@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include <cstddef>
 #include <cstdint>
 #include <netinet/in.h>
@@ -27,10 +28,10 @@ using ClientAsyncUdpPacketHandler = bool (*)(void* userdata, const uint8_t* data
 
 ClientAsyncUdpReceiver* client_async_udp_receiver_create(int fd, uint32_t entries, size_t packet_size);
 
-/* Source-aware receive for an unconnected IPv4 socket. The kernel source and
+/* Source-aware receive for an unconnected IP socket. The kernel source and
  * mutable datagram storage are borrowed through the callback only. Truncated
  * datagrams and invalid address metadata are discarded before dispatch. */
-using ClientAsyncUdpDatagramHandler = bool (*)(void* userdata, int fd, const sockaddr_in& source, uint8_t* data, size_t size);
+using ClientAsyncUdpDatagramHandler = bool (*)(void* userdata, int fd, const wd_endpoint& source, uint8_t* data, size_t size);
 ClientAsyncUdpReceiver* client_async_udp_receiver_create_from(int fd, uint32_t entries, size_t packet_size);
 bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpDatagramHandler handler,
                                           uint32_t max_packets);

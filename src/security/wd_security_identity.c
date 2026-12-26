@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_identity.h"
 
 #include "waydisplay/wd_config.h"
@@ -360,20 +361,26 @@ int wd_security_identity_renew(int root) {
     return rc;
 }
 
-/* A separate canonical filename for each IPv4:port. No hostnames, aliases,
+/* A separate canonical filename for each IPv4:port or [IPv6]:port. No hostnames, aliases,
  * path separators or alternate decimal forms can select the same endpoint. */
 static int trust_name(const char* endpoint, char name[64]) {
     if (!endpoint)
         return invalid();
-    const char* colon = strchr(endpoint, ':');
-    if (!colon || colon == endpoint || (size_t)(colon - endpoint) >= INET_ADDRSTRLEN)
+    const char* colon = strrchr(endpoint, ':');
+    if (!colon || colon == endpoint)
         return invalid();
-    char ip[INET_ADDRSTRLEN];
-    memcpy(ip, endpoint, (size_t)(colon - endpoint));
-    ip[colon - endpoint] = '\0';
-    struct in_addr address;
-    char           canonical[INET_ADDRSTRLEN];
-    if (inet_pton(AF_INET, ip, &address) != 1 || !inet_ntop(AF_INET, &address, canonical, sizeof(canonical)) || strcmp(ip, canonical) != 0)
+    const bool v6 = endpoint[0] == '[';
+    if (v6 && (colon - endpoint < 4 || colon[-1] != ']'))
+        return invalid();
+    size_t length = (size_t)(colon - endpoint) - (v6 ? 2u : 0u);
+    if (length >= INET6_ADDRSTRLEN)
+        return invalid();
+    char ip[INET6_ADDRSTRLEN], canonical[INET6_ADDRSTRLEN];
+    memcpy(ip, endpoint + (v6 ? 1 : 0), length);
+    ip[length]                 = 0;
+    struct wd_endpoint address = {0};
+    if (!wd_endpoint_parse(&address, ip) || (address.sin_family == AF_INET6) != v6 ||
+        !wd_endpoint_ip(&address, canonical, sizeof(canonical)) || strcmp(ip, canonical) != 0)
         return invalid();
     const char* p = colon + 1;
     if (*p < '1' || *p > '9')

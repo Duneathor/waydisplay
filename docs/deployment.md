@@ -1,8 +1,10 @@
 # Connect two computers
 
-Run the server on Linux and the viewer on Linux or [Windows](../packaging/windows/README.md). Use [full security](../README.md#connect-securely) for authenticated encryption. Choose the same security mode on both endpoints. Protocol v4 supports UDP and TCP tiles in all three modes.
+Run the server on Linux and the viewer on Linux or [Windows](../packaging/windows/README.md). Use [full security](../README.md#connect-securely) for authenticated encryption. Choose the same security mode on both endpoints. Protocol v5 supports UDP and TCP tiles in all three modes.
 
 ## Find the server address
+
+The Linux client accepts a DNS name or numeric address. For IPv6 bind the server with `--listen-ipv6 ::1` for loopback or an assigned IPv6 address for remote access. See [Linux v5](linux-v5.md) for resolver behavior and pinning.
 
 On the server, run `ip -4 -brief addr show scope global`. For an entry such as `192.168.1.50/24`, enter `192.168.1.50` in the viewer. For a VPN use the server’s VPN address. The default server bind address `0.0.0.0` covers all IPv4 interfaces. Restrict it with `--listen-ipv4` when appropriate.
 

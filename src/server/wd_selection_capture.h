@@ -14,6 +14,7 @@ struct wd_selection_capture_buffer {
     uint32_t size;
     uint32_t capacity;
     bool     failed;
+    bool png;
 };
 
 void wd_selection_capture_buffer_init(struct wd_selection_capture_buffer* buffer);

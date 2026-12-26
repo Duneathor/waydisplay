@@ -1,5 +1,6 @@
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_branch.h"
+#include "waydisplay/wd_generation.h"
 #include "waydisplay/wd_media_clock.h"
 #include "waydisplay/wd_net.h"
 #include "waydisplay/wd_tile.h"
@@ -2249,13 +2250,16 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         {
             // Leave queue space for control traffic. Only complete tiles go
             // on TCP. Saturation uses the normal dirty-tile retry path.
-            const uint64_t limit = WD_SERVER_CONTROL_TX_PENDING_BYTES / 8u;
+            const uint64_t limit = wd_tcp_tile_queue_limit(net->stream_policy.recent_link_bytes_per_second);
             packet_wire_size += WD_TCP_HEADER_WIRE_SIZE;
             if (WD_UNLIKELY(packet_count != 1 || !net->control_tx))
                 async_status = WD_ASYNC_UDP_SEND_FAILED;
-            else if (net->config_update_pending ||
-                     wd_async_tcp_sender_pending_bytes(net->control_tx) + packet_wire_size > limit)
+            else if (net->config_update_pending || wd_async_tcp_sender_pending_bytes(net->control_tx) + packet_wire_size > limit)
+            {
+                if (!net->config_update_pending)
+                    net->tcp_tile_backlog = true;
                 async_status = WD_ASYNC_UDP_SEND_SATURATED;
+            }
             else
                 async_status = wd_async_tcp_send_owned_message_ex(net->control_tx, net->tcp_fd, WD_MSG_TCP_TILE,
                     header_buf, header_size, delivery->encoded_payload, offset, payload_size,
@@ -4984,7 +4988,7 @@ struct wd_summary_completion {
     struct wd_summary_completion_entry entries[];
 };
 
-static void wd_stream_rebuild_summary_dirty_queue_locked(struct wd_server* server) {
+static void wd_stream_rebuild_summary_dirty_queue_locked(struct wd_server* server, uint16_t served) {
     struct wd_net_state* net = &server->net;
     if (!net->summary_dirty_tiles || !net->summary_dirty_queue)
     {
@@ -4992,14 +4996,22 @@ static void wd_stream_rebuild_summary_dirty_queue_locked(struct wd_server* serve
         return;
     }
 
+    // Preserve unsent work ahead of cells whose generation changed in flight.
     uint16_t count = 0;
-    for (uint16_t tile_id = 0; tile_id < server->total_tiles; ++tile_id)
+    uint16_t retry[WD_GENERATION_BATCH];
+    uint16_t retry_count = 0;
+    for (uint16_t i = 0; i < net->summary_dirty_count; ++i)
     {
-        if (net->summary_dirty_tiles[tile_id])
-        {
-            net->summary_dirty_queue[count++] = tile_id;
-        }
+        uint16_t id = net->summary_dirty_queue[i];
+        if (!net->summary_dirty_tiles[id])
+            continue;
+        if (i < served)
+            retry[retry_count++] = id;
+        else
+            net->summary_dirty_queue[count++] = id;
     }
+    memcpy(net->summary_dirty_queue + count, retry, retry_count * sizeof(*retry));
+    count += retry_count;
     net->summary_dirty_count = count;
 }
 
@@ -5049,7 +5061,7 @@ static void wd_stream_summary_completion(void* user_data, bool success) {
                     net->summary_dirty_tiles[tile_id] = false;
                 }
             }
-            wd_stream_rebuild_summary_dirty_queue_locked(server);
+            wd_stream_rebuild_summary_dirty_queue_locked(server, completion->entry_count);
         }
 
         if (same_epoch && success && completion->input_sequence != 0 && completion->input_inject_ns != 0 &&
@@ -5082,69 +5094,44 @@ static bool wd_stream_send_generation_summary_kind_locked(struct wd_server* serv
         return false;
     }
 
-    if (net->control_tx && net->summary_async_pending_count != 0)
-    {
-        if (!full_summary && net->summary_async_pending_full)
-        {
-            return false;
-        }
-
-        uint32_t dropped = wd_async_tcp_sender_drop_message_type(net->control_tx, WD_MSG_TILE_GENERATION_SUMMARY);
-        if (dropped != 0)
-        {
-            net->stats.tcp_summary_coalesced += dropped;
-        }
-        if (wd_async_tcp_sender_has_message_type(net->control_tx, WD_MSG_TILE_GENERATION_SUMMARY))
-        {
-            return false;
-        }
-    }
+    // One outstanding batch. Never discard a queued sweep to schedule its successor.
+    if (net->summary_async_pending_count || !net->summary_dirty_queue || !net->summary_dirty_tiles)
+        return false;
 
     const uint64_t summary_build_start_ns = wd_now_ns();
-    uint16_t       requested_tile_count   = full_summary ? server->total_tiles : net->summary_dirty_count;
-    if (requested_tile_count == 0)
-    {
-        return true;
-    }
-
-    size_t payload_capacity =
-        sizeof(struct wd_tile_summary_payload_header) + (size_t)requested_tile_count * sizeof(struct wd_tile_generation_entry);
-
-    uint8_t* payload = malloc(payload_capacity);
-    if (!payload)
-    {
+    const uint64_t available = wd_stream_class_budget_locked(&net->stream_policy, WD_STREAM_BANDWIDTH_CONTROL, WD_STREAM_BANDWIDTH_CONTROL,
+                                                             false, summary_build_start_ns);
+    const size_t   overhead  = WD_TCP_HEADER_WIRE_SIZE + sizeof(struct wd_tile_summary_payload_header);
+    if (available < overhead + sizeof(struct wd_tile_generation_entry))
         return false;
-    }
 
-    struct wd_tile_generation_entry* entries = (struct wd_tile_generation_entry*)(payload + sizeof(struct wd_tile_summary_payload_header));
-
-    uint16_t entry_count = 0;
-
+    // A full check is a sweep of the same reliable delta queue. A failed
+    // send leaves every bit queued. Timestamp the sweep once it is scheduled.
     if (full_summary)
     {
         for (uint16_t i = 0; i < server->total_tiles; ++i)
-        {
-            entries[entry_count].tile_id         = i;
-            entries[entry_count].tile_generation = net->tiles[i].generation;
-            entry_count++;
-        }
+            wd_stream_mark_summary_dirty_locked(server, i);
     }
-    else if (net->summary_dirty_tiles && net->summary_dirty_queue)
+    if (!net->summary_dirty_count)
+        return true;
+    size_t limit = (available - overhead) / sizeof(struct wd_tile_generation_entry);
+    if (limit > WD_GENERATION_BATCH)
+        limit = WD_GENERATION_BATCH;
+    if (limit > net->summary_dirty_count)
+        limit = net->summary_dirty_count;
+    struct wd_tile_generation_entry entries[WD_GENERATION_BATCH];
+    uint16_t entry_count = 0;
+    for (uint16_t i = 0; i < net->summary_dirty_count && entry_count < limit; ++i)
     {
-        for (uint16_t queue_index = 0; queue_index < net->summary_dirty_count; ++queue_index)
-        {
-            uint16_t tile_id = net->summary_dirty_queue[queue_index];
-            if (tile_id >= server->total_tiles || !net->summary_dirty_tiles[tile_id])
-            {
-                continue;
-            }
-
-            entries[entry_count].tile_id         = tile_id;
-            entries[entry_count].tile_generation = net->tiles[tile_id].generation;
-            entry_count++;
-        }
+        const uint16_t id = net->summary_dirty_queue[i];
+        if (id >= server->total_tiles || !net->summary_dirty_tiles[id])
+            continue;
+        entries[entry_count++] = (struct wd_tile_generation_entry){id, net->tiles[id].generation};
     }
-
+    full_summary     = entry_count == server->total_tiles;
+    uint8_t* payload = malloc(sizeof(struct wd_tile_summary_payload_header) + entry_count * sizeof(*entries));
+    if (!payload)
+        return false;
     if (entry_count == 0)
     {
         free(payload);
@@ -5164,7 +5151,14 @@ static bool wd_stream_send_generation_summary_kind_locked(struct wd_server* serv
 
     memcpy(payload, &header, sizeof(header));
 
-    size_t payload_size = sizeof(header) + (size_t)entry_count * sizeof(struct wd_tile_generation_entry);
+    size_t payload_size = sizeof(header);
+    if (net->compact_generations)
+        payload_size += wd_generation_pack(payload + sizeof(header), entries, entry_count);
+    else
+    {
+        memcpy(payload + sizeof(header), entries, entry_count * sizeof(*entries));
+        payload_size += entry_count * sizeof(*entries);
+    }
     net->stats.summary_build_ns += wd_now_ns() - summary_build_start_ns;
 
     const uint64_t frame_size = (uint64_t)WD_TCP_HEADER_WIRE_SIZE + (uint64_t)payload_size;

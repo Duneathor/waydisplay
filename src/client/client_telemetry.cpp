@@ -1,4 +1,5 @@
 #include "client_telemetry.hpp"
+#include "waydisplay/wd_branch.h"
 
 #include "audio_playback.hpp"
 #include "client_net.hpp"
@@ -761,6 +762,23 @@ void sample_client_stats(ClientState& state, bool log_stats) {
     const uint64_t input_seq_present_sum_ns           = take_stat(state.stats.input_sequence_present_latency_sum_ns);
     const uint64_t sdl_render_frames                  = take_stat(state.stats.sdl_render_frames);
     const uint64_t sdl_remote_frames                  = take_stat(state.stats.sdl_remote_frames);
+#if WAYDISPLAY_STATS_OVERLAY
+    if (WD_UNLIKELY(state.show_stats))
+    {
+        const double seconds     = WD_CLIENT_STATS_FEEDBACK_INTERVAL_NS / 1e9;
+        char         latency[40] = "n/a";
+        if (input_seq_present_samples)
+            std::snprintf(latency, sizeof(latency), "%.1f ms", double(input_seq_present_sum_ns) / double(input_seq_present_samples) / 1e6);
+        std::lock_guard<std::mutex> guard(state.config_mutex);
+        std::snprintf(
+            state.overlay, sizeof(state.overlay),
+            "%s  %ux%u  Probe RTT %u ms  %.1f remote FPS\nTiles %.1f  Video %.1f  Audio %.1f KiB/s\nRepairs %llu  Matched input %s (%llu)",
+            state.session.tcp_tiles ? "TCP" : "UDP", unsigned(state.config.width), unsigned(state.config.height),
+            unsigned(state.config.link_rtt_ms), double(sdl_remote_frames) / seconds, double(udp_bytes) / 1024 / seconds,
+            double(video_bytes_rx) / 1024 / seconds, double(audio_bytes_rx) / 1024 / seconds, (unsigned long long)retx, latency,
+            (unsigned long long)input_seq_present_samples);
+    }
+#endif
     const uint64_t sdl_empty_remote_wakeups           = take_stat(state.stats.sdl_empty_remote_wakeups);
     const uint64_t sdl_texture_full_uploads           = take_stat(state.stats.sdl_texture_full_uploads);
     const uint64_t sdl_texture_partial_uploads        = take_stat(state.stats.sdl_texture_partial_uploads);

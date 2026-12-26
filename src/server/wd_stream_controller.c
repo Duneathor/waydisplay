@@ -19,6 +19,29 @@ void wd_stream_controller_tick(struct wd_server* server) {
                       (unsigned long long)net->stats.client_stats_rx);
     }
     const bool video_owned_before = wd_stream_mode_video_owns_display(net->stream_policy.stream_mode);
+    if (net->client_connected && net->tile_transport == WD_TILE_TCP && !video_owned_before)
+    {
+        // Both tile transports feed the same receiver counters. Use the
+        // client's delivery reports, not local write completion, even in TLS.
+        struct wd_stream_policy* policy  = &net->stream_policy;
+        const uint64_t           old     = policy->recent_link_bytes_per_second;
+        const uint64_t           reports = net->stats.client_stats_rx;
+        if (reports && net->stats.client_render_visible_reports)
+        {
+            uint64_t rate = wd_tcp_tile_estimate(old, net->stats.client_udp_bytes_rx / reports,
+                                                 net->tcp_tile_backlog || net->stats.dirty_budget_blocked, net->tcp_cap_kib);
+            if (rate < old && policy->audio_required_bytes_per_second > rate / 10u)
+                rate = policy->audio_required_bytes_per_second * 10u;
+            if (rate != old)
+            {
+                policy->recent_link_bytes_per_second = rate;
+                wd_stream_policy_rebuild_bandwidth_plan_locked(policy, WD_BANDWIDTH_MODE_TILES);
+                WD_LOG_DEBUG("TCP tile estimate=%llu KiB/s queue_limit=%llu bytes", (unsigned long long)(rate / 1024u),
+                             (unsigned long long)wd_tcp_tile_queue_limit(rate));
+            }
+        }
+        net->tcp_tile_backlog = false;
+    }
     wd_stream_policy_update_health_locked(&net->stream_policy, &net->stats);
     const bool video_runtime_available = net->video_stream_negotiated && net->video_worker != NULL;
     wd_stream_policy_update_mode_locked(&net->stream_policy, &net->stats, server->total_tiles, net->video_stream_negotiated,

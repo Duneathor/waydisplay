@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "client_async_udp.hpp"
 
 #include "waydisplay/wd_config.h"
@@ -30,7 +31,7 @@ void* const CANCEL_CQE = &g_cancel_cqe_tag;
 struct Buffer {
     WD_UP_REQUEST
     std::vector<uint8_t> bytes;
-    sockaddr_in          source{};
+    wd_endpoint          source{};
     iovec                iov{};
     msghdr               message{};
     bool                 delivering       = false;
@@ -562,7 +563,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
                 break;
             }
             if (n == 0 || static_cast<size_t>(n) > buffer.bytes.size() ||
-                (receiver->with_source && (length != sizeof(buffer.source) || buffer.source.sin_family != AF_INET)))
+                (receiver->with_source && (!wd_endpoint_valid(&buffer.source, length))))
                 continue;
             ++receiver->completed;
             buffer.delivering = true;
@@ -614,8 +615,8 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
             {
                 receiver->completed++;
                 if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
-                    (!receiver->with_source || (buffer->message.msg_namelen == sizeof(buffer->source) &&
-                                                buffer->source.sin_family == AF_INET && !(buffer->message.msg_flags & MSG_TRUNC))))
+                    (!receiver->with_source ||
+                     (wd_endpoint_valid(&buffer->source, buffer->message.msg_namelen) && !(buffer->message.msg_flags & MSG_TRUNC))))
                 {
                     buffer->delivering = true;
                     completed.emplace_back(buffer, cqe->res);

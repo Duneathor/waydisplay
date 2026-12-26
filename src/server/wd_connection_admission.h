@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_net.h"
 
@@ -13,7 +14,7 @@
  * published to the session or its asynchronous senders. */
 struct wd_pending_connection {
     int                  fd;
-    struct sockaddr_in   peer;
+    struct wd_endpoint   peer;
     uint64_t             deadline_ns;
     struct wd_tcp_reader reader;
     struct wd_tcp_message hello;
@@ -36,7 +37,7 @@ struct wd_connection_admission {
 /* Return true to take ownership of fd. Message and peer are borrowed only
  * for this call. The fd has its original blocking-stream semantics restored.
  * The callback must not mutate the admission pool or wait for network data. */
-typedef bool (*wd_admission_ready_fn)(void* context, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message);
+typedef bool (*wd_admission_ready_fn)(void* context, int fd, const struct wd_endpoint* peer, const struct wd_tcp_message* message);
 
 void wd_admission_init(struct wd_connection_admission* pool);
 void wd_admission_clear(struct wd_connection_admission* pool);

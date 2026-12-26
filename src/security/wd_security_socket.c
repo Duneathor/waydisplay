@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_socket.h"
 
 #include <errno.h>
@@ -15,14 +16,14 @@ uint64_t wd_security_ms_ns(uint64_t ms) {
 uint64_t wd_security_earlier(uint64_t a, uint64_t b) {
     return !a || (b && b < a) ? b : a;
 }
-int wd_security_socket_validate(int fd, uint32_t* peer_ipv4) {
+int wd_security_socket_validate(int fd, struct wd_endpoint* address) {
     if (fd < 0)
         return -EINVAL;
-    struct sockaddr_in peer;
+    struct wd_endpoint peer   = {0};
     socklen_t          length = sizeof(peer);
     if (getpeername(fd, (struct sockaddr*)&peer, &length) < 0)
         return -errno;
-    if (length != sizeof(peer) || peer.sin_family != AF_INET)
+    if (!wd_endpoint_valid(&peer, length))
         return -EINVAL;
     int type;
     length = sizeof(type);
@@ -35,8 +36,8 @@ int wd_security_socket_validate(int fd, uint32_t* peer_ipv4) {
         return -errno;
     if (!(flags & FD_CLOEXEC))
         return -EINVAL;
-    if (peer_ipv4)
-        *peer_ipv4 = peer.sin_addr.s_addr;
+    if (address)
+        *address = peer;
     return 0;
 }
 void wd_security_socket_close(struct wd_security_socket* s) {

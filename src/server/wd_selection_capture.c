@@ -105,7 +105,13 @@ bool wd_selection_capture_buffer_finish(struct wd_selection_capture_buffer* buff
     }
 
     uint32_t normalized_size = 0;
-    if (!wd_selection_text_normalize_size(buffer->data, buffer->size, &normalized_size))
+    if (buffer->png)
+    {
+        if (!wd_selection_is_png(buffer->data, buffer->size))
+            return false;
+        normalized_size = buffer->size;
+    }
+    else if (!wd_selection_text_normalize_size(buffer->data, buffer->size, &normalized_size))
     {
         buffer->failed = true;
         return false;

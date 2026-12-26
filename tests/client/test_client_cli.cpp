@@ -243,6 +243,17 @@ static void test_security_policy(void) {
 }
 
 int main() {
+    ClientCliOptions v5;
+    std::string      err;
+    CHECK(parse({"client", "localhost", "--force-audio", "--receive-file", "resume.bin"}, v5, err) == ClientCliParseResult::Ok);
+    CHECK(v5.force_audio && v5.file_path && !v5.file_send);
+    CHECK(parse({"client", "::1", "--force-audio", "--no-audio"}, v5, err) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--send-file", "file", "--receive-file", "file"}, v5, err) == ClientCliParseResult::Error);
+#if WAYDISPLAY_STATS_OVERLAY
+    CHECK(parse({"client", "::1", "--stats"}, v5, err) == ClientCliParseResult::Ok && v5.show_stats);
+#else
+    CHECK(parse({"client", "::1", "--stats"}, v5, err) == ClientCliParseResult::Error);
+#endif
     test_defaults();
     test_av1_option();
     test_retained_options();

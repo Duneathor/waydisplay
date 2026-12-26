@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "client_async_udp.hpp"
 #include "../test_check.h"
 
@@ -14,7 +15,7 @@ extern "C" int __wrap_io_uring_queue_init(unsigned, io_uring*, unsigned) {
 
 int main() {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    sockaddr_in address{};
+    wd_endpoint address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     WD_TEST_CHECK(bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
@@ -26,7 +27,7 @@ int main() {
     WD_TEST_CHECK(event.fd == fd);
     WD_TEST_CHECK(sendto(fd, "long", 4, 0, reinterpret_cast<sockaddr*>(&address), length) == 4);
     WD_TEST_CHECK(sendto(fd, "ok", 2, 0, reinterpret_cast<sockaddr*>(&address), length) == 2);
-    auto handle = [](void* context, int, const sockaddr_in& source, uint8_t* data, size_t size) {
+    auto handle = [](void* context, int, const wd_endpoint& source, uint8_t* data, size_t size) {
         WD_TEST_CHECK(source.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
         WD_TEST_CHECK(size == 2 && data[0] == 'o' && data[1] == 'k');
         ++*static_cast<unsigned*>(context);

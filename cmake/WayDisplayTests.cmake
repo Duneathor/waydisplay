@@ -898,6 +898,22 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.wan_300ms_loss_reorder
+        TARGET waydisplay_test_wan_recovery
+        SOURCES tests/tiles/test_wan_recovery.cpp
+        LIBRARIES waydisplay_client_runtime
+        LABELS "tiles;network;repair;regression"
+    )
+
+    waydisplay_add_test(
+        NAME waydisplay.file_resume
+        TARGET waydisplay_test_file_resume
+        SOURCES tests/clipboard/test_file_transfer.cpp
+        LIBRARIES waydisplay_common
+        LABELS "network;clipboard;regression"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.tile_repair
         TARGET waydisplay_test_tile_repair
         SOURCES tests/tiles/test_tile_repair.cpp

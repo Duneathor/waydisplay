@@ -187,7 +187,7 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
     options->display_height        = WD_DISPLAY_HEIGHT;
     options->renderer_name         = WD_SERVER_DEFAULT_RENDERER;
     options->video_encoder_backend = WD_SERVER_DEFAULT_VIDEO_ENCODER_BACKEND;
-    if (!wd_server_cli_parse_ipv4(WD_SERVER_DEFAULT_LISTEN_IPV4, &options->listen_address))
+    if (!wd_endpoint_parse(&options->listen_address, WD_SERVER_DEFAULT_LISTEN_IPV4))
     {
         wd_server_cli_set_error(error_message, error_message_size, "invalid compiled default listen address: %s",
                                 WD_SERVER_DEFAULT_LISTEN_IPV4);
@@ -210,6 +210,21 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
         {
             options->verbose = true;
         }
+        else if (!strcmp(argument, "--keyboard-layout") || !strcmp(argument, "--keyboard-variant") ||
+                 !strcmp(argument, "--keyboard-options"))
+        {
+            if (++i >= argc || !argv[i] || !argv[i][0] || strlen(argv[i]) > 256 || strpbrk(argv[i], "/\\\n\r"))
+            {
+                wd_server_cli_set_error(error_message, error_message_size, "Invalid XKB setting for %s", argument);
+                return WD_SERVER_CLI_ERROR;
+            }
+            if (!strcmp(argument, "--keyboard-layout"))
+                options->layout = argv[i];
+            else if (!strcmp(argument, "--keyboard-variant"))
+                options->variant = argv[i];
+            else
+                options->xkb_options = argv[i];
+        }
         else if (strcmp(argument, "--security") == 0)
         {
             if (security_explicit || ++i >= argc || !wd_security_policy_parse(argv[i], &options->security_policy))
@@ -218,6 +233,16 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
                 return WD_SERVER_CLI_ERROR;
             }
             security_explicit = true;
+        }
+        else if (!strcmp(argument, "--send-file") || !strcmp(argument, "--receive-file"))
+        {
+            if (options->file_path || ++i >= argc || !argv[i] || !*argv[i])
+            {
+                wd_server_cli_set_error(error_message, error_message_size, "specify one file path");
+                return WD_SERVER_CLI_ERROR;
+            }
+            options->file_path = argv[i];
+            options->file_send = !strcmp(argument, "--send-file");
         }
         else if (strcmp(argument, "--launch-command") == 0)
         {
@@ -228,11 +253,12 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
             }
             options->app_command = argv[i];
         }
-        else if (strcmp(argument, "--listen-ipv4") == 0)
+        else if (!strcmp(argument, "--listen-ipv4") || !strcmp(argument, "--listen-ipv6"))
         {
-            if (++i >= argc || !wd_server_cli_parse_ipv4(argv[i], &options->listen_address))
+            if (++i >= argc || !argv[i] || !wd_endpoint_parse(&options->listen_address, argv[i]) ||
+                options->listen_address.sin_family != (!strcmp(argument, "--listen-ipv6") ? AF_INET6 : AF_INET))
             {
-                wd_server_cli_set_error(error_message, error_message_size, "invalid --listen-ipv4 value; expected an IPv4 address");
+                wd_server_cli_set_error(error_message, error_message_size, "invalid %s address", argument);
                 return WD_SERVER_CLI_ERROR;
             }
         }

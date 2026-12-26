@@ -1,3 +1,5 @@
+#include "waydisplay/wd_file.h"
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_eventfd.h"
 #include "waydisplay/wd_branch.h"
@@ -1677,6 +1679,11 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
 
     const char* trace = getenv("WAYDISPLAY_PERF_TRACE");
     server->performance_trace = trace && strcmp(trace, "1") == 0;
+    if (config->file_path && !(server->file_transfer = wd_file_open(config->file_path, config->file_send)))
+    {
+        WD_LOG_ERROR("Cannot open transfer file %s", config->file_path);
+        return false;
+    }
     server->startup_command    = config->app_command;
     server->output_scale       = config->output_scale;
     server->output_refresh_mhz = (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
@@ -1849,6 +1856,7 @@ static void wd_server_destroy(struct wd_server* server) {
     wd_xdg_toplevel_icon_destroy(server);
     wd_xdg_decoration_destroy(server);
     wd_net_destroy(server);
+    wd_file_close(server->file_transfer);
 
     /* Release the remaining capture DMA-BUF descriptors before destroying
      * the output and its allocator. The stream workers have released theirs. */
@@ -2049,13 +2057,19 @@ int wd_server_run(struct wd_server* server) {
         /* Listener startup has succeeded and the initial application was
          * spawned. Snapshot the published ports without holding the lock
          * while logging. Renderer and output state belong to this thread. */
-        char address[INET_ADDRSTRLEN];
+        char address[INET6_ADDRSTRLEN];
         pthread_mutex_lock(&server->net.lock);
-        const struct in_addr listen_address = server->net.listen_address;
+        const struct wd_endpoint listen_address = server->net.listen_address;
         const unsigned       tcp_port       = server->net.tcp_port;
         const unsigned       udp_port       = server->net.udp_port;
         pthread_mutex_unlock(&server->net.lock);
-        const char* ip = inet_ntop(AF_INET, &listen_address, address, sizeof(address));
+        const char* ip = wd_endpoint_ip(&listen_address, address, sizeof(address));
+        char        bracketed[INET6_ADDRSTRLEN + 2];
+        if (ip && listen_address.sin_family == AF_INET6)
+        {
+            snprintf(bracketed, sizeof(bracketed), "[%s]", ip);
+            ip = bracketed;
+        }
         wd_log_status("server ready: tcp=%s:%u udp_sender=%s:%u WAYLAND_DISPLAY=%s output=%ux%u "
                       "renderer=%s video_encoder_policy=%s security=%s",
                       ip ? ip : "unknown", tcp_port, ip ? ip : "unknown", udp_port, server->socket_name, server->display_width,

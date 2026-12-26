@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_tcp_connect.h"
 
 #include "waydisplay/wd_protocol_codec.h"
@@ -119,9 +120,9 @@ static void progress_request(struct wd_tcp_connect_request* request, struct conn
     progress->done = true;
 }
 
-bool wd_tcp_connect_batch(const struct sockaddr_in* peer, struct wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
+bool wd_tcp_connect_batch(const struct wd_endpoint* peer, struct wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
                           int control_fd, wd_tcp_connect_configure_fn configure) {
-    if (!requests || !peer || peer->sin_family != AF_INET || !count || count > WD_TCP_CONNECT_BATCH_MAX || !timeout_ns)
+    if (!requests || !peer || !wd_endpoint_len(peer) || !count || count > WD_TCP_CONNECT_BATCH_MAX || !timeout_ns)
         return false;
     struct connect_progress progress[WD_TCP_CONNECT_BATCH_MAX] = {0};
     const uint64_t          now                                = wd_now_ns();
@@ -140,13 +141,13 @@ bool wd_tcp_connect_batch(const struct sockaddr_in* peer, struct wd_tcp_connect_
             fail_request(request, &progress[i], EINVAL);
             continue;
         }
-        request->fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        request->fd = socket(peer->sin_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
         if (request->fd < 0)
         {
             fail_request(request, &progress[i], errno);
             continue;
         }
-        if (connect(request->fd, (const struct sockaddr*)peer, sizeof(*peer)) < 0 && errno != EINPROGRESS)
+        if (connect(request->fd, (const struct sockaddr*)peer, wd_endpoint_len(peer)) < 0 && errno != EINPROGRESS)
         {
             fail_request(request, &progress[i], errno);
         }

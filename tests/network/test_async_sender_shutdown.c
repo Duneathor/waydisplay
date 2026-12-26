@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_protocol.h"
 #include "wd_async_tcp.h"
 #include "wd_async_udp.h"
@@ -197,7 +198,7 @@ static int test_udp_forced_teardown(void) {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(fd >= 0);
 
-    struct sockaddr_in destination;
+    struct wd_endpoint destination;
     memset(&destination, 0, sizeof(destination));
     destination.sin_family      = AF_INET;
     destination.sin_addr.s_addr = htonl(INADDR_LOOPBACK);

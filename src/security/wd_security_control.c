@@ -1,4 +1,6 @@
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_control.h"
+#include "waydisplay/wd_generation.h"
 
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol_dispatch.h"
@@ -24,7 +26,7 @@ struct wd_security_control {
     struct wd_tcp_message             deferred_probe_report;
     enum wd_security_control_state    state;
     int                               server, error;
-    uint32_t                          peer;
+    struct wd_endpoint                peer;
     uint16_t                          frame_type;
     int                               hello, config, pause_negotiation_read;
     uint8_t                           tile_request;
@@ -91,7 +93,7 @@ static int create(struct wd_security_control** out, int fd, const struct wd_secu
     *out = NULL;
     if (fd < 0 || !backend)
         return -EINVAL;
-    uint32_t peer;
+    struct wd_endpoint peer;
     int      rc = wd_security_socket_validate(fd, &peer);
     if (rc)
         return rc;
@@ -332,7 +334,8 @@ static int tile_control_check(const struct wd_security_control* c, uint16_t type
         if (size < sizeof(h))
             return -EPROTO;
         memcpy(&h, payload, sizeof(h));
-        if (!wd_counted_payload_size_is_valid(size, sizeof(h), h.request_count, sizeof(struct wd_tile_repair_entry)))
+        struct wd_tile_repair_entry entries[WD_GENERATION_BATCH];
+        if (!wd_generation_unpack(entries, (const uint8_t*)payload + sizeof(h), size - sizeof(h), h.request_count))
             return -EPROTO;
         const struct wd_server_config_payload* cfg = wd_security_control_tile_config(c);
         if (!cfg || h.session_id != cfg->session_id || h.connection_token != cfg->connection_token ||
@@ -342,9 +345,7 @@ static int tile_control_check(const struct wd_security_control* c, uint16_t type
             return -EPROTO;
         for (uint16_t i = 0; i < h.request_count; ++i)
         {
-            struct wd_tile_repair_entry entry;
-            memcpy(&entry, (const uint8_t*)payload + sizeof(h) + (size_t)i * sizeof(entry), sizeof(entry));
-            if (entry.tile_id >= cfg->total_tiles)
+            if (entries[i].tile_id >= cfg->total_tiles)
                 return -EPROTO;
         }
     }
@@ -420,7 +421,7 @@ int wd_security_control_path_info(const struct wd_security_control* c, enum wd_s
     if (c->paths[domain - 1u].retired)
         return -EACCES;
     *info             = c->paths[domain - 1u];
-    info->peer_ipv4   = c->peer;
+    info->peer        = c->peer;
     info->client_port = c->client_port;
     info->server      = c->server;
     return 0;
@@ -641,8 +642,9 @@ int wd_security_control_step(struct wd_security_control* c, uint64_t now, struct
         rc = wd_security_tls_handshake(c->socket.tls, now / WD_NSEC_PER_MSEC);
         if (rc == 1)
         {
-            rc = c->server ? wd_security_auth_server_create(&c->auth, c->socket.tls, c->pool, c->peer, now / WD_NSEC_PER_MSEC)
-                           : wd_security_auth_client_create(&c->auth, c->socket.tls, c->password, c->password_size, now / WD_NSEC_PER_MSEC);
+            rc = c->server ? wd_security_auth_server_create(&c->auth, c->socket.tls, c->pool, wd_endpoint_bucket(&c->peer),
+                                                                                                 now / WD_NSEC_PER_MSEC)
+                                                                : wd_security_auth_client_create(&c->auth, c->socket.tls, c->password, c->password_size, now / WD_NSEC_PER_MSEC);
             OPENSSL_cleanse(c->password, sizeof(c->password));
             c->password_size = 0;
             if (rc)

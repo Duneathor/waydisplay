@@ -310,6 +310,14 @@ static void capture_data_source(struct wd_server* server, struct wlr_data_source
     }
 
     const char* mime_type = choose_text_mime_type(&source->mime_types);
+    char**      offered;
+    wl_array_for_each(offered, &source->mime_types) {
+        if (*offered && !strcmp(*offered, "image/png"))
+        {
+            mime_type = *offered;
+            break;
+        }
+    }
     if (!mime_type)
     {
         mark_local_selection_unknown(server, false);
@@ -318,11 +326,13 @@ static void capture_data_source(struct wd_server* server, struct wlr_data_source
     }
 
     int write_fd = -1;
-    if (!begin_selection_capture(server, false, &write_fd))
+    struct wd_selection_capture* capture  = begin_selection_capture(server, false, &write_fd);
+    if (!capture)
     {
         return;
     }
 
+    capture->buffer.png = !strcmp(mime_type, "image/png");
     WD_LOG_DEBUG("capturing local clipboard selection as %s", mime_type);
     wlr_data_source_send(source, mime_type, write_fd);
 }
@@ -548,7 +558,8 @@ static void remote_data_source_send(struct wlr_data_source* source, const char* 
     struct wd_remote_data_source* remote = wl_container_of(source, remote, source);
     struct wd_server*             server = remote->server;
 
-    if (!server || !is_text_mime_type(mime_type))
+    if (!server || !mime_type ||
+        (wd_selection_is_png(remote->text, remote->text_size) ? strcmp(mime_type, "image/png") != 0 : !is_text_mime_type(mime_type)))
     {
         WD_LOG_DEBUG("rejecting remote clipboard request for mime=%s", mime_type ? mime_type : "(null)");
         close(fd);
@@ -767,6 +778,11 @@ void wd_clipboard_queue_client_set_locked(struct wd_net_state* net, uint8_t expe
         return;
     }
 
+    if (primary && wd_selection_is_png(text, text_size))
+    {
+        free(text);
+        return;
+    }
     if (primary)
     {
         free(net->primary_text);
@@ -837,8 +853,9 @@ static bool send_local_selection_locked(struct wd_server* server, bool primary) 
     }
 
     uint32_t   payload_size = 0;
-    const bool encoded = wd_selection_payload_encode(net->session_id, net->connection_token, WD_SELECTION_MIME_TEXT_UTF8, text, text_size,
-                                                     payload, capacity, &payload_size);
+    const bool encoded      = wd_selection_payload_encode(
+        net->session_id, net->connection_token, wd_selection_is_png(text, text_size) ? WD_SELECTION_MIME_PNG : WD_SELECTION_MIME_TEXT_UTF8,
+        text, text_size, payload, capacity, &payload_size);
     const bool queued = encoded && wd_async_tcp_send_message(net->selection_tx, net->selection_tcp_fd, message_type, payload, payload_size);
     free(payload);
 
@@ -930,7 +947,8 @@ static bool publish_remote_clipboard_selection(struct wd_server* server) {
 
     wlr_data_source_init(&source->source, &remote_data_source_impl);
 
-    if (!add_text_mime_types(&source->source.mime_types))
+    if (!(wd_selection_is_png(source->text, source->text_size) ? add_mime_type(&source->source.mime_types, "image/png")
+                                                               : add_text_mime_types(&source->source.mime_types)))
     {
         wlr_data_source_destroy(&source->source);
         return false;

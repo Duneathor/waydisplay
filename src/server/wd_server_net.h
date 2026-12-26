@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_security_policy.h"
 
 #include <netinet/in.h>
@@ -23,7 +24,7 @@ bool wd_server_send_secure_config_locked(struct wd_server* server);
 bool wd_server_dispatch_established_control(struct wd_server* server, struct wd_server_config_payload* cfg, uint16_t selected_udp_payload,
                                             const struct wd_tcp_message* message, wd_server_control_config_fn publish_config_locked);
 
-bool  wd_net_init(struct wd_server* server, uint16_t tcp_port, uint16_t udp_port, struct in_addr listen_address,
+bool  wd_net_init(struct wd_server* server, uint16_t tcp_port, uint16_t udp_port, struct wd_endpoint listen_address,
                   enum wd_security_policy security_policy);
 bool  wd_net_wait_until_ready(struct wd_server* server);
 void  wd_net_destroy(struct wd_server* server);

@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_security.h"
 #include "wd_security_auth_pool.h"
 #include "wd_security_tls.h"
@@ -25,7 +26,7 @@ const struct wd_security_tls_server* wd_security_runtime_server_profile(const st
 struct wd_security_auth_pool*        wd_security_runtime_auth_pool(const struct wd_security_runtime* runtime);
 const struct wd_security_pin*        wd_security_runtime_client_pin(const struct wd_security_runtime* runtime);
 
-int wd_security_runtime_client_matches(const struct wd_security_runtime* runtime, const struct sockaddr_in* peer);
+int wd_security_runtime_client_matches(const struct wd_security_runtime* runtime, const struct wd_endpoint* peer);
 
 #ifdef __cplusplus
 }

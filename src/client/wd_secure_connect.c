@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "wd_secure_connect.h"
 
 #include "../security/wd_security_credentials.h"
@@ -79,7 +80,7 @@ int wd_secure_password_fd(void* context, unsigned char* password, size_t capacit
     return rc;
 }
 int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_runtime* runtime,
-                            struct wd_security_session_registry* registry, const struct sockaddr_in* peer, wd_secure_password_fn password,
+                            struct wd_security_session_registry* registry, const struct wd_endpoint* peer, wd_secure_password_fn password,
                             void* context) {
     if (!out)
         return -EINVAL;
@@ -101,7 +102,7 @@ int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_r
     if (rc)
         goto error;
     a->deadline = wd_security_after(wd_now_ns(), wd_security_ms_ns(WD_SECURITY_CONNECT_TIMEOUT_MS));
-    a->fd       = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    a->fd       = socket(peer->sin_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (a->fd < 0)
     {
         rc = -errno;
@@ -113,7 +114,7 @@ int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_r
         rc = -errno;
         goto error;
     }
-    if (connect(a->fd, (const struct sockaddr*)peer, sizeof(*peer)) < 0 && errno != EINPROGRESS)
+    if (connect(a->fd, (const struct sockaddr*)peer, wd_endpoint_len(peer)) < 0 && errno != EINPROGRESS)
     {
         rc = -errno;
         goto error;

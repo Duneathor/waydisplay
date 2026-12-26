@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "test_temp.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_input.h"
@@ -36,7 +37,7 @@ struct pair {
 static void sockets(int fd[2]) {
     int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     WD_TEST_CHECK(listener >= 0);
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct wd_endpoint address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(!bind(listener, (struct sockaddr*)&address, sizeof(address)) && !listen(listener, 1));
     socklen_t length = sizeof(address);
     WD_TEST_CHECK(!getsockname(listener, (struct sockaddr*)&address, &length));
@@ -106,8 +107,8 @@ static struct wd_buffer* frame(uint16_t type, size_t size) {
 static void queue(struct wd_security_control* c, struct wd_buffer* b) {
     WD_TEST_CHECK(!wd_security_control_queue(c, b, wd_now_ns()));
 }
-static void deliver(const struct fixture* f, struct pair p, struct wd_security_control* sender, struct wd_security_control* receiver,
-                    struct wd_buffer* expected, uint16_t type) {
+static void deliver_many(const struct fixture* f, struct pair p, struct wd_security_control* sender, struct wd_security_control* receiver,
+                         struct wd_buffer* expected, uint16_t type, int count) {
     uint64_t end = wd_now_ns() + 8u * WD_NSEC_PER_SEC;
     int      got = 0;
     while (wd_now_ns() < end)
@@ -119,26 +120,30 @@ static void deliver(const struct fixture* f, struct pair p, struct wd_security_c
         WD_TEST_CHECK(b >= 0);
         if (b == 1)
         {
-            WD_TEST_CHECK(!got && m.message_type == type && m.payload_size == wd_buffer_size(expected) - WD_TCP_HEADER_WIRE_SIZE);
+            WD_TEST_CHECK(got < count && m.message_type == type && m.payload_size == wd_buffer_size(expected) - WD_TCP_HEADER_WIRE_SIZE);
             WD_TEST_CHECK(!memcmp(m.payload, wd_buffer_const_data(expected) + WD_TCP_HEADER_WIRE_SIZE, m.payload_size));
             wd_tcp_message_release(&m);
-            got = 1;
+            ++got;
         }
-        if (got && !wd_security_control_queued(sender) && !wd_security_control_pending_ciphertext(sender))
+        if (got == count && !wd_security_control_queued(sender) && !wd_security_control_pending_ciphertext(sender))
             return;
         if (a == 0 && b == 0)
             wait_ready(f, p);
     }
     WD_TEST_CHECK(0);
 }
+static void deliver(const struct fixture* f, struct pair p, struct wd_security_control* sender, struct wd_security_control* receiver,
+                    struct wd_buffer* expected, uint16_t type) {
+    deliver_many(f, p, sender, receiver, expected, type, 1);
+}
 struct paths {
     int                      client_fd, main_fd, mtu_fd;
     struct wd_security_path *client, *server, *client_mtu, *server_mtu;
 };
-static int udp_socket(int df, struct sockaddr_in* address) {
+static int udp_socket(int df, struct wd_endpoint* address) {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     WD_TEST_CHECK(fd >= 0);
-    *address = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    *address = (struct wd_endpoint){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(!bind(fd, (struct sockaddr*)address, sizeof(*address)));
     socklen_t len = sizeof(*address);
     WD_TEST_CHECK(!getsockname(fd, (struct sockaddr*)address, &len));
@@ -147,7 +152,7 @@ static int udp_socket(int df, struct sockaddr_in* address) {
     return fd;
 }
 static struct paths path_sockets(struct wd_buffer* hello) {
-    struct sockaddr_in addr;
+    struct wd_endpoint addr;
     struct paths       u = {0};
     u.client_fd          = udp_socket(0, &addr);
     struct wd_client_hello_payload h;
@@ -159,7 +164,7 @@ static struct paths path_sockets(struct wd_buffer* hello) {
     return u;
 }
 static struct wd_buffer* tile_config_frame(const struct paths* paths, uint16_t payload, uint64_t epoch) {
-    struct sockaddr_in address;
+    struct wd_endpoint address;
     socklen_t          len = sizeof(address);
     WD_TEST_CHECK(!getsockname(paths->main_fd, (struct sockaddr*)&address, &len));
     const struct wd_server_config_payload cfg = {.session_id         = 1,
@@ -214,16 +219,16 @@ static void path_control_progress(const struct fixture* f, struct pair p) {
     WD_TEST_CHECK(0);
 }
 static void udp_transfer(struct wd_security_path* sender, int receiver, const void* wire, size_t size, void* received,
-                         struct sockaddr_in* source) {
+                         struct wd_endpoint* source) {
     int                fd;
-    struct sockaddr_in peer;
+    struct wd_endpoint peer;
     WD_TEST_CHECK(!wd_security_path_peer(sender, &fd, &peer));
     WD_TEST_CHECK(sendto(fd, wire, size, 0, (struct sockaddr*)&peer, sizeof(peer)) == (ssize_t)size);
     struct pollfd pollfd = {.fd = receiver, .events = POLLIN};
     WD_TEST_CHECK(poll(&pollfd, 1, 1000) == 1);
     socklen_t len = sizeof(*source);
     WD_TEST_CHECK(recvfrom(receiver, received, size, 0, (struct sockaddr*)source, &len) == (ssize_t)size);
-    WD_TEST_CHECK(len == sizeof(*source));
+    WD_TEST_CHECK(wd_endpoint_valid(source, len));
 }
 static uint64_t path_handshake(const struct fixture* f, struct pair p, struct paths* u, enum wd_security_udp_domain domain, int negative) {
     struct wd_security_path**        server    = domain == WD_SECURITY_UDP_DOMAIN_MAIN ? &u->server : &u->server_mtu;
@@ -258,11 +263,11 @@ static uint64_t path_handshake(const struct fixture* f, struct pair p, struct pa
     WD_TEST_CHECK(!rc);
     now = wd_now_ns() / WD_NSEC_PER_MSEC;
     WD_TEST_CHECK(!wd_security_path_challenge(*server, wire, sizeof(wire), &n, now) && n == sizeof(wire));
-    struct sockaddr_in source;
+    struct wd_endpoint source;
     udp_transfer(*server, u->client_fd, wire, n, received, &source);
     if (negative)
     {
-        struct sockaddr_in wrong = source;
+        struct wd_endpoint wrong = source;
         wrong.sin_port ^= htons(1u);
         WD_TEST_CHECK(wd_security_path_receive(*client, u->client_fd, &wrong, received, n, reply, sizeof(reply), &n, now) == -EACCES && !n);
         WD_TEST_CHECK(wd_security_path_receive(*client, u->main_fd, &source, received, sizeof(received), reply, sizeof(reply), &n, now) ==
@@ -292,7 +297,7 @@ static uint64_t path_handshake(const struct fixture* f, struct pair p, struct pa
         WD_TEST_CHECK(wd_security_path_receive(*server, server_fd, &source, received, sizeof(received), NULL, 0, &n, now) == -EACCES);
     }
     udp_transfer(*client, server_fd, reply, sizeof(reply), received, &source);
-    struct sockaddr_in wrong = source;
+    struct wd_endpoint wrong = source;
     wrong.sin_addr.s_addr    = htonl(0x7f000002u);
     WD_TEST_CHECK(wd_security_path_receive(*server, server_fd, &wrong, received, sizeof(received), NULL, 0, &n, now) == -EACCES);
     WD_TEST_CHECK(wd_security_path_receive(*server, u->client_fd, &source, received, sizeof(received), NULL, 0, &n, now) == -EACCES);
@@ -396,7 +401,7 @@ static unsigned int encrypted_probes(const struct fixture* f, struct pair p, str
     struct wd_security_probe_ticket ticket = {0};
     size_t                          n;
     struct wd_buffer*               report = NULL;
-    struct sockaddr_in              source;
+    struct wd_endpoint              source;
     WD_TEST_CHECK(wd_security_probe_report(paths->client_mtu, wd_now_ns(), &report) == -EAGAIN && !report);
     /* Inject an authenticated but semantically invalid probe independently
      * of the public sealer, as a hostile authenticated peer could do. */
@@ -432,7 +437,7 @@ static unsigned int encrypted_probes(const struct fixture* f, struct pair p, str
             if (payload == 1396u)
             {
                 WD_TEST_CHECK(n + WD_IPV4_HEADER_BYTES + WD_UDP_HEADER_BYTES == 1500u);
-                struct sockaddr_in wrong = source;
+                struct wd_endpoint wrong = source;
                 wrong.sin_port ^= htons(1u);
                 WD_TEST_CHECK(wd_security_probe_receive(paths->client_mtu, paths->client_fd, &wrong, received, n, wd_now_ns()) == -EACCES);
                 WD_TEST_CHECK(wd_security_probe_receive(paths->client_mtu, paths->main_fd, &source, received, n, wd_now_ns()) == -EACCES);
@@ -641,7 +646,7 @@ static void valid(const struct fixture* f) {
     /* The server must wait for CONFIG_APPLIED processing before sending tiles. */
     uint8_t                        body[100] = {0}, wire[1500], received[1500], saved[1500];
     size_t                         n;
-    struct sockaddr_in             source;
+    struct wd_endpoint             source;
     struct wd_security_tile_packet packet;
     struct wd_buffer*              encoded = wd_buffer_alloc(4096 + 7u);
     WD_TEST_CHECK(encoded);
@@ -664,7 +669,7 @@ static void valid(const struct fixture* f) {
     memcpy(saved, wire, n);
     const size_t first_size = n;
     udp_transfer(paths.server, paths.client_fd, wire, n, received, &source);
-    struct sockaddr_in wrong = source;
+    struct wd_endpoint wrong = source;
     wrong.sin_port ^= htons(1u);
     WD_TEST_CHECK(wd_security_tile_open(paths.client, paths.client_fd, &wrong, received, n, &packet, bulk_now) == -EACCES &&
                   !packet.plaintext);
@@ -844,23 +849,30 @@ static void valid(const struct fixture* f) {
     WD_TEST_CHECK(wd_security_control_queue(p.client, input, wd_now_ns()) == -EPROTO);
     wd_buffer_release(input);
     wd_buffer_release(stats);
-    /* Backpressure: a large status summary cannot fit into the BIO + socket
+    /* Backpressure: several bounded summaries cannot fit into the BIO + socket
      * send buffers while the receiver is paused. Retain the exact suffix. */
-    struct wd_buffer* summary = frame(WD_MSG_TILE_GENERATION_SUMMARY,
-                                      sizeof(struct wd_tile_summary_payload_header) + 60000u * sizeof(struct wd_tile_generation_entry));
-    queue(p.server, summary);
-    for (unsigned int i = 0; i < 200; ++i)
+    struct wd_buffer* summary = frame(WD_MSG_TILE_GENERATION_SUMMARY, sizeof(struct wd_tile_summary_payload_header) +
+                                                                          WD_GENERATION_BATCH * sizeof(struct wd_tile_generation_entry));
+    int               frames  = 0;
+    while (frames < 128)
     {
-        struct wd_tcp_message m;
-        int                   a = step(p.server, &m);
-        WD_TEST_CHECK(a == 0 || a == 2);
-        if (!a)
+        queue(p.server, summary);
+        ++frames;
+        for (unsigned int i = 0; i < 200 && wd_security_control_queued(p.server); ++i)
+        {
+            struct wd_tcp_message m;
+            int                   a = step(p.server, &m);
+            WD_TEST_CHECK(a == 0 || a == 2);
+            if (!a)
+                break;
+        }
+        if (wd_security_control_queued(p.server))
             break;
     }
     WD_TEST_CHECK(wd_security_control_queued(p.server));
     WD_TEST_CHECK(wd_security_control_pending_ciphertext(p.server) <= WD_SECURITY_TLS_PENDING_BYTES / 2u + WD_SECURITY_TCP_IO_CHUNK_BYTES);
     WD_TEST_CHECK(wd_security_control_queue(p.server, config, wd_now_ns()) == -EAGAIN);
-    deliver(f, p, p.server, p.client, summary, WD_MSG_TILE_GENERATION_SUMMARY);
+    deliver_many(f, p, p.server, p.client, summary, WD_MSG_TILE_GENERATION_SUMMARY, frames);
     wd_buffer_release(summary);
     wd_buffer_release(config);
     wd_buffer_release(hello);
@@ -1870,7 +1882,7 @@ static struct registry_pair bind_registered(const struct fixture* f, struct regi
 static struct registry_pair bootstrap_registered(const struct fixture* f, struct registry_pair r, struct pair p, struct paths* paths,
                                                  struct registry_pair* input, struct registry_pair* selection) {
     struct wd_buffer*  hello = frame(WD_MSG_CLIENT_HELLO, sizeof(struct wd_client_hello_payload));
-    struct sockaddr_in address;
+    struct wd_endpoint address;
     socklen_t          length = sizeof(address);
     WD_TEST_CHECK(!getsockname(paths->client_fd, (struct sockaddr*)&address, &length));
     struct wd_client_hello_payload payload;
@@ -1974,7 +1986,7 @@ static void pending_handshake_pressure(const struct fixture* original, const str
     const struct wd_security_tile  tile = {.content_epoch = 1, .generation = 1, .tile_id = 1, .tile_size = WD_TILE_32x32};
     unsigned char                  wire[1500], received[1500];
     size_t                         n;
-    struct sockaddr_in             source;
+    struct wd_endpoint             source;
     struct wd_security_tile_packet packet;
     uint64_t                       now_ms = wd_now_ns() / WD_NSEC_PER_MSEC;
     WD_TEST_CHECK(!wd_security_tile_seal(paths.server, &tile, encoded, 0, 4096, 0, wire, sizeof(wire), &n, now_ms));
@@ -2117,7 +2129,7 @@ static void reconnect(const struct fixture* original, const struct wd_security_c
     struct registry_pair new_input, new_selection;
     struct registry_pair new_path = bootstrap_registered(&f, newer, replacement, &paths, &new_input, &new_selection);
     /* Identical socket endpoints and logical generation, but old AEAD fails. */
-    struct sockaddr_in             source;
+    struct wd_endpoint             source;
     struct wd_security_tile_packet packet;
     udp_transfer(paths.server, paths.client_fd, old_wire, old_size, received, &source);
     WD_TEST_CHECK(wd_security_tile_open(paths.client, paths.client_fd, &source, received, old_size, &packet,
@@ -2232,7 +2244,7 @@ static void loss_send_tile(struct paths* paths, const struct wd_buffer* encoded,
 }
 static int loss_receive_tile(struct paths* paths, const struct loss_datagram* in, uint64_t now_ms, struct wd_security_tile_packet* packet) {
     uint8_t            rx[LOSS_DATAGRAM_CAPACITY];
-    struct sockaddr_in source;
+    struct wd_endpoint source;
     udp_transfer(paths->server, paths->client_fd, in->wire, in->size, rx, &source);
     int rc = wd_security_tile_open(paths->client, paths->client_fd, &source, rx, in->size, packet, now_ms);
     if (!rc)
@@ -2303,7 +2315,7 @@ static void loss_reorder_and_reconnect(const struct fixture* original, const str
     WD_TEST_CHECK(loss_receive_tile(&paths, &packets[LOSS_PACKET_COUNT - 1u], wd_now_ns() / WD_NSEC_PER_MSEC, &packet) == -EALREADY);
     /* Invalid tags may not consume a missing sequence or expose plaintext. */
     uint8_t            corrupted[LOSS_DATAGRAM_CAPACITY];
-    struct sockaddr_in source;
+    struct wd_endpoint source;
     udp_transfer(paths.server, paths.client_fd, packets[21].wire, packets[21].size, corrupted, &source);
     corrupted[packets[21].size - 1u] ^= 1u;
     WD_TEST_CHECK(wd_security_tile_open(paths.client, paths.client_fd, &source, corrupted, packets[21].size, &packet,
@@ -2463,7 +2475,7 @@ static void benchmark_row(const char* mode, unsigned int repeat, uint16_t payloa
            (unsigned long long)benchmark_percentile(t, 95), (unsigned long long)benchmark_percentile(t, 99));
 }
 static void benchmark_plain(uint16_t payload, uint64_t packets, unsigned int repeat, unsigned int warmup) {
-    struct sockaddr_in peer, local;
+    struct wd_endpoint peer, local;
     int                tx = udp_socket(0, &local), rx = udp_socket(0, &peer);
     const size_t       n        = WD_UDP_TILE_HEADER_MIN_SIZE + payload;
     uint8_t*           wire     = malloc(n);
@@ -2491,12 +2503,13 @@ static void benchmark_plain(uint16_t payload, uint64_t packets, unsigned int rep
         WD_TEST_CHECK(sendto(tx, wire, n, 0, (struct sockaddr*)&peer, sizeof(peer)) == (ssize_t)n);
         struct pollfd pollfd = {.fd = rx, .events = POLLIN};
         WD_TEST_CHECK(poll(&pollfd, 1, 1000) == 1);
-        struct sockaddr_in source;
+        struct wd_endpoint source;
         socklen_t          length = sizeof(source);
         WD_TEST_CHECK(recvfrom(rx, received, n, 0, (struct sockaddr*)&source, &length) == (ssize_t)n);
         const uint64_t                    arrived = wd_now_ns();
         struct wd_udp_tile_packet_decoded decoded;
-        WD_TEST_CHECK(length == sizeof(source) && source.sin_port == local.sin_port && source.sin_addr.s_addr == local.sin_addr.s_addr);
+        WD_TEST_CHECK(wd_endpoint_valid(&source, length) && source.sin_port == local.sin_port &&
+                      source.sin_addr.s_addr == local.sin_addr.s_addr);
         WD_TEST_CHECK(wd_udp_tile_packet_decode(received, n, &decoded) && decoded.tile_pkt_id == header.tile_pkt_id &&
                       decoded.payload_size == payload && decoded.tile_id == header.tile_id && decoded.session_id == header.session_id &&
                       decoded.connection_token == header.connection_token && decoded.tile_generation == header.tile_generation &&
@@ -2556,7 +2569,7 @@ static void benchmark_rekey(const struct fixture* f, struct pair p, struct paths
             .content_epoch = 1, .generation = epoch, .tile_id = 1, .tile_size = WD_TILE_32x32, .compressed = true};
         uint8_t                        wire[1500], received[1500];
         size_t                         n;
-        struct sockaddr_in             source;
+        struct wd_endpoint             source;
         struct wd_security_tile_packet packet;
         WD_TEST_CHECK(!wd_security_tile_seal(paths->server, &tile, encoded, 0, encoded_size, 0, wire, sizeof(wire), &n,
                                              wd_now_ns() / WD_NSEC_PER_MSEC));
@@ -2592,7 +2605,7 @@ static void benchmark_path_mtu(const struct fixture* f, struct pair p, struct pa
         size_t                          n;
         WD_TEST_CHECK(
             !wd_security_probe_seal(paths->server_mtu, WD_TILE_64x64, 1, wire, WD_IPV4_UDP_PAYLOAD_MAX, &n, &ticket, wd_now_ns()));
-        struct sockaddr_in source;
+        struct wd_endpoint source;
         udp_transfer(paths->server_mtu, paths->client_fd, wire, n, data, &source);
         WD_TEST_CHECK(!wd_security_probe_complete(&ticket, (ssize_t)n));
         WD_TEST_CHECK(!wd_security_probe_receive(paths->client_mtu, paths->client_fd, &source, data, n, wd_now_ns()));
@@ -2664,7 +2677,7 @@ static void benchmark_case(const struct fixture* original, const struct wd_secur
         WD_TEST_CHECK(!wd_security_probe_seal(paths.server, WD_TILE_64x64, 1, wire, expected, &n, &ticket, before));
         WD_TEST_CHECK(n == expected);
         const uint64_t     sealed = wd_now_ns();
-        struct sockaddr_in source;
+        struct wd_endpoint source;
         udp_transfer(paths.server, paths.client_fd, wire, n, received, &source);
         WD_TEST_CHECK(!wd_security_probe_complete(&ticket, (ssize_t)n));
         const uint64_t arrived = wd_now_ns();

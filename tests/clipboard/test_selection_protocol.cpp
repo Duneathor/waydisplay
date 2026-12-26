@@ -105,6 +105,18 @@ void test_encode_rejections() {
 } // namespace
 
 int main() {
+    uint8_t                png[] = {137, 80, 78, 71, 13, 10, 26,  10, 0,   0,   0, 13, 73, 72, 68, 82, 0,  0,  0,   1,   0,  0,   0,
+                                    1,   8,  4,  0,  0,  0,  181, 28, 12,  2,   0, 0,  0,  11, 73, 68, 65, 84, 120, 218, 99, 100, 248,
+                                    15,  0,  1,  5,  1,  1,  39,  24, 227, 102, 0, 0,  0,  0,  73, 69, 78, 68, 174, 66,  96, 130};
+    uint8_t                payload[sizeof(wd_selection_payload_header) + sizeof(png)]{};
+    uint32_t               bytes = 0;
+    wd_selection_text_view view{};
+    CHECK(wd_selection_payload_encode(1, 2, WD_SELECTION_MIME_PNG, png, sizeof(png), payload, sizeof(payload), &bytes));
+    CHECK(wd_selection_payload_decode(payload, bytes, 1, 2, &view) && view.mime_type == WD_SELECTION_MIME_PNG && view.size == sizeof(png) &&
+          !memcmp(png, view.data, sizeof(png)));
+    payload[sizeof(payload) - 1] ^= 1;
+    CHECK(!wd_selection_payload_decode(payload, bytes, 1, 2, &view));
+    CHECK(!wd_selection_is_png(png, WD_SELECTION_MAX_TEXT_BYTES + 1));
     test_text_validation();
     test_normalization();
     test_payload_roundtrip();

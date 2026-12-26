@@ -38,7 +38,7 @@ struct Receiver {
     wd_perf_secure_udp_result* result{};
 };
 
-bool validate(void* context, int fd, const sockaddr_in& peer, uint8_t* bytes, size_t size) {
+bool validate(void* context, int fd, const wd_endpoint& peer, uint8_t* bytes, size_t size) {
     auto& receive = *static_cast<Receiver*>(context);
     if (wd_security_probe_receive(receive.path, fd, &peer, bytes, size, wd_now_ns()) != 0)
     {
@@ -68,7 +68,7 @@ extern "C" int wd_perf_secure_udp_run(wd_security_path* sender, wd_security_path
     }
     *result = {};
     int send_fd = -1;
-    sockaddr_in destination{};
+    wd_endpoint destination{};
     if (wd_security_path_peer(sender, &send_fd, &destination) != 0)
     {
         return 1;

@@ -1,4 +1,8 @@
+#include "waydisplay/wd_file.h"
+#include "waydisplay/wd_endpoint.h"
 #include "client_net.hpp"
+#include <netdb.h>
+#include "waydisplay/wd_generation.h"
 
 #include "client_async_tcp.hpp"
 #include "client_async_udp.hpp"
@@ -61,7 +65,7 @@ namespace waydisplay {
 struct ClientSecureSession {
     wd_security_runtime*                         runtime  = nullptr;
     wd_security_session_registry*                registry = nullptr;
-    sockaddr_in                                  peer{};
+    wd_endpoint                                  peer{};
     wd_security_handle                           control = 0, auxiliary[4]{}, paths[2]{};
     wd_secure_control_negotiation                negotiation{};
     bool                                         probes[2]{}, finished_path[2]{}, config_received = false;
@@ -87,7 +91,7 @@ constexpr size_t MAX_TILE_REPAIR_REQUEST_PAYLOAD_BYTES = WD_TCP_MAX_PAYLOAD_SIZE
 constexpr size_t MAX_RETRANSMIT_REQUEST_ENTRY_CAP =
     (MAX_TILE_REPAIR_REQUEST_PAYLOAD_BYTES - sizeof(wd_tile_repair_request_payload_header)) / sizeof(wd_tile_repair_entry);
 constexpr size_t MAX_RETRANSMIT_ENTRIES_PER_MESSAGE =
-    MAX_RETRANSMIT_REQUEST_ENTRY_CAP > UINT16_MAX ? UINT16_MAX : MAX_RETRANSMIT_REQUEST_ENTRY_CAP;
+    MAX_RETRANSMIT_REQUEST_ENTRY_CAP > WD_GENERATION_BATCH ? WD_GENERATION_BATCH : MAX_RETRANSMIT_REQUEST_ENTRY_CAP;
 constexpr uint64_t RETRANSMIT_GRACE_MIN_NS                = WD_LINK_RETRANSMIT_INFLIGHT_MIN_NS;
 constexpr uint64_t RETRANSMIT_GRACE_DEFAULT_NS            = WD_LINK_RETRANSMIT_INFLIGHT_DEFAULT_NS;
 constexpr uint64_t RETRANSMIT_GRACE_MAX_NS                = WD_LINK_RETRANSMIT_INFLIGHT_MAX_NS;
@@ -557,10 +561,12 @@ wd_client_hello_payload build_client_hello(ClientState& state) {
         state.stream_config.video_mode, decoder_mode, decoder.codecs, requested_video_codecs);
     const bool video_decoder_available = (video_offer.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) != 0;
     const bool audio_available = !state.stream_config.disable_audio && state.session.audio_playback && client_audio_playback_available();
-    hello.capabilities         = video_offer.capabilities;
+    hello.capabilities                 = video_offer.capabilities | WD_CLIENT_CAP_COMPACT;
     if (audio_available)
     {
         hello.capabilities |= WD_CLIENT_CAP_AUDIO_STREAM;
+        if (state.stream_config.force_audio)
+            hello.capabilities |= WD_CLIENT_CAP_FORCE_AUDIO;
         hello.audio_codecs            = WD_AUDIO_CODEC_OPUS;
         hello.audio_transport         = WD_AUDIO_TRANSPORT_TCP;
         hello.audio_max_channels      = WD_AUDIO_CHANNELS_MAX;
@@ -610,6 +616,10 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
         return false;
     }
 
+    if (state.config.capabilities & WD_SERVER_CAP_AUDIO_LIMITED)
+        wd_log_status("Audio disabled below 1 MB/s. Use --force-audio to request it on slow links.");
+    else if (state.stream_config.force_audio && !(state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM))
+        wd_log_status("Forced audio unavailable. Check the audio backend and link budget.");
     state.session.tcp_tiles = state.config.tile_transport == WD_TILE_TCP;
     WD_LOG_INFO("tile transport: selected=%s", state.session.tcp_tiles ? "tcp" : "udp");
     apply_link_timers_from_config(state, state.config);
@@ -880,15 +890,13 @@ void queue_retransmits_from_summary(ClientState& state, const uint8_t* payload, 
 
     const uint64_t now_ns = wd_now_ns();
 
-    if (!wd_counted_payload_size_is_valid(payload_size, sizeof(wd_tile_summary_payload_header), summary.tile_count,
-                                          sizeof(wd_tile_generation_entry)) ||
+    wd_tile_generation_entry entries[WD_GENERATION_BATCH];
+    if (!wd_generation_unpack(entries, payload + sizeof(summary), payload_size - sizeof(summary), summary.tile_count) ||
         (summary.flags & ~WD_TILE_SUMMARY_FLAG_MASK) != 0)
     {
         state.stats.udp_ignored_invalid.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-
-    const auto* entries = reinterpret_cast<const wd_tile_generation_entry*>(payload + sizeof(wd_tile_summary_payload_header));
 
     uint16_t total_tiles = 0;
     {
@@ -1173,7 +1181,8 @@ bool store_selection_text(ClientState& state, const uint8_t* payload, uint32_t p
     }
 
     std::string text;
-    if (!selection_payload_to_string(payload, payload_size, session_id, connection_token, text))
+    if (!selection_payload_to_string(payload, payload_size, session_id, connection_token, text) ||
+        (primary && wd_selection_is_png(text.data(), text.size())))
     {
         return false;
     }
@@ -1892,6 +1901,12 @@ bool handle_audio_tcp_message(ClientState& state, wd_tcp_message& message) {
 }
 
 bool handle_selection_tcp_message(ClientState& state, wd_tcp_message& message) {
+    if (message.message_type == WD_MSG_FILE)
+    {
+        if (!client_file_step(state, message.payload, message.payload_size))
+            WD_LOG_WARN("File transfer paused. Reconnect to resume.");
+        return true;
+    }
     if (message.message_type != WD_MSG_CLIPBOARD_SET && message.message_type != WD_MSG_PRIMARY_SET)
     {
         return false;
@@ -1933,19 +1948,20 @@ void format_tcp_endpoint_for_failure(int fd, bool peer, char* buffer, size_t buf
         return;
     }
 
-    sockaddr_in address{};
+    wd_endpoint address{};
     socklen_t   address_size = sizeof(address);
     const int   rc           = peer ? ::getpeername(fd, reinterpret_cast<sockaddr*>(&address), &address_size)
                                     : ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &address_size);
-    if (rc != 0 || address.sin_family != AF_INET)
+    if (rc != 0 || !wd_endpoint_len(&address))
     {
         return;
     }
 
-    char ip[INET_ADDRSTRLEN]{};
-    if (::inet_ntop(AF_INET, &address.sin_addr, ip, sizeof(ip)))
+    char ip[INET6_ADDRSTRLEN]{};
+    if (::wd_endpoint_ip(&address, ip, sizeof(ip)))
     {
-        std::snprintf(buffer, buffer_size, "%s:%u", ip, static_cast<unsigned>(ntohs(address.sin_port)));
+        std::snprintf(buffer, buffer_size, address.sin_family == AF_INET6 ? "[%s]:%u" : "%s:%u", ip,
+                      static_cast<unsigned>(ntohs(address.sin_port)));
     }
 }
 
@@ -2672,7 +2688,7 @@ bool secure_client_probes(ClientState& state, uint64_t now) {
     const int fd = state.session.transport.udp_fd;
     for (unsigned i = 0; i < WD_CLIENT_UDP_DRAIN_BATCH; ++i)
     {
-        sockaddr_in source{};
+        wd_endpoint source{};
         iovec       iov{s.probe_buffer.data(), s.probe_buffer.size()};
         msghdr      msg{};
         msg.msg_name    = &source;
@@ -2688,7 +2704,7 @@ bool secure_client_probes(ClientState& state, uint64_t now) {
                 continue;
             return false;
         }
-        if (!n || msg.msg_namelen != sizeof(source) || (msg.msg_flags & MSG_TRUNC))
+        if (!n || !wd_endpoint_valid(&source, msg.msg_namelen) || (msg.msg_flags & MSG_TRUNC))
             continue;
         for (size_t path_index = 0; path_index < 2; ++path_index)
         {
@@ -2703,7 +2719,7 @@ bool secure_client_probes(ClientState& state, uint64_t now) {
                                               now / WD_NSEC_PER_MSEC) &&
                     bytes)
                 {
-                    (void)sendto(fd, reply, bytes, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&source), sizeof(source));
+                    (void)sendto(fd, reply, bytes, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&source), wd_endpoint_len(&source));
                     break;
                 }
             }
@@ -2767,9 +2783,10 @@ bool client_connect_secure(ClientState& state) {
     auto& s           = *state.session.secure;
     s.peer.sin_family = AF_INET;
     s.peer.sin_port   = htons(state.tcp_port);
-    if (inet_pton(AF_INET, state.server_host.c_str(), &s.peer.sin_addr) != 1)
+    if (!wd_endpoint_parse(&s.peer, state.server_host.c_str()))
         return false;
-    const auto endpoint = state.server_host + ":" + std::to_string(state.tcp_port);
+    const auto endpoint =
+        (s.peer.sin_family == AF_INET6 ? "[" + state.server_host + "]" : state.server_host) + ":" + std::to_string(state.tcp_port);
     int        rc       = wd_security_runtime_client_create(&s.runtime, endpoint.c_str());
     if (rc)
     {
@@ -2806,7 +2823,7 @@ bool client_connect_secure(ClientState& state) {
         return false;
     }
     auto        hello = build_client_hello(state);
-    sockaddr_in local{};
+    wd_endpoint local{};
     socklen_t   length = sizeof(local);
     if (hello.tile_transport != WD_TILE_TCP)
     {
@@ -2887,6 +2904,42 @@ bool client_connect_secure(ClientState& state) {
 } // namespace
 #endif
 
+// Resolve once so every auxiliary channel and the pin check use the same address.
+static std::string resolve_host(std::string name) {
+    if (name.empty())
+        return {};
+    if (name.front() == '[' && name.back() == ']')
+        name = name.substr(1, name.size() - 2);
+    addrinfo hints{}, *addresses = nullptr;
+    hints.ai_family   = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    int rc            = getaddrinfo(name.c_str(), nullptr, &hints, &addresses);
+    if (rc)
+    {
+        WD_LOG_ERROR("resolve %s failed: %s", name.c_str(), gai_strerror(rc));
+        return {};
+    }
+    std::string result;
+    // Preserve IPv4 preference for dual-stack names with the default IPv4 listener.
+    for (auto* ai = addresses; ai; ai = ai->ai_next)
+    {
+        wd_endpoint peer{};
+        if (ai->ai_addrlen > sizeof(peer))
+            continue;
+        std::memcpy(&peer, ai->ai_addr, ai->ai_addrlen);
+        char ip[INET6_ADDRSTRLEN];
+        if (!wd_endpoint_valid(&peer, ai->ai_addrlen) || peer.scope || (peer.sin_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&peer.ip6)) ||
+            !wd_endpoint_ip(&peer, ip, sizeof(ip)))
+            continue;
+        if (result.empty() || peer.sin_family == AF_INET)
+            result = ip;
+        if (peer.sin_family == AF_INET)
+            break;
+    }
+    freeaddrinfo(addresses);
+    return result;
+}
+
 bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_port, uint16_t client_udp_port,
                     const ClientStreamConfig& stream_config, uint16_t desired_width, uint16_t desired_height) {
     if (const char* error = wd_security_policy_startup_error(stream_config.security_policy))
@@ -2894,6 +2947,9 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
         WD_LOG_ERROR("%s", error);
         return false;
     }
+    const auto resolved = resolve_host(server_host ? server_host : "");
+    if (resolved.empty())
+        return false;
     if (!wd_client_session_begin_connect(&state.session.transport))
     {
         WD_LOG_ERROR("client session is already active or still owns transport descriptors");
@@ -2927,7 +2983,7 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
         state.pending_primary_text_valid = false;
     }
 
-    state.server_host     = server_host ? server_host : "";
+    state.server_host     = resolved;
     state.tcp_port        = tcp_port;
     state.client_udp_port = client_udp_port;
     state.stream_config   = stream_config;
@@ -3134,7 +3190,8 @@ static ClientAsyncTcpSendResult flush_deferred_selection_locked(ClientState& sta
     const std::string&   text = deferred_selection_text(state, primary);
     std::vector<uint8_t> payload(sizeof(wd_selection_payload_header) + text.size());
     uint32_t             payload_size = 0;
-    if (!wd_selection_payload_encode(session_id, connection_token, WD_SELECTION_MIME_TEXT_UTF8,
+    if (!wd_selection_payload_encode(session_id, connection_token,
+                                     wd_selection_is_png(text.data(), text.size()) ? WD_SELECTION_MIME_PNG : WD_SELECTION_MIME_TEXT_UTF8,
                                      reinterpret_cast<const uint8_t*>(text.data()), static_cast<uint32_t>(text.size()), payload.data(),
                                      payload.size(), &payload_size))
     {
@@ -3399,11 +3456,11 @@ void drop_secure_selection(ClientState& state) {
     state.session.selection_tcp_seen = {};
 }
 
-int start_secure_selection_connect(const sockaddr_in& peer) {
-    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+int start_secure_selection_connect(const wd_endpoint& peer) {
+    const int fd = socket(peer.sin_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
-    if (connect(fd, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer)) == 0 || errno == EINPROGRESS)
+    if (connect(fd, reinterpret_cast<const sockaddr*>(&peer), wd_endpoint_len(&peer)) == 0 || errno == EINPROGRESS)
         return fd;
     close(fd);
     return -1;
@@ -3700,20 +3757,21 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
     return ok;
 }
 
-bool client_send_selection_text(ClientState& state, uint16_t message_type, const char* text) {
+bool client_send_selection_text(ClientState& state, uint16_t message_type, const char* text, size_t binary_size = 0) {
     const bool primary = message_type == WD_MSG_PRIMARY_SET;
     if ((message_type != WD_MSG_CLIPBOARD_SET && !primary) || !text)
     {
         return false;
     }
 
-    const size_t text_len = std::strlen(text);
+    const size_t text_len = binary_size ? binary_size : std::strlen(text);
     if (text_len > WD_SELECTION_MAX_TEXT_BYTES)
     {
         WD_LOG_ERROR("selection text too large: %zu bytes, max %u", text_len, WD_SELECTION_MAX_TEXT_BYTES);
         return false;
     }
-    if (!wd_selection_text_is_valid(reinterpret_cast<const uint8_t*>(text), static_cast<uint32_t>(text_len)))
+    if (binary_size ? (primary || !wd_selection_is_png(text, text_len))
+                    : !wd_selection_text_is_valid(reinterpret_cast<const uint8_t*>(text), static_cast<uint32_t>(text_len)))
     {
         WD_LOG_ERROR("selection text is not valid UTF-8");
         return false;
@@ -3770,6 +3828,23 @@ static bool client_send_selection_action(ClientState& state, uint16_t message_ty
         request_selection_transport_recovery_locked(state);
     }
     return false;
+}
+
+bool client_file_step(ClientState& state, const void* data, uint32_t size) {
+    uint8_t  response[sizeof(wd_file_header) + WD_FILE_CHUNK];
+    uint8_t  id;
+    uint64_t token;
+    {
+        std::lock_guard<std::mutex> lock(state.config_mutex);
+        id    = state.config.session_id;
+        token = state.config.connection_token;
+    }
+    const uint32_t n = wd_file_step(state.file_transfer, id, token, data, size, response);
+    return !n || client_send_selection_action(state, WD_MSG_FILE, response, n);
+}
+
+bool client_send_clipboard_png(ClientState& state, const char* data, size_t size) {
+    return size && client_send_selection_text(state, WD_MSG_CLIPBOARD_SET, data, size);
 }
 
 bool client_send_clipboard_text(ClientState& state, const char* text) {
@@ -3968,7 +4043,7 @@ bool client_flush_retransmit_requests(ClientState& state) {
     std::vector<uint8_t> payload(payload_size);
 
     std::memcpy(payload.data(), &header, sizeof(header));
-    std::memcpy(payload.data() + sizeof(header), entries.data(), entries.size() * sizeof(wd_tile_repair_entry));
+    payload.resize(sizeof(header) + wd_generation_pack(payload.data() + sizeof(header), entries.data(), entries.size()));
 
     const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Control, WD_MSG_TILE_REPAIR_REQUEST, payload.data(),
                                                    static_cast<uint32_t>(payload.size()));
@@ -3983,7 +4058,7 @@ bool client_flush_retransmit_requests(ClientState& state) {
 }
 
 #if WD_SECURITY_BACKEND_BUILT
-bool client_open_secure_tile(ClientState& state, int fd, const sockaddr_in& source, uint8_t* wire, size_t bytes, const uint8_t*& plaintext,
+bool client_open_secure_tile(ClientState& state, int fd, const wd_endpoint& source, uint8_t* wire, size_t bytes, const uint8_t*& plaintext,
                              size_t& plaintext_size) {
     auto&                   s = *state.session.secure;
     wd_security_tile_packet packet{};

@@ -16,7 +16,7 @@ Run `waydisplay-security set-password` to set or change the WayDisplay password.
 
 ## Connect from the client
 
-Follow the [secure connection example](../../README.md#connect-securely). Copy the fingerprint from the server terminal or get it through a separate trusted channel. Save it with `waydisplay-security trust` for the exact server IPv4 address and TCP port you will use, then start both programs with `--security full`.
+Follow the [secure connection example](../../README.md#connect-securely). Copy the fingerprint from the server terminal or get it through a separate trusted channel. Save it with `waydisplay-security trust` for the exact resolved IP address and TCP port (for IPv6 use `[2001:db8::1]:5000`) you will use, then start both programs with `--security full`.
 
 For a TCP listener other than 5000, set `--tcp-port` on the server, use that TCP port in the trust command and give it after the address in the Linux client command. Changing the server UDP source or viewer UDP destination requires no new pin. For a forwarded connection use the viewer's local TCP endpoint and the verified fingerprint of the remote WayDisplay server. [Port examples](../command-line.md#addresses-and-ports)
 

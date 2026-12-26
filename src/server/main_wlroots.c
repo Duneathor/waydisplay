@@ -19,14 +19,20 @@ static void usage(const char* argv0) {
             "  %s [options]\n\n"
             "Options:\n"
             "  -v, --verbose                Enable routine diagnostics (default: errors and lifecycle status)\n"
+            "  --listen-ipv6 <IPv6>          Bind TCP and UDP on IPv6 only\n"
             "  --listen-ipv4 <IPv4>          Bind address, default %s\n"
             "  --tcp-port <N>               TCP control port, default %u\n"
             "  --udp-port <N>               UDP tile source port, defaults to --tcp-port (0 selects a free port)\n"
+            "  --keyboard-layout LIST       XKB layout(s), e.g. us,de\n"
+            "  --keyboard-variant LIST      XKB variant(s), e.g. intl\n"
+            "  --keyboard-options LIST      XKB options, e.g. grp:alt_shift_toggle\n"
             "  --launch-command <command>   Command launched in the compositor, default %s\n"
             "  --display-size <WxH>         Virtual output size, default %ux%u\n"
             "  --output-scale <N>           Output scale, default %.2f\n"
             "  --compositor-renderer <auto|gles2|vulkan|pixman>\n"
             "  --video-encoder <off|auto|software|vaapi|nvenc|nvenc-upload>\n"
+            "  --send-file PATH             Offer this file to the peer (1 GiB maximum)\n"
+            "  --receive-file PATH          Resume into PATH.waydisplay-part, never replace PATH\n"
             "  --security <off|lite|full>   Off, password-only plaintext, or encrypted\n"
             "  --help, -h                      Show this help\n\n"
             "Tile policy, Xwayland, and xdg-dialog behavior are configured in wd_config.h.\n\n"
@@ -57,6 +63,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if ((options.layout && setenv("XKB_DEFAULT_LAYOUT", options.layout, 1)) ||
+        (options.variant && setenv("XKB_DEFAULT_VARIANT", options.variant, 1)) ||
+        (options.xkb_options && setenv("XKB_DEFAULT_OPTIONS", options.xkb_options, 1)))
+    {
+        perror("XKB configuration");
+        return 1;
+    }
     wd_log_set_verbose(options.verbose);
 
     if (wd_server_cli_apply_renderer(&options) != 0)
@@ -70,6 +83,8 @@ int main(int argc, char** argv) {
         .tcp_port                        = options.tcp_port,
         .udp_port                        = options.udp_port,
         .listen_address                  = options.listen_address,
+        .file_path                       = options.file_path,
+        .file_send                       = options.file_send,
         .app_command                     = options.app_command,
         .output_scale                    = options.output_scale,
         .display_width                   = options.display_width,

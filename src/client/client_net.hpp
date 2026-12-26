@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "client_state.hpp"
 
 #include <cstdint>
@@ -22,7 +23,7 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
 
 void client_disconnect(ClientState& state);
 #if WD_SECURITY_BACKEND_BUILT
-bool client_open_secure_tile(ClientState& state, int fd, const sockaddr_in& source, uint8_t* wire, size_t bytes, const uint8_t*& plaintext,
+bool client_open_secure_tile(ClientState& state, int fd, const wd_endpoint& source, uint8_t* wire, size_t bytes, const uint8_t*& plaintext,
                              size_t& plaintext_size);
 #endif
 
@@ -30,6 +31,8 @@ bool client_start_network_worker(ClientState& state);
 
 bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool pressed);
 bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payload& event);
+bool client_file_step(ClientState& state, const void* data, uint32_t size);
+bool client_send_clipboard_png(ClientState& state, const char* data, size_t size);
 bool client_send_clipboard_text(ClientState& state, const char* text);
 bool client_send_primary_text(ClientState& state, const char* text);
 bool client_send_clipboard_paste(ClientState& state);

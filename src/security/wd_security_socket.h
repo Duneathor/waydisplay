@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_net.h"
 #include "wd_security_tls.h"
@@ -21,7 +22,7 @@ void     wd_security_socket_move(struct wd_security_socket* destination, struct 
 uint64_t wd_security_after(uint64_t now, uint64_t duration);
 uint64_t wd_security_ms_ns(uint64_t ms);
 uint64_t wd_security_earlier(uint64_t a, uint64_t b);
-int      wd_security_socket_validate(int fd, uint32_t* peer_ipv4);
+int      wd_security_socket_validate(int fd, struct wd_endpoint* address);
 void     wd_security_socket_close(struct wd_security_socket* s);
 size_t   wd_security_socket_pending(const struct wd_security_socket* s);
 short    wd_security_socket_events(const struct wd_security_socket* s, int receive);

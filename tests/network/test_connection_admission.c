@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "../test_check.h"
 #include "waydisplay/wd_protocol_dispatch.h"
 #include "waydisplay/wd_tcp_connect.h"
@@ -18,7 +19,7 @@ struct accepted_channels {
     unsigned                     rejected;
 };
 
-static bool admit_aux(void* opaque, int fd, const struct sockaddr_in* peer, const struct wd_tcp_message* message) {
+static bool admit_aux(void* opaque, int fd, const struct wd_endpoint* peer, const struct wd_tcp_message* message) {
     struct accepted_channels* channels = opaque;
     WD_TEST_CHECK(peer->sin_family == AF_INET);
     WD_TEST_CHECK((fcntl(fd, F_GETFL) & O_NONBLOCK) == 0);
@@ -46,9 +47,9 @@ static struct accepted_channels make_channels(void) {
 static int connect_from(const struct wd_net_listener* listener, unsigned source) {
     const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     WD_TEST_CHECK(fd >= 0);
-    struct sockaddr_in local = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(0x7f000000u | source)};
+    struct wd_endpoint local = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(0x7f000000u | source)};
     WD_TEST_CHECK(bind(fd, (struct sockaddr*)&local, sizeof(local)) == 0);
-    struct sockaddr_in remote = {.sin_family = AF_INET, .sin_port = htons(listener->tcp_port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct wd_endpoint remote = {.sin_family = AF_INET, .sin_port = htons(listener->tcp_port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(connect(fd, (struct sockaddr*)&remote, sizeof(remote)) == 0);
     return fd;
 }

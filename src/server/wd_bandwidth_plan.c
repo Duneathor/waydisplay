@@ -30,6 +30,27 @@ uint64_t wd_bandwidth_session_rate(uint64_t measured_bytes_per_second, uint32_t 
     return cap_kib && cap < measured ? cap : measured;
 }
 
+bool wd_audio_limit_for_rate(uint64_t rate, bool requested, bool forced) {
+    return requested && !forced && rate < WD_AUDIO_AUTO_MIN_BYTES_PER_SECOND;
+}
+
+uint64_t wd_tcp_tile_queue_limit(uint64_t rate) {
+    const uint64_t ceiling     = WD_SERVER_CONTROL_TX_PENDING_BYTES / 8u;
+    const uint64_t floor_bytes = WD_WIRE_TILE_MAX_WIDTH * WD_WIRE_TILE_MAX_HEIGHT * WD_BYTES_PER_PIXEL + 128u;
+    uint64_t       limit       = rate / 10u;
+    return limit < floor_bytes ? floor_bytes : (limit > ceiling ? ceiling : limit);
+}
+
+uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool backlogged, uint32_t cap_kib) {
+    // Delivery samples cover one second. Idle desktops give no capacity signal.
+    uint64_t rate = wd_bandwidth_clamp_link_rate(previous);
+    if (backlogged && delivered < rate / 2u)
+        rate = (3u * rate + delivered * 4u / 3u) / 4u;
+    else if (delivered >= rate * 3u / 5u)
+        rate += rate / 8u;
+    return wd_bandwidth_session_rate(rate, cap_kib);
+}
+
 static uint64_t wd_percent_of_u64(uint64_t value, uint32_t percent) {
     const uint64_t whole = value / 100u;
     const uint64_t rem   = value % 100u;

@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "client_transport.hpp"
 
 #include "client_async_tcp.hpp"
@@ -30,25 +31,25 @@
 namespace waydisplay {
 namespace {
 
-void format_sockaddr_in(const sockaddr_in& addr, char* buf, size_t buf_size) {
-    char ip[INET_ADDRSTRLEN]{};
+void format_sockaddr_in(const wd_endpoint& addr, char* buf, size_t buf_size) {
+    char ip[INET6_ADDRSTRLEN]{};
 
     if (!buf || buf_size == 0)
     {
         return;
     }
 
-    if (::inet_ntop(AF_INET, &addr.sin_addr, ip, sizeof(ip)) == nullptr)
+    if (::wd_endpoint_ip(&addr, ip, sizeof(ip)) == nullptr)
     {
         std::snprintf(buf, buf_size, "<invalid>:%u", static_cast<unsigned>(ntohs(addr.sin_port)));
         return;
     }
 
-    std::snprintf(buf, buf_size, "%s:%u", ip, static_cast<unsigned>(ntohs(addr.sin_port)));
+    std::snprintf(buf, buf_size, addr.sin_family == AF_INET6 ? "[%s]:%u" : "%s:%u", ip, static_cast<unsigned>(ntohs(addr.sin_port)));
 }
 
 void format_socket_endpoint(int fd, bool peer, char* buf, size_t buf_size) {
-    sockaddr_in addr{};
+    wd_endpoint addr{};
     socklen_t   addr_len = sizeof(addr);
 
     if (!buf || buf_size == 0)
@@ -71,7 +72,7 @@ void format_socket_endpoint(int fd, bool peer, char* buf, size_t buf_size) {
         return;
     }
 
-    if (addr.sin_family != AF_INET)
+    if (!wd_endpoint_len(&addr))
     {
         std::snprintf(buf, buf_size, "non-ipv4");
         return;
@@ -431,15 +432,16 @@ bool set_socket_rcvbuf(int fd, int requested_bytes) {
 }
 
 bool open_udp_socket(ClientState& state, bool allow_ephemeral) {
-    state.session.transport.udp_fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    const auto family              = state.server_host.find(':') == std::string::npos ? AF_INET : AF_INET6;
+    state.session.transport.udp_fd = ::socket(family, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (state.session.transport.udp_fd < 0) [[unlikely]]
     {
         WD_LOG_ERROR("socket UDP failed: %s", std::strerror(errno));
         return false;
     }
 
-    sockaddr_in bind_addr{};
-    bind_addr.sin_family      = AF_INET;
+    wd_endpoint bind_addr{};
+    bind_addr.sin_family      = family;
     bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);
     bind_addr.sin_port        = htons(state.client_udp_port);
 #if defined(WD_REGRESSION_TELEMETRY)
@@ -453,11 +455,11 @@ bool open_udp_socket(ClientState& state, bool allow_ephemeral) {
     // renegotiate a port here, before the hello, never during a resize.
     const int fd = state.session.transport.udp_fd;
     auto* addr = reinterpret_cast<sockaddr*>(&bind_addr);
-    int rc = ::bind(fd, addr, sizeof(bind_addr));
+    int       rc   = ::bind(fd, addr, wd_endpoint_len(&bind_addr));
     if (rc < 0 && errno == EADDRINUSE && allow_ephemeral && state.client_udp_port == WD_CLIENT_DEFAULT_UDP_PORT)
     {
         bind_addr.sin_port = 0;
-        rc = ::bind(fd, addr, sizeof(bind_addr));
+        rc                 = ::bind(fd, addr, wd_endpoint_len(&bind_addr));
         if (rc == 0)
         {
             socklen_t size = sizeof(bind_addr);
@@ -489,15 +491,14 @@ bool connect_udp_socket_to_server(ClientState& state, const wd_server_config_pay
         return false;
     }
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
+    wd_endpoint addr{};
     addr.sin_port   = htons(config.server_udp_port);
-    if (::inet_pton(AF_INET, state.server_host.c_str(), &addr.sin_addr) != 1)
+    if (!wd_endpoint_parse(&addr, state.server_host.c_str()))
     {
-        WD_LOG_ERROR("invalid IPv4 address for UDP peer: %s", state.server_host.c_str());
+        WD_LOG_ERROR("invalid IP address for UDP peer: %s", state.server_host.c_str());
         return false;
     }
-    if (::connect(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) [[unlikely]]
+    if (::connect(state.session.transport.udp_fd, reinterpret_cast<sockaddr*>(&addr), wd_endpoint_len(&addr)) < 0) [[unlikely]]
     {
         WD_LOG_ERROR("connect UDP peer failed: %s", std::strerror(errno));
         return false;
@@ -506,13 +507,12 @@ bool connect_udp_socket_to_server(ClientState& state, const wd_server_config_pay
     return true;
 }
 
-static bool make_tcp_peer(const ClientState& state, sockaddr_in& addr) {
+static bool make_tcp_peer(const ClientState& state, wd_endpoint& addr) {
     addr            = {};
-    addr.sin_family = AF_INET;
     addr.sin_port   = htons(state.tcp_port);
-    if (::inet_pton(AF_INET, state.server_host.c_str(), &addr.sin_addr) != 1)
+    if (!wd_endpoint_parse(&addr, state.server_host.c_str()))
     {
-        WD_LOG_ERROR("invalid IPv4 address: %s", state.server_host.c_str());
+        WD_LOG_ERROR("invalid IP address: %s", state.server_host.c_str());
         return false;
     }
     return true;
@@ -520,7 +520,7 @@ static bool make_tcp_peer(const ClientState& state, sockaddr_in& addr) {
 
 static bool connect_tcp_requests(const ClientState& state, wd_tcp_connect_request* requests, size_t count, uint64_t timeout_ns,
                                  int control_fd) {
-    sockaddr_in peer{};
+    wd_endpoint peer{};
     if (!make_tcp_peer(state, peer))
     {
         return false;

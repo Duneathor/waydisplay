@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_probe.h"
 
 /* Owned by the authenticated control connection, not a replaceable socket.
@@ -22,7 +23,7 @@ struct wd_security_probe_round*       wd_security_path_probe_round(struct wd_sec
 int                                   wd_security_path_probe_send_ready(struct wd_security_path* path);
 int wd_security_path_probe_seal(struct wd_security_path* path, const void* plain, size_t size, void* wire, size_t capacity, size_t* written,
                                 uint64_t now_ms);
-int wd_security_path_probe_open(struct wd_security_path* path, int fd, const struct sockaddr_in* source, void* wire, size_t size,
+int wd_security_path_probe_open(struct wd_security_path* path, int fd, const struct wd_endpoint* source, void* wire, size_t size,
                                 size_t* written, uint64_t now_ms);
 /* Validate without side effects on queue admission; commit only when the
  * frame is consumed by TLS or received from TLS. Incoming server reports

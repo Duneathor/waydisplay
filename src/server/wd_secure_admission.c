@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "wd_secure_admission.h"
 
 #include "../security/wd_security_socket.h"
@@ -90,7 +91,7 @@ int wd_secure_admission_timeout(const struct wd_secure_admission* a, uint64_t no
 static void accept_batch(struct wd_secure_admission* a, uint64_t now) {
     for (size_t j = 0; j < WD_NET_ADMISSION_ACCEPT_BUDGET; ++j)
     {
-        struct sockaddr_in peer = {0};
+        struct wd_endpoint peer = {0};
         socklen_t          len  = sizeof(peer);
         int                fd   = accept4(a->listener, (struct sockaddr*)&peer, &len, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0)
@@ -108,10 +109,10 @@ static void accept_batch(struct wd_secure_admission* a, uint64_t now) {
             struct wd_secure_admission_slot* slot = &a->slots[i];
             if (!slot->handle)
                 free_slot = slot;
-            else if (slot->source == peer.sin_addr.s_addr)
+            else if (slot->source == wd_endpoint_bucket(&peer))
                 ++count;
         }
-        if (len != sizeof(peer) || peer.sin_family != AF_INET || !free_slot || count >= WD_SECURITY_PENDING_PER_SOURCE)
+        if (!wd_endpoint_valid(&peer, len) || !free_slot || count >= WD_SECURITY_PENDING_PER_SOURCE)
         {
             close(fd);
             continue;
@@ -132,7 +133,7 @@ static void accept_batch(struct wd_secure_admission* a, uint64_t now) {
         *free_slot = (struct wd_secure_admission_slot){
             .handle = handle,
             .parent = wd_security_session_current(a->registry),
-            .source = peer.sin_addr.s_addr,
+            .source = wd_endpoint_bucket(&peer),
         };
         a->progress = true;
     }

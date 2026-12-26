@@ -18,6 +18,8 @@ struct ClientCliOptions {
     bool               verbose              = false;
     wd_security_policy security_policy      = wd_security_policy_default();
     int                security_password_fd = -1;
+    const char*        file_path            = nullptr;
+    bool               file_send            = false;
     std::string        server_host;
     uint16_t           tcp_port                = 0;
     uint8_t            tile_transport          = WD_TILE_AUTO;
@@ -31,6 +33,8 @@ struct ClientCliOptions {
     uint32_t           video_codec_mask        = 0;
     uint8_t            video_decoder_mode      = 0;
     bool               disable_vsync           = false;
+    bool               show_stats               = false;
+    bool               force_audio              = false;
     bool               disable_audio           = false;
 };
 

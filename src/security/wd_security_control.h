@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 /* Exclusive network owner, never shared with the raw fd senders. Connected
- * IPv4 TCP socket with FD_CLOEXEC ownership transfers on successful construction only. No
+ * IPv4 or IPv6 TCP socket with FD_CLOEXEC ownership transfers on successful construction only. No
  * descriptor lookup/registry. The backend and pool outlive the connection;
  * borrowed keys outlive auxiliary bindings (destroy children before owner).
  * This is not a production mode switch. No unprotected auxiliary traffic

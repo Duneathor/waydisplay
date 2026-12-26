@@ -1,5 +1,6 @@
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_branch.h"
+#include "waydisplay/wd_selection.h"
 #include "sdl_viewer.hpp"
 
 #include "audio_video_sync.h"
@@ -105,6 +106,8 @@ void release_forwarded_input_state(ClientState& state);
 
 enum class ContextMenuAction {
     Disabled,
+    Compose,
+    ToggleStats,
     LaunchDefault,
     LaunchApplication,
     ToggleTaskbar,
@@ -124,6 +127,7 @@ struct ContextMenuItem {
 struct ContextMenu {
     bool        open    = false;
     bool        editing = false;
+    bool        compose = false;
     std::string command;
     int         x     = 0;
     int         y     = 0;
@@ -145,8 +149,8 @@ void log_sdl_warning(const char* action) {
 }
 
 const std::array<ContextMenuItem, 10> CONTEXT_MENU_ITEMS{{
-    {"COPY FROM REMOTE", ContextMenuAction::Disabled, false},
-    {"PASTE TO REMOTE", ContextMenuAction::Disabled, false},
+    {"COMPOSE TEXT", ContextMenuAction::Compose, true},
+    {"TOGGLE STATS", ContextMenuAction::ToggleStats, WAYDISPLAY_STATS_OVERLAY != 0},
     {"LAUNCH DEFAULT", ContextMenuAction::LaunchDefault, true},
     {"LAUNCH APPLICATION", ContextMenuAction::LaunchApplication, true},
     {"TOGGLE TASKBAR", ContextMenuAction::ToggleTaskbar, true},
@@ -519,7 +523,8 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
     {
         SDL_SetRenderDrawColor(renderer, WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_R, WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_G,
                                WD_CLIENT_CONTEXT_MENU_TEXT_ENABLED_B, 255);
-        SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 12), "RUN ON SERVER:");
+        SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 12),
+                            menu.compose ? "COMPOSE UTF-8:" : "RUN ON SERVER:");
         // Display the tail of long commands without losing any input bytes.
         std::string visible = menu.command;
         if (visible.size() > 19)
@@ -528,7 +533,8 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
         }
         visible += '_';
         SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 36), visible.c_str());
-        SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 64), "ENTER: RUN");
+        SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 64),
+                            menu.compose ? "ENTER: PASTE" : "ENTER: RUN");
         SDL_RenderDebugText(renderer, static_cast<float>(menu.x + 10), static_cast<float>(menu.y + 82), "ESC: CANCEL");
         return;
     }
@@ -569,6 +575,11 @@ void render_context_menu(SDL_Renderer* renderer, const ContextMenu& menu) {
 void execute_context_menu_action(ClientState& state, SDL_Window* window, ContextMenuAction action) {
     switch (action)
     {
+#if WAYDISPLAY_STATS_OVERLAY
+    case ContextMenuAction::ToggleStats:
+        state.show_stats = !state.show_stats;
+        break;
+#endif
     case ContextMenuAction::LaunchDefault:
         if (!client_send_launch_command(state, ""))
         {
@@ -679,7 +690,13 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
             }
             else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)
             {
-                if (!menu.command.empty() && !client_send_launch_command(state, menu.command.c_str()))
+                if (menu.compose)
+                {
+                    if (!menu.command.empty() &&
+                        (!client_send_clipboard_text(state, menu.command.c_str()) || !client_send_clipboard_paste(state)))
+                        WD_LOG_ERROR("Unable to paste composed text");
+                }
+                else if (!menu.command.empty() && !client_send_launch_command(state, menu.command.c_str()))
                 {
                     WD_LOG_WARN("could not send application launch request");
                 }
@@ -689,10 +706,10 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
             else if (event.key.key == SDLK_BACKSPACE && !menu.command.empty())
             {
                 // Remove the last UTF-8 codepoint (including its continuation bytes).
-                do
-                {
-                    menu.command.pop_back();
-                } while (!menu.command.empty() && (static_cast<unsigned char>(menu.command.back()) & 0xc0u) == 0x80u);
+                auto start = menu.command.size() - 1;
+                while (start && (static_cast<unsigned char>(menu.command[start]) & 0xc0u) == 0x80u)
+                    --start;
+                menu.command.resize(start);
             }
             out_frame_dirty = true;
             return true;
@@ -739,10 +756,11 @@ bool handle_context_menu_event(ClientState& state, SDL_Window* window, ContextMe
             close_context_menu(menu);
             out_frame_dirty = true;
 
-            if (item.enabled && item.action == ContextMenuAction::LaunchApplication)
+            if (item.enabled && (item.action == ContextMenuAction::LaunchApplication || item.action == ContextMenuAction::Compose))
             {
                 menu.open    = true;
                 menu.editing = true;
+                menu.compose = item.action == ContextMenuAction::Compose;
                 menu.command.clear();
                 SDL_Rect area{menu.x + 8, menu.y + 34, WD_CLIENT_CONTEXT_MENU_WIDTH - 16, 16};
                 SDL_SetTextInputArea(window, &area, 0);
@@ -800,6 +818,26 @@ uint16_t current_pointer_modifiers() {
 }
 
 bool send_host_clipboard_to_server(ClientState& state, bool primary, bool force) {
+    if (!primary && SDL_HasClipboardData("image/png"))
+    {
+        size_t size = 0;
+        auto*  data = static_cast<char*>(SDL_GetClipboardData("image/png", &size));
+        if (!wd_selection_is_png(data, size))
+        {
+            SDL_free(data);
+            WD_LOG_WARN("Clipboard PNG invalid or larger than 1 MiB");
+            return false;
+        }
+        std::string value(data, size);
+        SDL_free(data);
+        constexpr auto kind = ClientSelectionKind::Clipboard;
+        if (!client_selection_sync_should_send(state.selection_sync, kind, value, force))
+            return true;
+        if (!client_send_clipboard_png(state, value.data(), size))
+            return false;
+        client_selection_sync_note_sent(state.selection_sync, kind, value);
+        return true;
+    }
     char* text = primary ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
     if (!text)
     {
@@ -821,6 +859,22 @@ bool send_host_clipboard_to_server(ClientState& state, bool primary, bool force)
         client_selection_sync_note_sent(state.selection_sync, kind, value);
     }
     return ok;
+}
+
+static bool apply_clipboard(const std::string& bytes) {
+    if (!wd_selection_is_png(bytes.data(), bytes.size()))
+        return SDL_SetClipboardText(bytes.c_str());
+    static const char* formats[] = {"image/png"};
+    static std::string png; // SDL requests the data lazily on the main thread.
+    png = bytes;
+    return SDL_SetClipboardData(
+        [](void*, const char* mime, size_t* n) -> const void* {
+            if (!mime || !n || std::strcmp(mime, "image/png"))
+                return nullptr;
+            *n = png.size();
+            return png.data();
+        },
+        nullptr, nullptr, formats, 1);
 }
 
 void drain_remote_selection_updates(ClientState& state) {
@@ -851,7 +905,7 @@ void drain_remote_selection_updates(ClientState& state) {
 
     if (have_clipboard && client_selection_sync_should_apply(state.selection_sync, ClientSelectionKind::Clipboard, clipboard))
     {
-        if (!SDL_SetClipboardText(clipboard.c_str()))
+        if (!apply_clipboard(clipboard))
         {
             log_sdl_warning("SDL_SetClipboardText");
             std::lock_guard<std::mutex> lock(state.selection_mutex);
@@ -2099,6 +2153,16 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         return log_sdl_error("SDL_RenderTexture");
     }
 
+#if WAYDISPLAY_STATS_OVERLAY
+    if (WD_UNLIKELY(state.show_stats))
+    {
+        SDL_FRect bg{6, 6, 410, 40};
+        SDL_SetRenderDrawColor(renderer, 14, 22, 29, 235);
+        SDL_RenderFillRect(renderer, &bg);
+        SDL_SetRenderDrawColor(renderer, 186, 246, 230, 255);
+        SDL_RenderDebugText(renderer, 14, 13, state.overlay);
+    }
+#endif
     render_context_menu(renderer, context_menu);
 
     const uint64_t present_started_ns = wd_now_ns();
@@ -2207,8 +2271,10 @@ int run_sdl_viewer(ClientState& state) {
     reset_forwarded_input_state();
     g_client_config = &state.config;
 
-    SDL_Window* window =
-        SDL_CreateWindow("WayDisplay Client", state.config.width, state.config.height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    const char* requested = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+    const bool  software  = requested && !strcmp(requested, "software");
+    SDL_Window* window    = SDL_CreateWindow("WayDisplay Client", state.config.width, state.config.height,
+                                          software ? SDL_WINDOW_RESIZABLE : SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
 
     if (!window)
     {
@@ -2232,7 +2298,7 @@ int run_sdl_viewer(ClientState& state) {
     update_render_feedback_visibility(state, window);
     state.render_feedback_focused.store((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0, std::memory_order_relaxed);
 
-    const char* renderer_driver = "vulkan";
+    const char* renderer_driver = software ? "software" : "vulkan";
     WD_LOG_INFO("SDL renderer vsync: %s", state.stream_config.disable_vsync ? "disabled" : "enabled");
     WD_LOG_INFO("SDL local present cap: %u fps", (unsigned)client_local_present_fps(state));
 
@@ -2688,6 +2754,10 @@ int run_sdl_viewer(ClientState& state) {
         {
             const bool log_stats = now - last_stats_log_ns >= WD_STATS_LOG_INTERVAL_NS;
             sample_client_stats(state, log_stats);
+#if WAYDISPLAY_STATS_OVERLAY
+            if (WD_UNLIKELY(state.show_stats))
+                frame_dirty = true;
+#endif
             last_stats_ns = now;
             if (log_stats)
             {

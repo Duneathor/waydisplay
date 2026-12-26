@@ -36,7 +36,7 @@ validity interval, digitalSignature key usage, serverAuth EKU, CA=false, and
 corresponding private key. Client trust is an explicitly provisioned pin of the
 DER SubjectPublicKeyInfo: `mldsa65-sha384:` followed by 96 lowercase hexadecimal
 characters of SHA-384(SPKI), no separators. Trust records are scoped to the
-configured IPv4 endpoint and TCP port. Pinning is the identity check in this
+resolved numeric IP endpoint and TCP port. Pinning is the identity check in this
 private trust model (not public DNS PKI). Require exactly one self-signed leaf,
 correct key type, self-signature, validity, key usage, EKU, no unsupported
 critical extensions, and successful TLS CertificateVerify and Finished. Verify
@@ -49,7 +49,7 @@ Identity and credentials live under `$XDG_CONFIG_HOME/waydisplay/security/`
 (default `~/.config/waydisplay/security/`). Directory 0700; private key,
 verifier and trust files 0600, owner-checked, no symlink traversal, atomic
 replacement. Implemented `waydisplay-security init`, `set-password`, `fingerprint`,
-`trust SERVER_IPV4:PORT FINGERPRINT` utility. See [Secure connections](runtime-configuration.md) for provisioning. Passwords from no-echo prompt or
+`trust IP:PORT FINGERPRINT` or `trust [IPv6]:PORT FINGERPRINT` utility. See [Secure connections](runtime-configuration.md) for provisioning. Passwords from no-echo prompt or
 explicit secure input, never argv, default environment, or logs. No silent
 normalization/truncation. Default password length 1..1024 bytes, no NUL;
 provision and authenticate the identical bytes. The client prompts for the password on a new connection.
@@ -100,7 +100,7 @@ ordering on Arch. ALPN is an untrusted routing hint, not authorization. Each
 auxiliary connection has a separate TLS context and independent keys.
 
 Security messages inside TLS use this 12-byte header, explicit little-endian
-unsigned integers (as in application protocol v4), no native struct memcpy:
+unsigned integers (as in application protocol v5), no native struct memcpy:
 
 | Offset | Width | Value |
 | ---: | ---: | --- |
@@ -110,7 +110,7 @@ unsigned integers (as in application protocol v4), no native struct memcpy:
 | 8 | 4 | payload length, excluding header |
 
 Maximum security payload 1026 bytes. Application framing (`WD_TCP_MAGIC`,
-12-byte header, version 4) remains intact inside TLS. The TLS plaintext parser
+12-byte header, version 5) remains intact inside TLS. The TLS plaintext parser
 uses magic to distinguish these frames, and validates class, state and bounds
 before dispatch. No security frame on the plaintext listener. Unknown magic,
 version/type, wrong length, illegal direction/state or reserved bits cause
@@ -197,7 +197,7 @@ key material. Erase secrets after last legitimate in-flight reference retires.
 Test vectors in `vectors.md` use synthetic exporter values, not actual TLS
 handshake transcripts; integration tests must also exercise real exporters.
 
-With application protocol v4, the authenticated offer and configuration select the tile transport. TCP tiles use the authenticated control TLS stream. The input and selection bindings remain required. A confirmed main UDP path is required to activate UDP tiles. TCP can activate without it, including after a main path timeout in auto mode. Authentication failures terminate negotiation. No UDP tile authorization is granted for TCP sessions.
+With application protocol v5, the authenticated offer and configuration select the tile transport. TCP tiles use the authenticated control TLS stream. The input and selection bindings remain required. A confirmed main UDP path is required to activate UDP tiles. TCP can activate without it, including after a main path timeout in auto mode. Authentication failures terminate negotiation. No UDP tile authorization is granted for TCP sessions.
 
 ## 5. UDP wire format and ownership
 
@@ -276,7 +276,7 @@ MTU socket. The main UDP sender defaults to the TCP listener's port number.
 The viewer advertises its actual local UDP port. Both normally use 5000 on
 separate hosts. Always validate the negotiated ports independently. Send PATH_OFFER on control TLS for each path, using
 actual local server port and advertised client port; peer IP is the control
-TCP peer IP (IPv4 only). Client listens on its negotiated UDP port, permits
+TCP peer IP (IPv4 or IPv6, including the IPv6 scope). Client listens on its negotiated UDP port, permits
 only offered server endpoints; server accepts responses on the socket that
 sent the challenge, from the advertised client IP/port. Send unpredictable
 16-byte token ONLY in the encrypted UDP challenge, never via TCP. A response
@@ -299,6 +299,8 @@ probe keys/counters follow the mapping above. No separate authenticated-only
 probe format. A peer can lie about its results, so clamp them to sent sizes,
 counts, local budgets and phase. Preserve DF for MTU probes and existing
 fallback on loss, not a guaranteed precise inference from one lost datagram.
+
+A 1500-byte IPv6 MTU with no extension headers permits 1376 bytes of authenticated tile payload, or 1408 in plaintext.
 
 For candidate IPv4 MTU M (20-byte header, no options), maximum tile payload
 is M - 20 - 8 - 32 - 44. At M=1500 it is 1396 (plaintext 1428). At max IPv4

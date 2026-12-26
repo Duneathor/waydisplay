@@ -46,8 +46,10 @@ unsigned number(std::string_view s, unsigned max) {
     require(r.ec == std::errc{} && r.ptr == s.data() + s.size() && n <= max, "invalid numeric option");
     return n;
 }
-sockaddr_in bind_loopback(int fd) {
-    sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+wd_endpoint bind_loopback(int fd) {
+    wd_endpoint addr{};
+    addr.sin_family      = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     require(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0, "bind failed");
     socklen_t size = sizeof(addr);
     require(getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &size) == 0, "getsockname failed");

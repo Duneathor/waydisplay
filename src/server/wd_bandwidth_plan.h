@@ -35,6 +35,12 @@ struct wd_bandwidth_plan wd_bandwidth_plan_build(uint64_t link_bytes_per_second,
 uint64_t                 wd_bandwidth_plan_media_bytes(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
 bool                     wd_bandwidth_plan_is_valid(const struct wd_bandwidth_plan* plan, enum wd_bandwidth_mode mode);
 
+// The estimate is in bytes/s. Queue headroom is one maximum tile or
+// roughly 100 ms of delivery, bounded by the control sender's hard cap.
+uint64_t wd_tcp_tile_queue_limit(uint64_t rate);
+bool     wd_audio_limit_for_rate(uint64_t rate, bool requested, bool forced);
+uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool backlogged, uint32_t cap_kib);
+
 struct wd_bandwidth_bucket {
     double   tokens;
     uint64_t last_refill_ns;

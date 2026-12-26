@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "wd_connection_admission.h"
 
 #include <errno.h>
@@ -97,7 +98,7 @@ static bool restore_blocking(int fd) {
 static void accept_batch(struct wd_connection_admission* pool, int listen_fd, uint64_t now_ns, uint32_t max_payload) {
     for (size_t attempt = 0; attempt < WD_NET_ADMISSION_ACCEPT_BUDGET; ++attempt)
     {
-        struct sockaddr_in peer     = {0};
+        struct wd_endpoint peer     = {0};
         socklen_t          peer_len = sizeof(peer);
         const int          fd       = accept4(listen_fd, (struct sockaddr*)&peer, &peer_len, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (fd < 0)
@@ -125,12 +126,12 @@ static void accept_batch(struct wd_connection_admission* pool, int listen_fd, ui
                     free_entry = entry;
                 }
             }
-            else if (entry->peer.sin_addr.s_addr == peer.sin_addr.s_addr)
+            else if (wd_endpoint_same_host(&entry->peer, &peer))
             {
                 ++source_count;
             }
         }
-        if (peer_len != sizeof(peer) || peer.sin_family != AF_INET || !free_entry || source_count >= WD_NET_PENDING_PER_SOURCE)
+        if (!wd_endpoint_valid(&peer, peer_len) || !free_entry || source_count >= WD_NET_PENDING_PER_SOURCE)
         {
             close(fd);
             continue;

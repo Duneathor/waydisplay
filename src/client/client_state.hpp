@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_file.h"
 #include "audio_playback.hpp"
 #include "client_session.h"
 #include "present_telemetry.hpp"
@@ -126,6 +127,7 @@ struct ClientStreamConfig {
     uint8_t            video_decoder_mode           = WD_CLIENT_VIDEO_DECODER_AUTO;
     uint32_t           video_codec_mask             = WD_VIDEO_CODEC_MASK;
     bool               disable_vsync                = false;
+    bool               force_audio                  = false;
     bool               disable_audio                = false;
 };
 
@@ -493,12 +495,18 @@ struct ClientInputEventStamp {
 struct ClientState {
     ClientSessionRuntime session;
 
+    wd_file*    file_transfer = nullptr;
     std::string server_host;
     uint16_t    tcp_port        = 0;
     uint16_t    client_udp_port = 0;
     uint16_t    desired_width   = 0;
     uint16_t    desired_height  = 0;
 
+#if WAYDISPLAY_STATS_OVERLAY
+    // SDL thread only. Sample the existing feedback counters once per interval.
+    bool show_stats   = false;
+    char overlay[384] = "Waiting for statistics...";
+#endif
     ClientStreamConfig stream_config;
 
     bool                  video_stream_negotiated   = false;

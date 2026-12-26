@@ -328,6 +328,24 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         {
             options.disable_vsync = true;
         }
+#if WAYDISPLAY_STATS_OVERLAY
+        else if (!std::strcmp(argument, "--stats"))
+            options.show_stats = true;
+#endif
+        else if (!std::strcmp(argument, "--send-file") || !std::strcmp(argument, "--receive-file"))
+        {
+            if (options.file_path || ++i >= argc || !argv[i] || !*argv[i])
+            {
+                set_error(error_message, "specify one file path");
+                return ClientCliParseResult::Error;
+            }
+            options.file_path = argv[i];
+            options.file_send = !std::strcmp(argument, "--send-file");
+        }
+        else if (std::strcmp(argument, "--force-audio") == 0)
+        {
+            options.force_audio = true;
+        }
         else if (std::strcmp(argument, "--no-audio") == 0)
         {
             options.disable_audio = true;
@@ -377,7 +395,7 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         }
         else
         {
-            set_error(error_message, "expected <server_ipv4> [tcp_port [client_udp_port]] with valid ports");
+            set_error(error_message, "expected <hostname-or-IP> [tcp_port [client_udp_port]] with valid ports");
             return ClientCliParseResult::Error;
         }
     }
@@ -390,6 +408,11 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     if (options.security_password_fd >= 0 && options.security_policy == WD_SECURITY_POLICY_OFF)
     {
         set_error(error_message, "--password-fd requires --security lite or full");
+        return ClientCliParseResult::Error;
+    }
+    if (options.disable_audio && options.force_audio)
+    {
+        set_error(error_message, "--no-audio conflicts with --force-audio");
         return ClientCliParseResult::Error;
     }
     if (options.server_host.empty())

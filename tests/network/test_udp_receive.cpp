@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "../test_check.h"
 #include "client_async_udp.hpp"
 
@@ -28,7 +29,7 @@ bool record_packet(void* context, const uint8_t* data, size_t size) {
     return delivery.accept;
 }
 
-bool record_source(void* context, int fd, const sockaddr_in& source, uint8_t* data, size_t size) {
+bool record_source(void* context, int fd, const wd_endpoint& source, uint8_t* data, size_t size) {
     const auto& delivery = *static_cast<Delivery*>(context);
     WD_TEST_CHECK(fd == delivery.fd && source.sin_family == AF_INET);
     WD_TEST_CHECK(source.sin_addr.s_addr == htonl(INADDR_LOOPBACK) && source.sin_port == delivery.port);
@@ -38,7 +39,7 @@ bool record_source(void* context, int fd, const sockaddr_in& source, uint8_t* da
 void exercise_receiver(bool with_source) {
     const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     WD_TEST_CHECK(fd >= 0);
-    sockaddr_in addr{};
+    wd_endpoint addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     WD_TEST_CHECK(bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);

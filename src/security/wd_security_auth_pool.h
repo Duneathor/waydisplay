@@ -21,7 +21,7 @@ void wd_security_auth_pool_destroy(struct wd_security_auth_pool* pool);
  * Workers signal completion, including abandoned job retirement. */
 int  wd_security_auth_pool_fd(const struct wd_security_auth_pool* pool);
 void wd_security_auth_pool_drain(struct wd_security_auth_pool* pool);
-/* source is the actual peer IPv4 address, not application-supplied data.
+/* source is a rate-limit bucket derived from the TCP peer address.
  * now_ms is monotonic. Nonzero tickets are never reused within this pool.
  * -EAGAIN: no admission (capacity or rate); other negative errno: error. */
 int wd_security_auth_pool_submit(struct wd_security_auth_pool* pool, uint32_t source, uint64_t now_ms, const unsigned char* password,

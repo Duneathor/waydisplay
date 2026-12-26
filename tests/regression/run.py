@@ -115,6 +115,12 @@ def collect(step, require_uring=False):
                 raise ValueError(f"missing io_uring completions for {endpoint}")
             if not step["endpoints"][endpoint]["interval_records_in_window"]:
                 raise ValueError(f"missing measured interval logs for {endpoint}")
+    elif name == "generation":
+        with (OUT / step["log"]).open() as results:
+            rows = list(csv.DictReader(results))
+        if len(rows) != 16 or any(int(row["v5_bytes"]) > int(row["raw_bytes"]) for row in rows):
+            raise ValueError("Invalid generation compression benchmark")
+        step["generation"] = [{key: value(val) for key, val in row.items()} for row in rows]
     elif name in ("private-bus", "taskbar"):
         if step["exit_code"]:
             raise ValueError(f"Desktop regression failed, see {name}.stderr")
@@ -237,6 +243,7 @@ def main():
         "report-tests": [sys.executable, ROOT / "tests/regression/test_report.py"],
         "ctest": ["ctest", "--test-dir", BUILD / "build-tests", "--output-on-failure", "--no-tests=error",
                   "--output-junit", OUT / "ctest.xml", "--parallel", "2"],
+        "generation": [RELEASE / "waydisplay_perf_generation"],
         "synthetic": [sys.executable, TOOLS / "run.py", RELEASE / "waydisplay_perf", OUT / "synthetic",
                       "--source-revision", revision, "--build-profile", "Release", "--warmup", "1", "--duration", "2", "--repeats", "2"],
     }

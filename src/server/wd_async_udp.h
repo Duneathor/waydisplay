@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_buffer.h"
 
 #include <netinet/in.h>
@@ -39,14 +40,14 @@ void wd_async_udp_sender_reap_up_to(struct wd_async_udp_sender* sender, uint32_t
 bool wd_async_udp_sender_flush(struct wd_async_udp_sender* sender);
 bool wd_async_udp_sender_drain(struct wd_async_udp_sender* sender);
 
-enum wd_async_udp_send_status wd_async_udp_send_packet(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                        const void* header, uint32_t header_size, const void* payload, uint32_t payload_size,
                                                        wd_async_udp_completion_fn completion, void* completion_data);
 
 /* Retains payload until the send completes or is cancelled. The caller may
  * release its reference immediately after a queued result. A null header and
  * zero header_size send a complete datagram from the retained buffer. */
-enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                              const void* header, uint32_t header_size, struct wd_buffer* payload,
                                                              size_t payload_offset, uint32_t payload_size,
                                                              wd_async_udp_completion_fn completion, void* completion_data);
@@ -54,7 +55,7 @@ enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp
 /* Build a complete datagram directly in sender-owned storage. The callback is
  * synchronous and returns QUEUED to stage the resulting bytes for sending. */
 typedef enum wd_async_udp_send_status (*wd_async_udp_fill_fn)(void* user_data, uint8_t* output, size_t capacity, size_t* bytes);
-enum wd_async_udp_send_status wd_async_udp_send_packet_generated(struct wd_async_udp_sender* sender, int fd, const struct sockaddr_in* addr,
+enum wd_async_udp_send_status wd_async_udp_send_packet_generated(struct wd_async_udp_sender* sender, int fd, const struct wd_endpoint* addr,
                                                                  uint32_t capacity, wd_async_udp_fill_fn fill, void* fill_data,
                                                                  wd_async_udp_completion_fn completion, void* completion_data);
 

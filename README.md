@@ -31,7 +31,7 @@ For a manual CMake build, `WAYDISPLAY_ENABLE_SECURITY` defaults to `OFF`. Set it
 
 ## Quick start: default connection
 
-Use protocol v4 builds on both ends. The Windows viewer supports tiles and software decoding of H.264, H.265 and AV1. The examples below use the Linux commands. See [Windows setup](packaging/windows/README.md) for the equivalent connection dialog.
+Use protocol **v5** on both ends. The commands below target Linux. See the [v5 Linux guide](docs/linux-v5.md) for link adaptation, file transfers, keyboard input and statistics.
 
 Start the server:
 
@@ -39,7 +39,7 @@ Start the server:
 waydisplay-server
 ```
 
-On the client, connect to the **server's IPv4 address** (the address below is an example):
+On the client, connect to the **server's hostname or IP address** (the address below is an example):
 
 ```sh
 waydisplay-client 192.168.1.50
@@ -88,6 +88,7 @@ The server starts one private D-Bus session for the desktop. The initial app, pr
 - Click a taskbar button to focus the window. Click the active button to minimize it, then click again to restore it. Fullscreen applications cover the bar.
 - Press **Alt+Tab** to switch to the most recently used window. Hold Alt and tap Tab again to continue through the list. **Alt+Shift+Tab** cycles backward. Minimized windows participate even when the taskbar is hidden.
 - In the Linux or Windows viewer, use **Ctrl+Alt+right-click → Toggle taskbar** to hide or show the bar. **Switch window** works even if the local desktop reserves Alt+Tab. **Grab keyboard** asks SDL to forward system shortcuts while the viewer has focus. Use **Release keyboard** in the same menu to give the host its usual shortcuts back. Some hosts reserve shortcuts even when grabbed.
+- Choose **Compose text** in the Linux viewer to enter UTF-8 text with your local input method. Press Enter to paste it. **Toggle stats** shows link and presentation metrics. The viewer also accepts `--stats` at startup.
 - The Linux menu also offers **Launch default** and **Launch application**. In either viewer, commands entered in the remote Konsole run on the server.
 
 The private bus separates application activation. Applications still run as your Linux user, share that user's files and may use other services such as PipeWire. If an application needs a service available only on your login bus, start the server with `WAYDISPLAY_SESSION_BUS=host waydisplay-server`. This also allows applications to reuse an existing host window. See [session troubleshooting](docs/deployment.md#applications-opening-on-another-desktop).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_security_policy.h"
 
 #include <netinet/in.h>
@@ -16,7 +17,9 @@ struct wd_server_config {
     enum wd_security_policy security_policy;
     uint16_t                tcp_port;
     uint16_t                udp_port;
-    struct in_addr          listen_address;
+    struct wd_endpoint      listen_address;
+    const char*             file_path;
+    bool                    file_send;
     const char*             app_command;
     double                  output_scale;
     uint32_t                display_width;

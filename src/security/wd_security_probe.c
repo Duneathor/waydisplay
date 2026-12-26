@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_config.h"
 #include "wd_security_path_control.h"
 #include "wd_security_probe_internal.h"
@@ -26,6 +27,14 @@ static const uint16_t candidates[] = {
     SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_ETHERNET_BYTES)),
     SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_PPPOE_BYTES)),
     SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_TUNNEL_BYTES)),
+    // Both peers use the same authenticated candidate indexes. Include
+    // room for the 20 extra IPv6 header bytes on common path MTUs.
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_JUMBO_BYTES) - 20u),
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_LARGE_BYTES) - 20u),
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_MEDIUM_BYTES) - 20u),
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_ETHERNET_BYTES) - 20u),
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_PPPOE_BYTES) - 20u),
+    SECURE_PAYLOAD(WD_IPV4_MTU_TO_TILE_PAYLOAD(WD_NET_MTU_PROBE_TUNNEL_BYTES) - 20u),
     SECURE_PAYLOAD(WD_NET_MTU_PROBE_PAYLOAD_HIGH),
     SECURE_PAYLOAD(WD_NET_MTU_PROBE_PAYLOAD_MEDIUM),
     SECURE_PAYLOAD(WD_NET_MTU_PROBE_PAYLOAD_LOW),
@@ -363,7 +372,7 @@ int wd_security_probe_finish(struct wd_security_path* p) {
     r->finished = 1;
     return 0;
 }
-int wd_security_probe_receive(struct wd_security_path* p, int fd, const struct sockaddr_in* source, void* wire, size_t size, uint64_t now) {
+int wd_security_probe_receive(struct wd_security_path* p, int fd, const struct wd_endpoint* source, void* wire, size_t size, uint64_t now) {
     struct wd_security_probe_round* r = wd_security_path_probe_round(p, 0);
     if (!r || !r->started || r->reported || r->finished)
         return -EACCES;

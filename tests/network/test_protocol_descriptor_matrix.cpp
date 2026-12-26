@@ -29,15 +29,15 @@ struct Expected {
     uint32_t                 entry;
 };
 
-constexpr std::array<Expected, 32> ExpectedMessages{{
+constexpr std::array<Expected, 33> ExpectedMessages{{
     {WD_MSG_CLIENT_HELLO, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_client_hello_payload), 0},
     {WD_MSG_SERVER_CONFIG, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION | WD_PROTOCOL_PHASE_ESTABLISHED,
      WD_PROTOCOL_SERVER_TO_CLIENT, WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_server_config_payload), 0},
     {WD_MSG_TILE_GENERATION_SUMMARY, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
-     WD_PROTOCOL_PAYLOAD_REPEATED, sizeof(wd_tile_summary_payload_header), sizeof(wd_tile_generation_entry)},
+     WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_tile_summary_payload_header), 0},
     {WD_MSG_TILE_REPAIR_REQUEST, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
-     WD_PROTOCOL_PAYLOAD_REPEATED, sizeof(wd_tile_repair_request_payload_header), sizeof(wd_tile_repair_entry)},
+     WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_tile_repair_request_payload_header), 0},
     {WD_MSG_KEYBOARD_KEY, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER, WD_PROTOCOL_PAYLOAD_FIXED,
      sizeof(wd_keyboard_event_payload), 0},
     {WD_MSG_POINTER_EVENT, WD_PROTOCOL_CHANNEL_INPUT, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER,
@@ -94,6 +94,8 @@ constexpr std::array<Expected, 32> ExpectedMessages{{
      WD_PROTOCOL_PAYLOAD_FIXED, sizeof(wd_pointer_event_payload), 0},
     {WD_MSG_TCP_TILE, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_SERVER_TO_CLIENT,
      WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_udp_tile_packet_header), 0},
+    {WD_MSG_FILE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED, WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT,
+     WD_PROTOCOL_PAYLOAD_OPAQUE_TAIL, sizeof(wd_file_header), 0},
 }};
 
 void test_descriptor_completeness_and_sizes() {
@@ -143,8 +145,8 @@ void test_descriptor_completeness_and_sizes() {
         }
     }
     CHECK(wd_protocol_message_descriptor_find(0) == nullptr);
-    CHECK(wd_protocol_message_descriptor_find(33) == nullptr);
-    CHECK(!wd_protocol_payload_size_is_valid(33, 0));
+    CHECK(wd_protocol_message_descriptor_find(34) == nullptr);
+    CHECK(!wd_protocol_payload_size_is_valid(34, 0));
 }
 
 void test_every_descriptor_has_an_allowed_route() {

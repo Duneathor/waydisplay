@@ -409,12 +409,19 @@ static int valid_frame(const struct wd_security_auxiliary* a, uint16_t type, con
                 (pointer.event_type == WD_POINTER_EVENT_BUTTON && pointer.button == WD_INPUT_BUTTON_MIDDLE &&
                  pointer.button_state == WD_POINTER_BUTTON_PRESSED));
     }
+    if (type == WD_MSG_FILE)
+    {
+        struct wd_file_header h;
+        memcpy(&h, data, sizeof(h));
+        return h.session_id == a->session_id && h.connection_token == a->token;
+    }
     if (type == WD_MSG_CLIPBOARD_SET || type == WD_MSG_PRIMARY_SET)
     {
         struct wd_selection_payload_header h;
         memcpy(&h, data, sizeof(h));
         return wd_selection_payload_size_is_valid(&h, size) && h.session_id == a->session_id && h.connection_token == a->token &&
-               (h.mime_type == WD_SELECTION_MIME_TEXT_UTF8 || h.mime_type == WD_SELECTION_MIME_TEXT_PLAIN);
+               (h.mime_type == WD_SELECTION_MIME_TEXT_UTF8 || h.mime_type == WD_SELECTION_MIME_TEXT_PLAIN ||
+                (type == WD_MSG_CLIPBOARD_SET && h.mime_type == WD_SELECTION_MIME_PNG));
     }
     return 1; /* Empty selection requests/paste: descriptor checks exact size. */
 }

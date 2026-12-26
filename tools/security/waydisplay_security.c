@@ -16,12 +16,14 @@
 static void usage(FILE* output) {
     fputs("Usage: waydisplay-security init | fingerprint | renew\n"
           "       waydisplay-security set-password [--password-fd N]\n"
-          "       waydisplay-security check-server | check-client IPV4:PORT\n"
-          "       waydisplay-security trust IPV4:PORT FINGERPRINT\n"
-          "       waydisplay-security trust-show IPV4:PORT\n"
-          "       waydisplay-security trust-replace IPV4:PORT OLD_PIN NEW_PIN\n"
+          "       waydisplay-security check-server | check-client IP:PORT\n"
+          "       waydisplay-security trust IP:PORT FINGERPRINT\n"
+          "       waydisplay-security trust-show IP:PORT\n"
+          "       waydisplay-security trust-replace IP:PORT OLD_PIN NEW_PIN\n"
+          "Use [IPv6]:PORT for IPv6.\n"
           "Obtain fingerprints through an independent trusted channel.\n"
-          "Checks validate local provisioning. Use --security full on both peers to authenticate.\n", output);
+          "Checks validate local provisioning. Use --security full on both peers to authenticate.\n",
+          output);
 }
 
 /* Reuse the production component constructors without opening sockets or

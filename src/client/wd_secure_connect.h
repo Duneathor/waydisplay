@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "../security/wd_security_runtime.h"
 #include "../security/wd_security_session.h"
 
@@ -14,7 +15,7 @@ extern "C" {
 struct wd_secure_connect;
 typedef int (*wd_secure_password_fn)(void* context, unsigned char* password, size_t capacity, size_t* length);
 int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_runtime* runtime,
-                            struct wd_security_session_registry* registry, const struct sockaddr_in* peer, wd_secure_password_fn password,
+                            struct wd_security_session_registry* registry, const struct wd_endpoint* peer, wd_secure_password_fn password,
                             void* context);
 /* Optional explicit descriptor provider: exact bytes to EOF, borrowed fd,
  * rejects terminals. May block; use only during startup. */

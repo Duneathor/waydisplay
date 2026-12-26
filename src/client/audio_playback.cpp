@@ -83,6 +83,7 @@ void SDLCALL audio_postmix_callback(void* userdata, const SDL_AudioSpec* spec, f
     }
 }
 
+#if WAYDISPLAY_HAVE_OPUS_AUDIO
 void publish_device_clock_limit_locked(ClientAudioPlayback* playback) {
     uint64_t limit = 0;
     if (playback && playback->have_playback_start_pts && playback->submitted_end_pts >= playback->playback_start_pts)
@@ -94,6 +95,7 @@ void publish_device_clock_limit_locked(ClientAudioPlayback* playback) {
         playback->device_clock_limit_samples.store(limit, std::memory_order_release);
     }
 }
+#endif
 
 uint64_t queued_samples_locked(const ClientAudioPlayback* playback);
 

@@ -1,6 +1,6 @@
 # Protocol overview
 
-Both peers must use compatible builds. The application protocol is version 4. Full mode adds a separately versioned security layer. See `include/waydisplay/wd_protocol.h` and the protocol codec for exact field layouts and validation.
+Both peers must use compatible builds. The application protocol is version 5. Full mode adds a separately versioned security layer. See `include/waydisplay/wd_protocol.h` and the protocol codec for exact field layouts and validation.
 
 1. The control connection selects display geometry, tile parameters, link limits, and media capabilities.
 2. The client binds input and selection channels and any negotiated video and audio channels.
@@ -13,13 +13,21 @@ See [security protocol v1](security/specification.md) for cryptographic framing,
 
 ## Tile transport negotiation
 
-Upgrade both ends together. Protocol v4 adds a final one-byte `tile_transport` field to the packed client hello (offset 46, size 47) and server configuration (offset 101, size 102). Values are UDP (0), auto (1, offer only) and TCP (2). The selection must match the offer and stays fixed across resizes.
+Upgrade both ends together. Protocol v5 retains a final one-byte `tile_transport` field to the packed client hello (offset 46, size 47) and server configuration (offset 101, size 102). Values are UDP (0), auto (1, offer only) and TCP (2). The selection must match the offer and stays fixed across resizes.
 
-Port numbers belong to the endpoints. The server normally binds TCP and UDP 5000. The client advertises its bound local UDP port in `client_udp_port`. The server returns its main UDP source in `server_udp_port`. Neither peer can infer the other's UDP port from the TCP connection. Independent overrides and a temporary MTU probe socket are supported. Changing the defaults leaves the v4 wire layout unchanged.
+Port numbers belong to the endpoints. The server normally binds TCP and UDP 5000. The client advertises its bound local UDP port in `client_udp_port`. The server returns its main UDP source in `server_udp_port`. Neither peer can infer the other's UDP port from the TCP connection. Independent overrides and a temporary MTU probe socket are supported. Changing the defaults leaves the v5 wire layout unchanged.
 
 Auto uses the main UDP throughput result. An unsuccessful MTU probe alone does not trigger fallback. If the default Linux viewer port is busy, the viewer tries a free local port. If it cannot set up UDP, auto offers TCP directly. If the main probe receives no packets or the authenticated main path times out, auto selects TCP and a UDP-only session fails. TCP-only sessions skip the UDP probes. The legacy port fields stay populated. The normal link cap applies to the initial TCP estimate of 1 MiB/s. A TCP-only offer skips UDP throughput measurement.
 
-`WD_MSG_TCP_TILE` (32) is an established server-to-client control frame. Its body contains the existing tile header, optional input sequence and exactly one complete tile payload (up to 49152 bytes). The packet index is zero, count is one and both lengths must agree. The payload target field carries the TCP limit. The server caps queued tile traffic at 512 KiB and retries unsent work through the dirty queue. Input uses a separate TCP connection. A lost TCP segment can delay subsequent tiles and control frames until retransmission. No transport switch occurs mid-session.
+`WD_MSG_TCP_TILE` (32) is an established server-to-client control frame. Its body contains the existing tile header, optional input sequence and exactly one complete tile payload (up to 49152 bytes). The packet index is zero, count is one and both lengths must agree. The payload target field carries the TCP limit. The server budgets roughly 100 ms of pending tile traffic with a one-tile minimum and a 512 KiB maximum and retries unsent work through the dirty queue. Input uses a separate TCP connection. A lost TCP segment can delay subsequent tiles and control frames until retransmission. No transport switch occurs mid-session.
+
+## Protocol v5
+
+The Linux client advertises `WD_CLIENT_CAP_COMPACT` and optionally `WD_CLIENT_CAP_FORCE_AUDIO`. The server reports `WD_SERVER_CAP_AUDIO_LIMITED` when it declines audio because of link speed. The negotiated threshold, rate estimator and examples are in the [Linux guide](linux-v5.md).
+
+A generation summary or repair request holds 1–2,048 entries after the unchanged identity, epoch and count fields. A body exactly 10 times the count in bytes contains raw packed entries. A shorter body contains one Zstd frame. Its decoded size must be exactly 10 times the count. It begins with the 16-bit tile ID differences modulo 65,536, starting from zero, then all 64-bit generations in the same order. Integer fields use the existing little-endian layout. Each batch stands alone. A full sweep that exceeds the control budget or batch limit travels as consecutive delta messages. The server only clears completed entries whose generation still matches. See the [compression measurements](generation-compression.md).
+
+`WD_MSG_FILE` (33) travels in either direction on the established selection channel. It carries session ID, connection token, operation, total bytes, offset and rolling checksum. Only DATA carries a body, up to 32 KiB. The client starts by sending an OFFER or a QUERY for the server's OFFER. The receiver issues one READ per block, including its existing prefix checksum. The sender checks the requested prefix against the source, then replies with DATA bearing the updated checksum. DONE follows successful publication. CANCEL stops the exchange. The rolling checksum detects accidental mismatches. Use full security for authenticated transport.
 
 ## Automatic video codec selection
 

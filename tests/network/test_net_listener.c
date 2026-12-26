@@ -25,8 +25,8 @@ static struct in_addr socket_address(int fd) {
 }
 
 int main(void) {
-    struct in_addr loopback;
-    CHECK(inet_pton(AF_INET, "127.0.0.1", &loopback) == 1);
+    struct wd_endpoint loopback = {.sin_family = AF_INET};
+    CHECK(inet_pton(AF_INET, "127.0.0.1", &loopback.sin_addr) == 1);
 
     struct wd_net_listener first;
     wd_net_listener_init(&first);
@@ -42,8 +42,8 @@ int main(void) {
     CHECK((fcntl(first.listen_fd, F_GETFL) & O_NONBLOCK) != 0);
     CHECK((fcntl(first.udp_fd, F_GETFD) & FD_CLOEXEC) != 0);
     CHECK((fcntl(first.udp_fd, F_GETFL) & O_NONBLOCK) != 0);
-    CHECK(socket_address(first.listen_fd).s_addr == loopback.s_addr);
-    CHECK(socket_address(first.udp_fd).s_addr == loopback.s_addr);
+    CHECK(socket_address(first.listen_fd).s_addr == loopback.sin_addr.s_addr);
+    CHECK(socket_address(first.udp_fd).s_addr == loopback.sin_addr.s_addr);
 
     const int first_tcp_fd = first.listen_fd;
     const int first_udp_fd = first.udp_fd;
@@ -71,19 +71,19 @@ int main(void) {
     CHECK(conflict.listen_fd == -1 && conflict.udp_fd == -1);
     CHECK(conflict.tcp_port == 0 && conflict.udp_port == 0);
 
-    struct in_addr         any = {.s_addr = htonl(INADDR_ANY)};
+    struct wd_endpoint     any = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_ANY)};
     struct wd_net_listener exposed;
     wd_net_listener_init(&exposed);
     CHECK(wd_net_listener_open(&exposed, 0, 0, &any, &stage, &error_code));
-    CHECK(socket_address(exposed.listen_fd).s_addr == any.s_addr);
-    CHECK(socket_address(exposed.udp_fd).s_addr == any.s_addr);
+    CHECK(socket_address(exposed.listen_fd).s_addr == any.sin_addr.s_addr);
+    CHECK(socket_address(exposed.udp_fd).s_addr == any.sin_addr.s_addr);
     wd_net_listener_close(&exposed);
 
     struct wd_net_listener default_loopback;
     wd_net_listener_init(&default_loopback);
     CHECK(wd_net_listener_open(&default_loopback, 0, 0, NULL, &stage, &error_code));
-    CHECK(socket_address(default_loopback.listen_fd).s_addr == loopback.s_addr);
-    CHECK(socket_address(default_loopback.udp_fd).s_addr == loopback.s_addr);
+    CHECK(socket_address(default_loopback.listen_fd).s_addr == loopback.sin_addr.s_addr);
+    CHECK(socket_address(default_loopback.udp_fd).s_addr == loopback.sin_addr.s_addr);
     wd_net_listener_close(&default_loopback);
 
     const uint16_t port = first.tcp_port;
@@ -93,5 +93,17 @@ int main(void) {
     wd_net_listener_close(&first);
     CHECK(first.listen_fd == -1);
     CHECK(first.udp_fd == -1);
+    struct wd_endpoint v6 = {0}, other = {0};
+    CHECK(wd_endpoint_parse(&v6, "::1") && wd_endpoint_parse(&other, "::2"));
+    CHECK(!wd_endpoint_same_host(&v6, &other));
+    if (wd_net_listener_open(&first, 0, 0, &v6, &stage, &error_code))
+    {
+        socklen_t length = sizeof(other);
+        CHECK(getsockname(first.udp_fd, (struct sockaddr*)&other, &length) == 0);
+        CHECK(wd_endpoint_valid(&other, length) && wd_endpoint_same_host(&v6, &other) && ntohs(other.sin_port) == first.udp_port);
+        wd_net_listener_close(&first);
+    }
+    else
+        CHECK(error_code == EAFNOSUPPORT || error_code == EADDRNOTAVAIL || error_code == EPROTONOSUPPORT);
     return 0;
 }

@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_runtime.h"
 
 #include "wd_security_storage.h"
@@ -15,7 +16,7 @@ struct wd_security_runtime {
     struct wd_security_auth_pool*  pool;
     struct wd_security_pin         pin;
     int                            client;
-    char                           endpoint[INET_ADDRSTRLEN + 6];
+    char                           endpoint[INET6_ADDRSTRLEN + 9];
 };
 
 void wd_security_runtime_destroy(struct wd_security_runtime* r) {
@@ -142,12 +143,12 @@ const struct wd_security_pin* wd_security_runtime_client_pin(const struct wd_sec
     return r && r->client ? &r->pin : NULL;
 }
 
-int wd_security_runtime_client_matches(const struct wd_security_runtime* r, const struct sockaddr_in* peer) {
-    if (!r || !r->client || !peer || peer->sin_family != AF_INET || !peer->sin_port)
+int wd_security_runtime_client_matches(const struct wd_security_runtime* r, const struct wd_endpoint* peer) {
+    if (!r || !r->client || !peer || !wd_endpoint_len(peer) || !peer->sin_port)
         return 0;
-    char ip[INET_ADDRSTRLEN], endpoint[INET_ADDRSTRLEN + 6];
-    if (!inet_ntop(AF_INET, &peer->sin_addr, ip, sizeof(ip)))
+    char ip[INET6_ADDRSTRLEN], endpoint[INET6_ADDRSTRLEN + 9];
+    if (!wd_endpoint_ip(peer, ip, sizeof(ip)))
         return 0;
-    int n = snprintf(endpoint, sizeof(endpoint), "%s:%u", ip, (unsigned)ntohs(peer->sin_port));
+    int n = snprintf(endpoint, sizeof(endpoint), peer->sin_family == AF_INET6 ? "[%s]:%u" : "%s:%u", ip, (unsigned)ntohs(peer->sin_port));
     return n > 0 && (size_t)n < sizeof(endpoint) && !strcmp(endpoint, r->endpoint);
 }

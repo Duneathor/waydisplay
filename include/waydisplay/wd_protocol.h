@@ -12,19 +12,19 @@
 extern "C" {
 #endif
 
-#define WD_PROTOCOL_VERSION 4u
+#define WD_PROTOCOL_VERSION 5u
 
 #if defined(_MSC_VER) && defined(_M_X64)
 /* MSVC x64 is little endian and does not define the GNU byte-order macros. */
 #elif !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "WayDisplay protocol version 3 requires a little-endian host"
+#error "WayDisplay protocol version 5 requires a little-endian host"
 #endif
 
 /*
- * Protocol version 3 requires little-endian peers.
+ * Protocol version 5 requires little-endian peers.
  * Fixed-width packed C structures are the wire ABI. One-byte packing,
  * the asserted structure sizes below, and little-endian field order are part
- * of the protocol-v3 contract.
+ * of the protocol-v5 contract.
  */
 #define WD_TCP_MAGIC                    0x54434457u
 #define WD_TCP_HEADER_WIRE_SIZE         12u
@@ -209,6 +209,7 @@ enum wd_message_type {
     WD_MSG_CLIPBOARD_PASTE         = 30,
     WD_MSG_PRIMARY_PASTE           = 31,
     WD_MSG_TCP_TILE                = 32,
+    WD_MSG_FILE                    = 33,
 };
 
 enum wd_protocol_error_code {
@@ -246,7 +247,11 @@ enum wd_client_capability {
     WD_CLIENT_CAP_AUDIO_STREAM   = 1u << 1,
     WD_CLIENT_CAP_VIDEO_FEEDBACK = 1u << 2,
 };
-#define WD_CLIENT_CAP_MASK (WD_CLIENT_CAP_VIDEO_STREAM | WD_CLIENT_CAP_AUDIO_STREAM | WD_CLIENT_CAP_VIDEO_FEEDBACK)
+#define WD_CLIENT_CAP_FORCE_AUDIO (1u << 3)
+#define WD_CLIENT_CAP_COMPACT     (1u << 4)
+#define WD_CLIENT_CAP_MASK                                                                                                                 \
+    (WD_CLIENT_CAP_FORCE_AUDIO | WD_CLIENT_CAP_COMPACT | WD_CLIENT_CAP_VIDEO_STREAM | WD_CLIENT_CAP_AUDIO_STREAM |                         \
+     WD_CLIENT_CAP_VIDEO_FEEDBACK)
 
 enum wd_video_codec {
     WD_VIDEO_CODEC_H265 = 1u << 0,
@@ -429,7 +434,9 @@ enum wd_server_capability {
     WD_SERVER_CAP_AUDIO_STREAM   = 1u << 1,
     WD_SERVER_CAP_VIDEO_FEEDBACK = 1u << 2,
 };
-#define WD_SERVER_CAP_MASK (WD_SERVER_CAP_VIDEO_STREAM | WD_SERVER_CAP_AUDIO_STREAM | WD_SERVER_CAP_VIDEO_FEEDBACK)
+#define WD_SERVER_CAP_AUDIO_LIMITED (1u << 3)
+#define WD_SERVER_CAP_MASK                                                                                                                 \
+    (WD_SERVER_CAP_AUDIO_LIMITED | WD_SERVER_CAP_VIDEO_STREAM | WD_SERVER_CAP_AUDIO_STREAM | WD_SERVER_CAP_VIDEO_FEEDBACK)
 
 struct wd_server_config_payload {
     /* Stable for the lifetime of one control/UDP transport connection. */
@@ -492,6 +499,7 @@ struct wd_link_probe_payload {
     uint64_t timestamp_ns;
 };
 
+#define WD_GENERATION_BATCH 2048u
 struct wd_tile_generation_entry {
     uint16_t tile_id;
     uint64_t tile_generation;
@@ -1082,7 +1090,18 @@ struct wd_throughput_probe_result_payload {
 
 #define WD_SELECTION_MIME_TEXT_UTF8  1u
 #define WD_SELECTION_MIME_TEXT_PLAIN 2u
+#define WD_SELECTION_MIME_PNG        3u
 #define WD_SELECTION_MAX_TEXT_BYTES  (1024u * 1024u)
+
+#define WD_FILE_CHUNK     32768u
+#define WD_FILE_MAX_BYTES (1024ull * 1024 * 1024)
+enum wd_file_operation { WD_FILE_QUERY = 1, WD_FILE_OFFER, WD_FILE_READ, WD_FILE_DATA, WD_FILE_DONE, WD_FILE_CANCEL };
+struct wd_file_header {
+    uint8_t  session_id;
+    uint64_t connection_token;
+    uint8_t  operation;
+    uint64_t total, offset, checksum;
+};
 
 struct wd_selection_payload_header {
     uint8_t  session_id;
@@ -1337,6 +1356,8 @@ static inline bool wd_client_hello_payload_is_valid(const struct wd_client_hello
 
     const bool video = (hello->capabilities & WD_CLIENT_CAP_VIDEO_STREAM) != 0;
     const bool audio = (hello->capabilities & WD_CLIENT_CAP_AUDIO_STREAM) != 0;
+    if ((hello->capabilities & WD_CLIENT_CAP_FORCE_AUDIO) && !audio)
+        return false;
     if ((hello->capabilities & WD_CLIENT_CAP_VIDEO_FEEDBACK) != 0 && !video)
     {
         return false;

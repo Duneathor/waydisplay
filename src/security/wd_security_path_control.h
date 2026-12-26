@@ -1,10 +1,11 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_control.h"
 
 /* Internal control/path interface. No application dispatch of security frames.
  * All queries and mutations serialized by the authenticated network owner. */
 struct wd_security_path_info {
-    uint32_t peer_ipv4;                /* network byte order */
+    struct wd_endpoint peer;
     uint16_t client_port, server_port; /* host byte order */
     int      server, offered, proven, confirmed, retired, ack_seen;
     uint64_t deadline_ms;

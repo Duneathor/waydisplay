@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_endpoint.h"
 #include "../../src/client/wd_secure_connect.h"
 #include "../../src/server/wd_net_listener.h"
 #include "../../src/server/wd_secure_admission.h"
@@ -54,7 +55,7 @@ static void handshake(struct wd_security_runtime* server, struct wd_security_run
 
 static int dial(uint16_t port) {
     int                fd   = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct wd_endpoint addr = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(fd >= 0 && !connect(fd, (struct sockaddr*)&addr, sizeof(addr)));
     return fd;
 }
@@ -395,7 +396,7 @@ static void dispatch_control(struct wd_security_session_registry* client, struct
 static void admission(struct wd_security_runtime* server, int root, const struct wd_security_pin* pin) {
     struct wd_net_listener listener;
     wd_net_listener_init(&listener);
-    struct in_addr loopback = {.s_addr = htonl(INADDR_LOOPBACK)};
+    struct wd_endpoint loopback = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     WD_TEST_CHECK(wd_net_listener_open(&listener, 0, 0, &loopback, NULL, NULL));
     struct wd_security_session_registry* r = NULL;
     WD_TEST_CHECK(!wd_security_session_registry_create(&r, NULL, NULL));
@@ -423,13 +424,13 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     WD_TEST_CHECK(!wd_security_runtime_client_load(&client, root, endpoint));
     struct wd_security_session_registry* cr = NULL;
     WD_TEST_CHECK(!wd_security_session_registry_create(&cr, NULL, NULL));
-    struct sockaddr_in peer = {.sin_family = AF_INET, .sin_port = htons(listener.tcp_port), .sin_addr = loopback};
+    struct wd_endpoint peer = {.sin_family = AF_INET, .sin_port = htons(listener.tcp_port), .sin_addr = loopback.sin_addr};
     int                pass[2];
     WD_TEST_CHECK(!pipe(pass));
     WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
     close(pass[1]);
     struct wd_secure_connect* attempt = NULL;
-    struct sockaddr_in        wrong   = peer;
+    struct wd_endpoint        wrong   = peer;
     wrong.sin_port ^= htons(1);
     WD_TEST_CHECK(wd_secure_connect_start(&attempt, client, cr, &wrong, wd_secure_password_fd, &pass[0]) == -EINVAL && !attempt);
     WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));

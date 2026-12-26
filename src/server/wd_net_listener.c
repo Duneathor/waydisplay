@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "wd_net_listener.h"
 
 #include "waydisplay/wd_config.h"
@@ -56,7 +57,7 @@ void wd_net_listener_close(struct wd_net_listener* listener) {
 }
 
 bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_tcp_port, uint16_t requested_udp_port,
-                          const struct in_addr* bind_address, enum wd_net_listener_stage* failed_stage, int* error_code) {
+                          const struct wd_endpoint* bind_address, enum wd_net_listener_stage* failed_stage, int* error_code) {
     if (!listener)
     {
         if (failed_stage)
@@ -91,7 +92,11 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
         *error_code = 0;
     }
 
-    listener->listen_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    struct wd_endpoint selected_address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    if (bind_address)
+        selected_address = *bind_address;
+    int family          = selected_address.sin_family;
+    listener->listen_fd = socket(family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (listener->listen_fd < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_SOCKET, errno, failed_stage, error_code);
@@ -106,20 +111,11 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_REUSEADDR, errno, failed_stage, error_code);
     }
 
-    struct in_addr selected_address;
-    selected_address.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind_address)
-    {
-        selected_address = *bind_address;
-    }
-
-    struct sockaddr_in tcp_address;
-    memset(&tcp_address, 0, sizeof(tcp_address));
-    tcp_address.sin_family = AF_INET;
-    tcp_address.sin_addr   = selected_address;
-    tcp_address.sin_port   = htons(requested_tcp_port);
-
-    if (bind(listener->listen_fd, (struct sockaddr*)&tcp_address, sizeof(tcp_address)) < 0)
+    struct wd_endpoint tcp_address = selected_address;
+    tcp_address.sin_port           = htons(requested_tcp_port);
+    if (family == AF_INET6 && setsockopt(listener->listen_fd, IPPROTO_IPV6, IPV6_V6ONLY, &yes, sizeof(yes)) < 0)
+        return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_BIND, errno, failed_stage, error_code);
+    if (bind(listener->listen_fd, (struct sockaddr*)&tcp_address, wd_endpoint_len(&tcp_address)) < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_BIND, errno, failed_stage, error_code);
     }
@@ -134,7 +130,7 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_GETSOCKNAME, errno, failed_stage, error_code);
     }
-    if (tcp_address_size != sizeof(tcp_address))
+    if (tcp_address_size != wd_endpoint_len(&tcp_address))
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_GETSOCKNAME, EIO, failed_stage, error_code);
     }
@@ -144,19 +140,17 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_TCP_GETSOCKNAME, EIO, failed_stage, error_code);
     }
 
-    listener->udp_fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    listener->udp_fd = socket(family, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (listener->udp_fd < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_UDP_SOCKET, errno, failed_stage, error_code);
     }
 
-    struct sockaddr_in udp_address;
-    memset(&udp_address, 0, sizeof(udp_address));
-    udp_address.sin_family = AF_INET;
-    udp_address.sin_addr   = selected_address;
-    udp_address.sin_port   = htons(requested_udp_port);
-
-    if (bind(listener->udp_fd, (struct sockaddr*)&udp_address, sizeof(udp_address)) < 0)
+    struct wd_endpoint udp_address = selected_address;
+    udp_address.sin_port           = htons(requested_udp_port);
+    if (family == AF_INET6 && setsockopt(listener->udp_fd, IPPROTO_IPV6, IPV6_V6ONLY, &yes, sizeof(yes)) < 0)
+        return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_UDP_BIND, errno, failed_stage, error_code);
+    if (bind(listener->udp_fd, (struct sockaddr*)&udp_address, wd_endpoint_len(&udp_address)) < 0)
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_UDP_BIND, errno, failed_stage, error_code);
     }
@@ -166,7 +160,7 @@ bool wd_net_listener_open(struct wd_net_listener* listener, uint16_t requested_t
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_UDP_GETSOCKNAME, errno, failed_stage, error_code);
     }
-    if (udp_address_size != sizeof(udp_address))
+    if (udp_address_size != wd_endpoint_len(&udp_address))
     {
         return wd_net_listener_fail(listener, WD_NET_LISTENER_STAGE_UDP_GETSOCKNAME, EIO, failed_stage, error_code);
     }

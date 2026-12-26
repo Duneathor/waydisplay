@@ -1,3 +1,4 @@
+#include "waydisplay/wd_endpoint.h"
 #include "client_receive.hpp"
 
 #include "client_async_udp.hpp"
@@ -469,7 +470,7 @@ bool drain_udp(ClientState& state, TileReassembler& reassembler) {
 #if WD_SECURITY_BACKEND_BUILT
     if (state.session.secure)
     {
-        auto receive = [](void* context, int fd, const sockaddr_in& source, uint8_t* wire, size_t size) {
+        auto receive = [](void* context, int fd, const wd_endpoint& source, uint8_t* wire, size_t size) {
             auto&          session = *static_cast<AsyncUdpDrainContext*>(context)->state;
             const uint8_t* plain   = nullptr;
             size_t         bytes   = 0;

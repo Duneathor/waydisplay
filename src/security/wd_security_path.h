@@ -1,4 +1,5 @@
 #pragma once
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_control.h"
 #include "wd_security_telemetry.h"
 #include "wd_security_udp.h"
@@ -10,7 +11,7 @@ extern "C" {
 #endif
 
 /* One serialized owner per path and session; control and the bound, unconnected
- * IPv4 UDP descriptor outlive it. Client MAIN/MTU share the advertised socket;
+ * IPv4 or IPv6 UDP descriptor outlive it. Client MAIN/MTU share the advertised socket;
  * server MTU requires a separate DF socket. Never recycle the descriptor while
  * the path or any I/O referring to it is live. No migration/revalidation in v1
  * here: replacement requires a new authenticated session. No socket I/O here;
@@ -22,7 +23,7 @@ int wd_security_path_create(struct wd_security_path** out, struct wd_security_co
 void wd_security_path_destroy(struct wd_security_path* path);
 /* Offered destination for small challenge/response datagrams. Bulk callers
  * must also pass the dedicated tile/probe interfaces. */
-int wd_security_path_peer(const struct wd_security_path* path, int* fd, struct sockaddr_in* peer);
+int wd_security_path_peer(const struct wd_security_path* path, int* fd, struct wd_endpoint* peer);
 /* True only after challenge/response and authenticated PATH_OK. No timeout
  * after confirmation; parent revocation still invalidates the path. */
 /* Registry ownership and liveness, including during validation. */
@@ -42,7 +43,7 @@ int wd_security_path_challenge(struct wd_security_path* path, void* wire, size_t
  * returns one sealed response in reply; server returns zero reply bytes on
  * successful proof. No response to malformed/untrusted/duplicate datagrams.
  * reply can be NULL on server. Only fixed-size token frames accepted here. */
-int wd_security_path_receive(struct wd_security_path* path, int fd, const struct sockaddr_in* source, const void* wire, size_t size,
+int wd_security_path_receive(struct wd_security_path* path, int fd, const struct wd_endpoint* source, const void* wire, size_t size,
                              void* reply, size_t capacity, size_t* written, uint64_t now_ms);
 /* Server queues PATH_OK after matching current token; retry -EAGAIN when
  * control slot busy. No bulk until TLS accepts PATH_OK. */
@@ -73,7 +74,7 @@ struct wd_security_tile_packet {
  * until reused. No reassembly allocation or generation advancement here.
  * A newer content epoch is a candidate for existing client_accept_content_epoch,
  * not automatic stream ownership. Advance the control floor after acceptance. */
-int wd_security_tile_open(struct wd_security_path* path, int fd, const struct sockaddr_in* source, void* wire, size_t size,
+int wd_security_tile_open(struct wd_security_path* path, int fd, const struct wd_endpoint* source, void* wire, size_t size,
                           struct wd_security_tile_packet* result, uint64_t now_ms);
 /* Request early rotation (e.g. trusted peak-rate/RTT estimates). Service the
  * control owner promptly; normal soft limits also initiate automatically. */

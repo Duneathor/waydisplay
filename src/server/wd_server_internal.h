@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_frame.h"
 #include "wd_pixel_buffer.h"
 
@@ -802,6 +803,8 @@ struct wd_net_state {
     struct wd_net_run_state run_state;
     bool                    client_connected;
     uint16_t                udp_payload_target;
+    uint32_t                tcp_cap_kib;
+    bool                    tcp_tile_backlog;
     uint8_t                 tile_transport;
 
     uint64_t link_rtt_ns;
@@ -894,7 +897,7 @@ struct wd_net_state {
     int audio_tcp_fd;
     int udp_fd;
 
-    struct in_addr listen_address;
+    struct wd_endpoint listen_address;
     uint16_t       tcp_port;
     uint16_t       udp_port;
     uint8_t        session_id;
@@ -912,6 +915,8 @@ struct wd_net_state {
     uint32_t video_codecs;
     uint16_t video_transport;
 
+    bool     audio_limited;
+    bool     compact_generations;
     bool     audio_stream_negotiated;
     uint32_t audio_codec;
     uint16_t audio_transport;
@@ -920,7 +925,7 @@ struct wd_net_state {
     uint32_t audio_bitrate;
     uint64_t audio_epoch;
 
-    struct sockaddr_in      client_udp_addr;
+    struct wd_endpoint      client_udp_addr;
     struct wd_stream_policy stream_policy;
 
     struct wd_tile_state* tiles;
@@ -1128,6 +1133,7 @@ struct wd_server {
     struct wd_gpu_capture gpu_capture;
 
     const char*               socket_name;
+    struct wd_file*           file_transfer;
     const char*               startup_command;
     struct wd_session_bus     session_bus;
     bool                      use_host_bus;

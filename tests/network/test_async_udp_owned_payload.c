@@ -1,6 +1,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_buffer.h"
 #include "waydisplay/wd_config.h"
 #include "wd_async_udp.h"
@@ -109,7 +110,7 @@ static struct wd_buffer* make_owner(size_t size, struct release_probe* probe) {
     return owner;
 }
 
-static bool configure_receiver(int* fd, struct sockaddr_in* address) {
+static bool configure_receiver(int* fd, struct wd_endpoint* address) {
     *fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(*fd >= 0);
     memset(address, 0, sizeof(*address));
@@ -133,7 +134,7 @@ static bool test_owned_udp_slice(void) {
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     int                rx = -1;
-    struct sockaddr_in destination;
+    struct wd_endpoint destination;
     CHECK(configure_receiver(&rx, &destination));
 
     const uint8_t           header[]   = {0x57, 0x44, 0x10, 0x20, 0x30, 0x40, 0x50};
@@ -183,7 +184,7 @@ static bool test_invalid_slice_keeps_caller_owner(void) {
     }
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
-    struct sockaddr_in destination = {0};
+    struct wd_endpoint destination = {0};
     destination.sin_family         = AF_INET;
     destination.sin_addr.s_addr    = htonl(INADDR_LOOPBACK);
     destination.sin_port           = htons(9);
@@ -219,7 +220,7 @@ static bool test_fallback_burst(void) {
     int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     int                     rx = -1;
-    struct sockaddr_in      destination;
+    struct wd_endpoint      destination;
     struct completion_probe sent = {0};
     CHECK(configure_receiver(&rx, &destination));
     for (uint8_t i = 0; i < 40; ++i)
@@ -260,7 +261,7 @@ static bool test_fallback_retry_and_failure(void) {
     const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     int                rx = -1;
-    struct sockaddr_in destination;
+    struct wd_endpoint destination;
     CHECK(configure_receiver(&rx, &destination));
 
     struct completion_probe done[4] = {0};
@@ -329,7 +330,7 @@ static bool test_fallback_saturation(void) {
     const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     int                rx = -1;
-    struct sockaddr_in destination;
+    struct wd_endpoint destination;
     CHECK(configure_receiver(&rx, &destination));
 
     enum { limit = WD_SERVER_ASYNC_UDP_PENDING_MIN_PACKETS };
@@ -396,7 +397,7 @@ static bool test_generated_payload_and_abort(void) {
     const int tx = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     CHECK(tx >= 0);
     int                rx = -1;
-    struct sockaddr_in destination;
+    struct wd_endpoint destination;
     CHECK(configure_receiver(&rx, &destination));
 
     uint8_t                 value = 13;

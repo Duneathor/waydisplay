@@ -30,7 +30,7 @@ if(WAYDISPLAY_ENABLE_SECURITY)
         src/security/wd_security_probe.c
     )
     target_include_directories(waydisplay_security PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(waydisplay_security PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+    target_link_libraries(waydisplay_security PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads PkgConfig::ZSTD)
     waydisplay_apply_common_warnings(waydisplay_security)
 
     add_executable(waydisplay_security_tool
@@ -62,7 +62,7 @@ if(WAYDISPLAY_ENABLE_SECURITY AND WAYDISPLAY_BUILD_FUZZERS)
     get_target_property(_security_sources waydisplay_security SOURCES)
     add_library(waydisplay_security_fuzz STATIC ${_security_sources})
     target_include_directories(waydisplay_security_fuzz PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(waydisplay_security_fuzz PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+    target_link_libraries(waydisplay_security_fuzz PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads PkgConfig::ZSTD)
     target_compile_options(waydisplay_security_fuzz PRIVATE -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all)
     target_compile_options(waydisplay_security_fuzz PRIVATE -Wall -Wextra -Wpedantic)
     if(WAYDISPLAY_WARNINGS_AS_ERRORS)

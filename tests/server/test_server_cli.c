@@ -108,7 +108,7 @@ static void test_parse_defaults(void) {
     CHECK(strcmp(options.video_encoder_backend, WD_SERVER_DEFAULT_VIDEO_ENCODER_BACKEND) == 0);
     struct in_addr expected_listen_address;
     CHECK(inet_pton(AF_INET, WD_SERVER_DEFAULT_LISTEN_IPV4, &expected_listen_address) == 1);
-    CHECK(options.listen_address.s_addr == expected_listen_address.s_addr);
+    CHECK(options.listen_address.sin_addr.s_addr == expected_listen_address.s_addr);
 }
 
 static void test_retained_arguments(void) {
@@ -129,7 +129,7 @@ static void test_retained_arguments(void) {
                                            MUTABLE_ARG("software")};
     struct wd_server_cli_options options;
     CHECK(parse_args(sizeof(argv) / sizeof(argv[0]), argv, &options) == WD_SERVER_CLI_OK);
-    CHECK(options.listen_address.s_addr == htonl(INADDR_ANY));
+    CHECK(options.listen_address.sin_addr.s_addr == htonl(INADDR_ANY));
     CHECK(options.tcp_port == 5500 && options.udp_port == 5500);
     CHECK(strcmp(options.app_command, "weston-terminal") == 0);
     CHECK(options.display_width == 1920 && options.display_height == 1080);
@@ -301,6 +301,22 @@ static void test_security_policy(void) {
 }
 
 int main(void) {
+    struct wd_server_cli_options opts;
+    char*                        v6[] = {MUTABLE_ARG("server"),
+                                         MUTABLE_ARG("--listen-ipv6"),
+                                         MUTABLE_ARG("::1"),
+                                         MUTABLE_ARG("--keyboard-layout"),
+                                         MUTABLE_ARG("us,de"),
+                                         MUTABLE_ARG("--keyboard-variant"),
+                                         MUTABLE_ARG("intl,"),
+                                         MUTABLE_ARG("--keyboard-options"),
+                                         MUTABLE_ARG("grp:alt_shift_toggle"),
+                                         MUTABLE_ARG("--send-file"),
+                                         MUTABLE_ARG("source")};
+    CHECK(parse_args(sizeof(v6) / sizeof(*v6), v6, &opts) == WD_SERVER_CLI_OK);
+    CHECK(opts.file_send && !strcmp(opts.layout, "us,de") && !strcmp(opts.variant, "intl,") &&
+          !strcmp(opts.xkb_options, "grp:alt_shift_toggle"));
+    CHECK(opts.listen_address.sin_family == AF_INET6 && IN6_IS_ADDR_LOOPBACK(&opts.listen_address.ip6));
     test_u16_parsing();
     test_size_parsing();
     test_scale_parsing();
