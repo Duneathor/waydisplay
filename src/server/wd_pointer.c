@@ -1,3 +1,4 @@
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_input.h"
 #include "waydisplay/wd_time.h"
 #include "wd_server_internal.h"
@@ -105,7 +106,7 @@ static void wd_stats_note_pointer_input_inject_locked(struct wd_net_state* net, 
 
 void wd_pointer_queue_event_locked(struct wd_net_state* net, const struct wd_pointer_event_payload* event,
                                    uint64_t server_rx_timestamp_ns) {
-    if (!net || !event)
+    if (WD_UNLIKELY(!net || !event))
     {
         return;
     }
@@ -129,7 +130,7 @@ void wd_pointer_queue_event_locked(struct wd_net_state* net, const struct wd_poi
         }
     }
 
-    if (net->pointer_queue_count >= WD_SERVER_POINTER_QUEUE_CAPACITY)
+    if (WD_UNLIKELY(net->pointer_queue_count >= WD_SERVER_POINTER_QUEUE_CAPACITY))
     {
         /* Button edges carry state and must survive queue pressure whenever
          * possible.  Prefer sacrificing an old motion sample, then an axis
@@ -892,7 +893,7 @@ void wd_pointer_drain_and_inject(struct wd_server* server) {
 
     count = server->net.pointer_queue_count;
 
-    if (count > WD_SERVER_POINTER_QUEUE_CAPACITY)
+    if (WD_UNLIKELY(count > WD_SERVER_POINTER_QUEUE_CAPACITY))
     {
         count = WD_SERVER_POINTER_QUEUE_CAPACITY;
     }

@@ -762,19 +762,19 @@ void client_async_tcp_sender_reap(ClientAsyncTcpSender* sender) {
 
 ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender* sender, int fd, uint16_t message_type, const void* payload,
                                                            uint32_t payload_size) {
-    if (!sender || (sender->secure_generation ? fd != -1 : fd < 0))
+    if (!sender || (sender->secure_generation ? fd != -1 : fd < 0)) [[unlikely]]
     {
         return ClientAsyncTcpSendResult::Failed;
     }
 
     std::lock_guard<std::mutex> lock(sender->mutex);
     reap_locked(sender);
-    if (sender->fatal)
+    if (sender->fatal) [[unlikely]]
     {
         return ClientAsyncTcpSendResult::Failed;
     }
 
-    if (!sender->secure_generation && !bind_socket_locked(sender, fd))
+    if (!sender->secure_generation && !bind_socket_locked(sender, fd)) [[unlikely]]
     {
         sender->failed++;
         return ClientAsyncTcpSendResult::Failed;
@@ -825,7 +825,7 @@ ClientAsyncTcpSendResult client_async_tcp_try_send_message(ClientAsyncTcpSender*
     }
 
     pending_add(sender, msg);
-    if (!try_start_head_locked(sender) || sender->fatal)
+    if (!try_start_head_locked(sender) || sender->fatal) [[unlikely]]
     {
         return ClientAsyncTcpSendResult::Failed;
     }

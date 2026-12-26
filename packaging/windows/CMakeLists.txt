@@ -35,6 +35,16 @@ set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "")
 set(ZSTD_USE_STATIC_RUNTIME ON CACHE BOOL "")
 FetchContent_MakeAvailable(zstd)
 
+FetchContent_Declare(opus
+    URL https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz
+    URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+    TLS_VERIFY TRUE)
+set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "")
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "")
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "")
+FetchContent_MakeAvailable(opus)
+install(FILES ${opus_SOURCE_DIR}/COPYING DESTINATION . RENAME Opus-LICENSE.txt COMPONENT Client)
+
 get_filename_component(root "../.." ABSOLUTE)
 add_executable(waydisplay-client
     ${root}/src/windows/client.cpp
@@ -44,14 +54,15 @@ add_executable(waydisplay-client
     ${root}/src/client/sdl_input.cpp
     ${root}/src/client/client_config_validation.cpp
     ${root}/src/common/wd_protocol_dispatch.c
+    ${root}/src/common/wd_selection.c
     ${root}/src/common/wd_tile.c
     ${root}/src/common/wd_tile_packet.c
     ${root}/src/common/wd_zstd.c)
 target_include_directories(waydisplay-client PRIVATE
-    ${root}/include ${root}/src/client ${zstd_SOURCE_DIR}/lib)
+    ${root}/include ${root}/src/client ${opus_SOURCE_DIR}/include ${zstd_SOURCE_DIR}/lib)
 target_compile_features(waydisplay-client PRIVATE c_std_11 cxx_std_20)
 target_compile_definitions(waydisplay-client PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
-target_link_libraries(waydisplay-client PRIVATE SDL3 libzstd_static ws2_32)
+target_link_libraries(waydisplay-client PRIVATE SDL3 opus libzstd_static ws2_32)
 if(MINGW)
     target_link_options(waydisplay-client PRIVATE -static -s)
 endif()
@@ -107,3 +118,23 @@ endforeach()
 install(FILES "${FFMPEG_ROOT}/FFmpeg-LICENSE.txt" "${FFMPEG_ROOT}/dav1d-LICENSE.txt" DESTINATION . COMPONENT Client)
 install(DIRECTORY "${FFMPEG_ROOT}/sources/" DESTINATION sources COMPONENT Client)
 install(FILES build-codecs.sh DESTINATION sources COMPONENT Client)
+
+# Optional runtime checks. Keep these separate from the portable Client component.
+option(WAYDISPLAY_WINDOWS_TESTS "Build the Windows session checks" OFF)
+if(WAYDISPLAY_WINDOWS_TESTS)
+    enable_testing()
+    add_executable(waydisplay-windows-test
+        ${root}/tests/windows/test_session.cpp ${root}/src/common/wd_selection.c)
+    target_include_directories(waydisplay-windows-test PRIVATE ${root}/src/windows
+        "$<TARGET_PROPERTY:waydisplay-client,INCLUDE_DIRECTORIES>")
+    target_compile_features(waydisplay-windows-test PRIVATE c_std_11 cxx_std_20)
+    target_compile_options(waydisplay-windows-test PRIVATE "$<TARGET_PROPERTY:waydisplay-client,COMPILE_OPTIONS>")
+    target_compile_definitions(waydisplay-windows-test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_link_libraries(waydisplay-windows-test PRIVATE SDL3 opus user32)
+    if(MINGW)
+        target_link_options(waydisplay-windows-test PRIVATE -static)
+    endif()
+    add_custom_command(TARGET waydisplay-windows-test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl_runtime}" "$<TARGET_FILE_DIR:waydisplay-windows-test>")
+    add_test(NAME waydisplay.windows_session COMMAND waydisplay-windows-test)
+endif()

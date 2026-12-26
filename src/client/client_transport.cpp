@@ -281,10 +281,10 @@ bool client_tcp_channel_available(const ClientState& state, ClientTcpChannel cha
 
 ClientAsyncTcpSendResult client_try_send_tcp_message_queued(ClientState& state, ClientTcpChannel channel, uint16_t message_type,
                                                             const void* payload, uint32_t payload_size) {
-    if (!client_tcp_channel_available(state, channel))
+    if (!client_tcp_channel_available(state, channel)) [[unlikely]]
         return ClientAsyncTcpSendResult::Failed;
     ClientAsyncTcpSender* sender = channel_sender(state, channel);
-    if (!sender)
+    if (!sender) [[unlikely]]
         return ClientAsyncTcpSendResult::Failed;
     const auto result = client_async_tcp_try_send_message(sender, channel_fd(state, channel), message_type, payload, payload_size);
     if (result == ClientAsyncTcpSendResult::Queued && state.session.secure)

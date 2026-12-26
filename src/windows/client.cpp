@@ -1,6 +1,10 @@
 #define SDL_MAIN_HANDLED
 #include "connection.hpp"
 #include "resize.hpp"
+#include "latency.hpp"
+#include "launch.hpp"
+#include "tile_render_policy.hpp"
+#include <charconv>
 #include "session_log.hpp"
 #include "sdl_input.hpp"
 #include <SDL3/SDL_main.h>
@@ -27,6 +31,18 @@ static void present(SDL_Window* window, Surface& surface) {
         SDL_CreateSurfaceFrom(c.width, c.height, SDL_PIXELFORMAT_XRGB8888,
                               surface.pixels.data(), c.width * 4), SDL_DestroySurface);
     check(src != nullptr);
+    const auto& damage = surface.damage;
+    if (!damage.full && !damage.areas.empty() && dst->w == c.width && dst->h == c.height) {
+        SDL_Rect rects[Damage::maxAreas];
+        int count = 0;
+        for (auto r : damage.areas) {
+            auto& rect = rects[count++];
+            rect = {r.x, r.y, r.w, r.h};
+            check(SDL_BlitSurface(src.get(), &rect, dst, &rect));
+        }
+        check(SDL_UpdateWindowSurfaceRects(window, rects, count));
+        return;
+    }
     check(SDL_BlitSurfaceScaled(src.get(), nullptr, dst, nullptr, SDL_SCALEMODE_NEAREST));
     check(SDL_UpdateWindowSurface(window));
 }
@@ -37,26 +53,42 @@ class Input {
     uint16_t x = 0, y = 0;
     std::set<uint16_t> keys, buttons;
 
+    InputLatency timing;
+    bool trace;
+
+    uint64_t offered() {
+        const uint64_t time = SDL_GetTicksNS() + 1;
+        timing.offer(++sequence, time);
+        if (trace) [[unlikely]]
+            std::printf("perf-input: sequence=%llu offered_ns=%llu queued=1\n",
+                        (unsigned long long)sequence, (unsigned long long)time);
+        return time;
+    }
+
     void key(uint16_t code, bool down) {
         auto& c = net.surface.config;
         net.input.message(WD_MSG_KEYBOARD_KEY, wd_keyboard_event_payload{
-            c.session_id, c.connection_token, SDL_GetTicksNS() + 1, ++sequence, code, uint8_t(down)});
+            c.session_id, c.connection_token, offered(), sequence, code, uint8_t(down)});
     }
 
     void desktop_menu(SDL_Window* window) {
         release();
+        net.input.service();
         auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
         POINT pt{};
         if (!hwnd || !GetCursorPos(&pt)) return;
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
+        AppendMenuW(menu, MF_STRING, 4, L"Launch application...");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, 1, L"Toggle taskbar");
         AppendMenuW(menu, MF_STRING, 2, L"Switch window");
         const bool grabbed = SDL_GetWindowKeyboardGrab(window);
         AppendMenuW(menu, MF_STRING, 3, grabbed ? L"Release keyboard" : L"Grab keyboard");
         int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, nullptr);
         DestroyMenu(menu);
-        if (choice == 3) {
+        if (choice == 4) launch.show(hwnd, net.surface.config);
+        else if (choice == 3) {
             SDL_SetHint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, "0");
             if (!SDL_SetWindowKeyboardGrab(window, !grabbed))
                 std::fprintf(stderr, "Keyboard grab failed: %s\n", SDL_GetError());
@@ -73,12 +105,25 @@ class Input {
         uint16_t mask = (mods & SDL_KMOD_ALT ? 1 : 0) | (mods & SDL_KMOD_SHIFT ? 2 : 0) |
                         (mods & SDL_KMOD_CTRL ? 4 : 0) | (mods & SDL_KMOD_GUI ? 8 : 0);
         net.input.message(WD_MSG_POINTER_EVENT, wd_pointer_event_payload{
-            c.session_id, c.connection_token, SDL_GetTicksNS() + 1, ++sequence, type,
-            x, y, button, uint8_t(down), axis, value, mask});
+            c.session_id, c.connection_token, offered(), sequence, type,
+            x, y, button, uint8_t(down), axis, value, mask}, type == WD_POINTER_EVENT_MOTION);
     }
 
   public:
-    explicit Input(Connection& connection) : net(connection) {}
+    RemoteLaunch launch;
+    Input(Connection& connection, bool tracing) : net(connection), trace(tracing) {}
+
+    void presented(uint64_t id, uint64_t time) {
+        uint64_t elapsed;
+        if (!timing.present(id, time, elapsed)) return;
+        ++net.stats.input_present_samples;
+        net.stats.input_present_sum_ns += elapsed;
+        if (trace) {
+            std::printf("perf-present: sequence=%llu presented_ns=%llu\n",
+                        (unsigned long long)id, (unsigned long long)time);
+            std::fflush(stdout);
+        }
+    }
 
     void release() {
         for (auto k : keys) key(k, false);
@@ -103,6 +148,13 @@ class Input {
         case SDL_EVENT_KEY_UP: {
             auto code = sdl_scancode_to_evdev(event.key.scancode);
             if (!code || event.key.repeat) break;
+            if (event.key.down && event.key.scancode == SDL_SCANCODE_V && (event.key.mod & SDL_KMOD_CTRL) &&
+                !(event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                net.clipboard.sync(net.selection, net.surface.config, true)) {
+                net.input.service();
+                net.selection.frame(WD_MSG_CLIPBOARD_PASTE, nullptr, 0);
+                break;
+            }
             if (event.key.down ? keys.insert(code).second : keys.erase(code) != 0)
                 key(code, event.key.down);
             break;
@@ -141,32 +193,38 @@ class Input {
 };
 
 static void run(Settings& settings) {
-    Connection net;
-    net.start(settings);
+    auto connection = std::make_unique<Connection>();
+    auto& net = *connection;
     // SDL can otherwise implement window surfaces through a GPU texture.
     SDL_SetMainReady();
     check(SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE));
     check(SDL_Init(SDL_INIT_VIDEO));
+    net.start(settings);
     auto& c = net.surface.config;
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
         SDL_CreateWindow("WayDisplay", c.width, c.height, SDL_WINDOW_RESIZABLE), SDL_DestroyWindow);
     check(window != nullptr);
-    if (auto hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window.get()), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr))
-        setWindowIcons(static_cast<HWND>(hwnd));
+    net.clipboard.owner = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window.get()), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (net.clipboard.owner) setWindowIcons(net.clipboard.owner);
     if (settings.fullscreen) check(SDL_SetWindowFullscreen(window.get(), true));
-    Input input(net);
+    const char* tracing = SDL_getenv("WAYDISPLAY_PERF_TRACE");
+    const bool trace = tracing && std::string_view(tracing) == "1";
+    Input input(net, trace);
     WindowResize resize(c);
     bool sizeChanged = true;
     bool dirty = true, first = true;
     const auto warnAt = SDL_GetTicks() + 5000;
     bool waiting = settings.logging;
-    uint64_t next = 0, nextStats = SDL_GetTicks() + 1000;
-    const bool trace = SDL_getenv("WAYDISPLAY_PERF_TRACE") != nullptr;
+    const uint64_t interval = WD_NSEC_PER_SEC / settings.fps;
+    uint64_t lastFrame = 0, lastRepair = 0, nextStats = SDL_GetTicks() + 1000;
     for (;;) {
+        input.launch.update(net.control);
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        for (int i = 0; i < 256 && SDL_PollEvent(&event); ++i) {
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 input.release();
+                net.input.service();
                 return;
             }
             if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
@@ -174,9 +232,13 @@ static void run(Settings& settings) {
                 event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
                 event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) [[unlikely]] {
                 sizeChanged = true;
+                net.surface.damage.reset(true);
                 dirty = true;
             }
-            if (event.type == SDL_EVENT_WINDOW_EXPOSED) dirty = true;
+            if (event.type == SDL_EVENT_WINDOW_EXPOSED) {
+                net.surface.damage.reset(true);
+                dirty = true;
+            }
             input.handle(event, window.get());
         }
         const auto nowNs = SDL_GetTicksNS();
@@ -192,10 +254,11 @@ static void run(Settings& settings) {
             net.control.message(WD_MSG_DISPLAY_RESIZE, request);
             if (settings.logging) std::printf("Requested display: %ux%u\n", unsigned(request.width), unsigned(request.height));
         }
-        const bool updated = net.pollNetwork(4);
+        net.clipboard.sync(net.selection, c);
+        const bool updated = net.pollNetwork(1);
         dirty |= updated;
         const auto now = SDL_GetTicks();
-        if (c.video_codecs && now >= nextStats) {
+        if (now >= nextStats) {
             auto flags = SDL_GetWindowFlags(window.get());
             net.report(!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)), flags & SDL_WINDOW_INPUT_FOCUS);
             nextStats = now + 1000;
@@ -209,14 +272,22 @@ static void run(Settings& settings) {
                          "SSH -L forwards TCP only. Check UDP delivery from the server.\n",
                          unsigned(settings.udp), static_cast<unsigned long long>(net.datagrams));
         }
-        if (now >= next && !(SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED)) {
+        const bool repair = net.surface.repairReady();
+        if (!client_remote_frame_wait_ns(lastFrame, lastRepair, SDL_GetTicksNS(), interval, repair) &&
+            !(SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED)) {
             VideoWorker::Presentation picture;
             bool video = net.surface.videoOwner && net.decoder.take(net.surface.pixels, picture);
             if (!dirty && !video) continue;
             auto started = SDL_GetTicksNS();
+            if (video) net.surface.damage.reset(true);
             present(window.get(), net.surface);
+            const auto presented = SDL_GetTicksNS();
+            if (!video && net.surface.inputSequence) input.presented(net.surface.inputSequence, presented);
+            net.surface.presented();
             if (video || (!net.surface.videoOwner && net.paintedEpoch == c.content_epoch)) {
-                const uint64_t elapsed = SDL_GetTicksNS() - started;
+                const uint64_t elapsed = presented - started;
+                if (trace) [[unlikely]]
+                    std::printf("perf-frame: presented_ns=%llu\n", (unsigned long long)presented);
                 ++net.stats.render_frames;
                 ++net.stats.present_samples;
                 net.stats.present_sum_ns += elapsed;
@@ -231,7 +302,8 @@ static void run(Settings& settings) {
                 }
                 net.paintedEpoch = 0;
             }
-            next = now + 16;
+            lastFrame = started;
+            if (repair) lastRepair = started;
             if (video) {
                 if (!net.receivedVideo) {
                     std::printf("Presented first software video frame: codec=%s size=%ux%u\n", videoName(c.video_codecs),
@@ -241,6 +313,8 @@ static void run(Settings& settings) {
                 net.receivedVideo = true;
                 waiting = false;
                 if (trace) {
+                    std::printf("perf-video-frame: presented_ns=%llu epoch=%llu frame=%llu\n",
+                                (unsigned long long)presented, (unsigned long long)c.content_epoch, (unsigned long long)picture.id);
                     auto age = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - picture.received).count();
                     std::printf("windows-video time_us=%llu frame=%llu decode_us=%llu present_us=%lld skipped=%llu bytes=%llu\n",
@@ -264,7 +338,7 @@ static void run(Settings& settings) {
 int main(int argc, char** argv) {
     using namespace waydisplay;
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
-        std::puts("Usage: waydisplay-client.exe [SERVER_IPV4 [--video-mode auto|off|force] [--video-codec auto|h264|h265|av1] [--tile-transport auto|udp|tcp]]\n"
+        std::puts("Usage: waydisplay-client.exe [SERVER_IPV4 [--video-mode auto|off|force] [--video-codec auto|h264|h265|av1] [--tile-transport auto|udp|tcp] [--link KiB/s] [--session-fps 1..240] [--audio auto|on|none] [--clipboard on|off]]\n"
                   "No arguments: connection and security settings. Address alone: plaintext on default ports.");
         return 0;
     }
@@ -287,7 +361,23 @@ int main(int argc, char** argv) {
         for (int i = 2; i < argc; i += 2) {
             if (i + 1 >= argc) return 2;
             const std::string_view option(argv[i]), value(argv[i + 1]);
-            if (option == "--video-mode") {
+            if (option == "--session-fps" || option == "--link") {
+                uint32_t number = 0;
+                auto end = value.data() + value.size();
+                auto parsed = std::from_chars(value.data(), end, number);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !number) return 2;
+                if (option == "--link") settings.link = number;
+                else if (number <= WD_MAX_SESSION_FPS) settings.fps = uint16_t(number);
+                else return 2;
+            } else if (option == "--clipboard") {
+                if (value != "on" && value != "off") return 2;
+                settings.clipboard = value == "on";
+            } else if (option == "--audio") {
+                if (value == "auto") settings.audio = AudioMode::Auto;
+                else if (value == "on") settings.audio = AudioMode::On;
+                else if (value == "none") settings.audio = AudioMode::None;
+                else return 2;
+            } else if (option == "--video-mode") {
                 if (value == "auto") settings.videoMode = WD_VIDEO_MODE_AUTO;
                 else if (value == "off") settings.videoMode = WD_VIDEO_MODE_OFF;
                 else if (value == "force") settings.videoMode = WD_VIDEO_MODE_FORCE;

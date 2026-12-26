@@ -91,7 +91,7 @@ static void wd_stats_note_input_inject_locked(struct wd_net_state* net, uint64_t
 
 void wd_keyboard_queue_event_locked(struct wd_net_state* net, const struct wd_keyboard_event_payload* event,
                                     uint64_t server_rx_timestamp_ns) {
-    if (net->key_queue_count >= WD_SERVER_KEY_QUEUE_CAPACITY)
+    if (WD_UNLIKELY(net->key_queue_count >= WD_SERVER_KEY_QUEUE_CAPACITY))
     {
         net->stats.key_events_dropped++;
         return;
@@ -206,7 +206,7 @@ void wd_keyboard_notify_enter(struct wd_server* server, struct wlr_surface* surf
 }
 
 static bool notify_key_and_modifiers(struct wd_server* server, const struct wd_queued_key_event* event) {
-    if (!server || !server->seat || !server->keyboard || !event)
+    if (WD_UNLIKELY(!server || !server->seat || !server->keyboard || !event))
     {
         return false;
     }
@@ -254,7 +254,7 @@ static bool notify_key_and_modifiers(struct wd_server* server, const struct wd_q
 
     const enum wd_key_transition transition = wd_key_transition_classify(
         server->pressed_keycodes, server->pressed_keycode_count, WD_SERVER_PRESSED_KEY_CAPACITY, event->evdev_key_code, event->pressed);
-    if (transition != WD_KEY_TRANSITION_ACCEPT)
+    if (WD_UNLIKELY(transition != WD_KEY_TRANSITION_ACCEPT))
     {
         if (transition == WD_KEY_TRANSITION_INVALID_STATE)
         {
@@ -363,7 +363,7 @@ void wd_keyboard_drain_and_inject(struct wd_server* server) {
     }
 
     count = server->net.key_queue_count;
-    if (count > WD_SERVER_KEY_QUEUE_CAPACITY)
+    if (WD_UNLIKELY(count > WD_SERVER_KEY_QUEUE_CAPACITY))
     {
         count = WD_SERVER_KEY_QUEUE_CAPACITY;
     }
@@ -398,7 +398,7 @@ void wd_keyboard_drain_and_inject(struct wd_server* server) {
 
     for (size_t i = 0; i < count; ++i)
     {
-        if (notify_key_and_modifiers(server, &local[i]))
+        if (WD_LIKELY(notify_key_and_modifiers(server, &local[i])))
         {
             pthread_mutex_lock(&server->net.lock);
             server->net.last_input_sequence = local[i].input_sequence;

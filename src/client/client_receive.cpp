@@ -76,7 +76,7 @@ bool tile_upload_geometry(const ClientState& state, uint16_t tile_id, uint16_t t
 
 bool blit_tile_xrgb8888(ClientState& state, uint16_t tile_width, const std::vector<uint8_t>& tile_bytes,
                         const ClientDirtyRect& dirty_rect) {
-    if (state.framebuffer.size() < static_cast<size_t>(state.config.width) * state.config.height)
+    if (state.framebuffer.size() < static_cast<size_t>(state.config.width) * state.config.height) [[unlikely]]
     {
         return false;
     }
@@ -91,7 +91,7 @@ bool blit_tile_xrgb8888(ClientState& state, uint16_t tile_width, const std::vect
 
 void clear_received_tile_hints_locked(ClientState& state, uint16_t base_id, uint64_t received) {
     if (base_id < state.retx_inflight_generation.size() && state.retx_inflight_generation[base_id] != 0 &&
-        state.retx_inflight_generation[base_id] <= received)
+        state.retx_inflight_generation[base_id] <= received) [[unlikely]]
     {
         state.retx_inflight_generation[base_id] = 0;
         if (base_id < state.retx_inflight_since_ns.size())
@@ -100,7 +100,7 @@ void clear_received_tile_hints_locked(ClientState& state, uint16_t base_id, uint
         }
     }
     if (base_id < state.retx_last_requested_generation.size() && state.retx_last_requested_generation[base_id] != 0 &&
-        state.retx_last_requested_generation[base_id] <= received)
+        state.retx_last_requested_generation[base_id] <= received) [[unlikely]]
     {
         state.retx_last_requested_generation[base_id] = 0;
         if (base_id < state.retx_last_request_ns.size())
@@ -109,7 +109,7 @@ void clear_received_tile_hints_locked(ClientState& state, uint16_t base_id, uint
         }
     }
     if (base_id < state.retx_summary_pending_generation.size() && state.retx_summary_pending_generation[base_id] != 0 &&
-        state.retx_summary_pending_generation[base_id] <= received)
+        state.retx_summary_pending_generation[base_id] <= received) [[unlikely]]
     {
         client_clear_summary_hint_locked(state, base_id);
         state.stats.summary_retx_tiles_stale_dropped.fetch_add(1, std::memory_order_relaxed);
@@ -118,12 +118,13 @@ void clear_received_tile_hints_locked(ClientState& state, uint16_t base_id, uint
 
 template <typename Fn> void for_each_completed_base_tile(const ClientState& state, const CompletedTile& completed, Fn&& fn) {
     if (state.config.tile_width == 0 || state.config.tile_height == 0 || completed.tile_width == 0 || completed.tile_height == 0)
+        [[unlikely]]
     {
         return;
     }
 
     const uint16_t tiles_x = wd_tiles_for_width_with_tile(state.config.width, completed.tile_width);
-    if (tiles_x == 0)
+    if (tiles_x == 0) [[unlikely]]
     {
         return;
     }
@@ -132,7 +133,7 @@ template <typename Fn> void for_each_completed_base_tile(const ClientState& stat
     const uint32_t y = wd_tile_start_y_for_tile(completed.tile_id, tiles_x, completed.tile_height);
     const uint32_t w = wd_tile_visible_width_for_tile(state.config.width, completed.tile_id, tiles_x, completed.tile_width);
     const uint32_t h = wd_tile_visible_height_for_tile(state.config.height, completed.tile_id, tiles_x, completed.tile_height);
-    if (w == 0 || h == 0)
+    if (w == 0 || h == 0) [[unlikely]]
     {
         return;
     }
@@ -147,7 +148,7 @@ template <typename Fn> void for_each_completed_base_tile(const ClientState& stat
         for (uint32_t bx = bx0; bx <= bx1; ++bx)
         {
             const uint32_t base_id = by * static_cast<uint32_t>(state.config.tiles_x) + bx;
-            if (base_id < state.config.total_tiles)
+            if (base_id < state.config.total_tiles) [[likely]]
             {
                 fn(static_cast<uint16_t>(base_id));
             }
@@ -211,13 +212,13 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
                       (unsigned long long)packet_rx_ns);
     }
     const uint64_t prev_rx_ns = state.stats.last_udp_packet_rx_ns.exchange(packet_rx_ns, std::memory_order_relaxed);
-    if (prev_rx_ns != 0 && packet_rx_ns >= prev_rx_ns)
+    if (prev_rx_ns != 0 && packet_rx_ns >= prev_rx_ns) [[likely]]
     {
         const uint64_t interarrival_ns = packet_rx_ns - prev_rx_ns;
         batch.note_interarrival(interarrival_ns);
 
         const uint64_t prev_interarrival_ns = state.stats.last_udp_interarrival_ns.exchange(interarrival_ns, std::memory_order_relaxed);
-        if (prev_interarrival_ns != 0)
+        if (prev_interarrival_ns != 0) [[likely]]
         {
             const uint64_t jitter_ns =
                 interarrival_ns > prev_interarrival_ns ? interarrival_ns - prev_interarrival_ns : prev_interarrival_ns - interarrival_ns;
@@ -293,14 +294,14 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
             }
         }
 
-        if (presentation_satisfied && !queued_direct)
+        if (presentation_satisfied && !queued_direct) [[unlikely]]
         {
             /* A newer exact-rectangle upload is already queued. The older
              * completion is intentionally suppressed, but its storage still
              * belongs to the reassembler recycle pool. */
             reassembler.recycle_completed_tile_buffer(std::move(completed.tile_bytes));
         }
-        else if (!queued_direct)
+        else if (!queued_direct) [[unlikely]]
         {
             batch.note_tile_present_overflow();
             /* Bounded-queue overflow retains the old framebuffer path. It is
@@ -344,12 +345,12 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
         {
             std::lock_guard<std::mutex> present_lock(state.present_mutex);
             uint64_t                    completion_id = state.next_tile_completion_id++;
-            if (completion_id == 0)
+            if (completion_id == 0) [[unlikely]]
             {
                 completion_id = state.next_tile_completion_id++;
             }
             for_each_completed_base_tile(state, completed, [&](uint16_t base_id) {
-                if (base_id >= state.pending_tile_telemetry.size())
+                if (base_id >= state.pending_tile_telemetry.size()) [[unlikely]]
                 {
                     return;
                 }
@@ -393,7 +394,7 @@ bool handle_async_udp_packet(void* userdata, const uint8_t* packet, size_t packe
     {
         return false;
     }
-    if (client_has_pending_server_config(*ctx->state))
+    if (client_has_pending_server_config(*ctx->state)) [[unlikely]]
     {
         return true;
     }
@@ -553,7 +554,7 @@ bool client_receive_udp_paused(ClientState& state) {
 
 bool client_receive_udp_service(ClientState& state, ClientReceiveState& receive_state) {
     const uint64_t current_generation = state.client_config_generation.load(std::memory_order_acquire);
-    if (current_generation != receive_state.observed_config_generation)
+    if (current_generation != receive_state.observed_config_generation) [[unlikely]]
     {
         receive_state.reassembler.reset();
         receive_state.observed_config_generation = current_generation;

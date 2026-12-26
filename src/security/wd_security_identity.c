@@ -1,9 +1,9 @@
 #define _GNU_SOURCE
-#include "waydisplay/wd_endpoint.h"
 #include "wd_security_identity.h"
 
 #include "waydisplay/wd_config.h"
 #ifndef _WIN32
+#include "waydisplay/wd_endpoint.h"
 #include "wd_security_storage.h"
 
 #include <arpa/inet.h>

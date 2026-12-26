@@ -90,7 +90,7 @@ The server starts one private D-Bus session for the desktop. The initial app, pr
 - Press **Alt+Tab** to switch to the most recently used window. Hold Alt and tap Tab again to continue through the list. **Alt+Shift+Tab** cycles backward. Minimized windows participate even when the taskbar is hidden.
 - In the Linux or Windows viewer, use **Ctrl+Alt+right-click → Toggle taskbar** to hide or show the bar. **Switch window** works even if the local desktop reserves Alt+Tab. **Grab keyboard** asks SDL to forward system shortcuts while the viewer has focus. Use **Release keyboard** in the same menu to give the host its usual shortcuts back. Some hosts reserve shortcuts even when grabbed.
 - Choose **Compose text** in the Linux viewer to enter UTF-8 text with your local input method. Press Enter to paste it. Use **Ctrl+Alt+right-click → Toggle stats** to show or hide link and presentation metrics.
-- The Linux menu also offers **Launch default** and **Launch application**. In either viewer, commands entered in the remote Konsole run on the server.
+- Choose **Launch application** in either viewer to run a command on the server. On Windows, leave the command empty to launch the default application. On Linux, choose **Launch default**.
 
 The private bus separates application activation. Applications still run as your Linux user, share that user's files and may use other services such as PipeWire. If an application needs a service available only on your login bus, start the server with `WAYDISPLAY_SESSION_BUS=host waydisplay-server`. This also allows applications to reuse an existing host window. See [session troubleshooting](docs/deployment.md#applications-opening-on-another-desktop).
 

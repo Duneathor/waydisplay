@@ -1,3 +1,4 @@
+#include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_time.h"
 #include "wd_readback_pixels.h"
@@ -36,7 +37,7 @@ static bool worker_resize_damage_snapshot(struct wd_stream_frame_worker* worker,
     {
         return false;
     }
-    if (tile_count <= worker->damage_capacity)
+    if (WD_LIKELY(tile_count <= worker->damage_capacity))
     {
         return true;
     }
@@ -140,7 +141,7 @@ static void* stream_frame_worker_main(void* data) {
         {
             pthread_cond_wait(&worker->cond, &worker->lock);
         }
-        if (!worker->running)
+        if (WD_UNLIKELY(!worker->running))
         {
             pthread_mutex_unlock(&worker->lock);
             break;
@@ -173,7 +174,7 @@ static void* stream_frame_worker_main(void* data) {
                                                      WD_READBACK_RGB8888);
                 worker->cpu_framebuffer_refreshed = capture_ok;
                 wd_frame_reset(frame);
-                if (!capture_ok)
+                if (WD_UNLIKELY(!capture_ok))
                 {
                     wd_server_request_full_refresh(worker->server);
                 }
@@ -184,7 +185,7 @@ static void* stream_frame_worker_main(void* data) {
                 capture_ok = wd_gpu_capture_read_linear(&worker->captured_frame, server->frames.readback.pixels,
                                                         server->framebuffer_bytes, server->display_width, server->display_height);
                 wd_frame_reset(&worker->captured_frame);
-                if (capture_ok)
+                if (WD_LIKELY(capture_ok))
                 {
                     struct wd_pixel_buffer previous = server->frames.live;
                     server->frames.live             = server->frames.readback;

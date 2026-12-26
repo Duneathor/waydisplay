@@ -26,14 +26,14 @@ void record_atomic_max_local(std::atomic<uint64_t>& value, uint64_t sample) {
 void collect_base_tile_ids_for_rects(const wd_server_config_payload& config, const std::vector<ClientDirtyRect>& rects,
                                      std::vector<uint16_t>& out_tile_ids) {
     out_tile_ids.clear();
-    if (config.tile_width == 0 || config.tile_height == 0 || config.total_tiles == 0)
+    if (config.tile_width == 0 || config.tile_height == 0 || config.total_tiles == 0) [[unlikely]]
     {
         return;
     }
 
     for (const ClientDirtyRect& rect : rects)
     {
-        if (rect.w == 0 || rect.h == 0 || rect.x >= config.width || rect.y >= config.height)
+        if (rect.w == 0 || rect.h == 0 || rect.x >= config.width || rect.y >= config.height) [[unlikely]]
         {
             continue;
         }
@@ -48,7 +48,7 @@ void collect_base_tile_ids_for_rects(const wd_server_config_payload& config, con
             for (uint32_t bx = bx0; bx <= bx1 && bx < config.tiles_x; ++bx)
             {
                 const uint32_t base_id = by * static_cast<uint32_t>(config.tiles_x) + bx;
-                if (base_id < config.total_tiles)
+                if (base_id < config.total_tiles) [[likely]]
                 {
                     out_tile_ids.push_back(static_cast<uint16_t>(base_id));
                 }
@@ -87,7 +87,7 @@ void ClientTilePresentation::claim(ClientState& state, bool full) {
         state.pending_dirty_tiles.take_rects(dirty_rects);
         for (const auto& upload : uploads)
         {
-            if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership))
+            if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership)) [[likely]]
             {
                 direct_rects.push_back(upload.rect);
             }
@@ -129,7 +129,7 @@ TileUploadPath ClientTilePresentation::prepare_uploads(ClientState& state, bool 
         }
     }
 
-    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner))
+    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner)) [[unlikely]]
     {
         return TileUploadPath::Direct;
     }
@@ -138,7 +138,7 @@ TileUploadPath ClientTilePresentation::prepare_uploads(ClientState& state, bool 
         for (const auto& upload : uploads)
         {
             if (upload.valid() && client_tile_upload_matches_ownership(upload, ownership) &&
-                !client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload))
+                !client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload)) [[unlikely]]
             {
                 return TileUploadPath::Failed;
             }
@@ -158,7 +158,7 @@ void ClientTilePresentation::finish(ClientState& state, bool presented) {
     }
     std::lock_guard<std::mutex> content_lock(state.remote_content_mutex);
     std::scoped_lock locks(state.generation_mutex, state.present_mutex);
-    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner))
+    if (!wd_client_stream_ownership_is_current(&state.stream_ownership, ownership.epoch, ownership.owner)) [[unlikely]]
     {
         return;
     }
@@ -244,7 +244,7 @@ bool upload_completed_tiles_direct(ClientState& state, SDL_Texture* texture, std
                 lock_wait_sum_ns += wait_ns;
                 lock_wait_max_ns = std::max(lock_wait_max_ns, wait_ns);
             }
-            if (!client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload))
+            if (!client_apply_tile_upload_to_recovery(state.framebuffer, state.config.width, state.config.height, upload)) [[unlikely]]
             {
                 publish_batch();
                 return false;

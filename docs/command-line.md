@@ -93,7 +93,7 @@ The first command skips audio to conserve bandwidth. The second requests audio a
 
 ## Viewer menu and clipboard
 
-Hold **Ctrl+Alt** and right-click inside the viewer to open the menu. Use **Toggle taskbar**, **Switch window** and **Grab keyboard** to manage the remote desktop. The Linux viewer also supports [launching applications](../README.md#switch-windows-and-launch-applications), text composition and live statistics.
+Hold **Ctrl+Alt** and right-click inside the viewer to open the menu. Use **Toggle taskbar**, **Switch window** and **Grab keyboard** to manage the remote desktop. Both viewers support [launching applications](../README.md#switch-windows-and-launch-applications). The Linux viewer also supports text composition and live statistics.
 
 - **Compose text** uses the local input method. Press **Enter** to replace the remote clipboard with up to 255 UTF-8 bytes and send **Ctrl+V**, or **Escape** to cancel. The target application must accept **Ctrl+V**. The prompt font can display only a limited set of characters. Physical keys still use the server’s XKB map.
 - **Toggle stats** shows or hides transport, screen dimensions, initial probe RTT, frame rate, tile, video and audio throughput, repairs and input-to-presentation latency. Latency requires matched input and presentation samples. The overlay starts hidden and requires a build with [statistics enabled](architecture.md#transport-and-presentation-diagnostics).

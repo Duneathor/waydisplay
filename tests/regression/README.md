@@ -132,7 +132,12 @@ records presented FPS, compressed video payload KiB/s, superseded decoded
 frames, recovery requests and p50/p95/p99 timings. Decode includes CPU color
 conversion. Presentation runs from receipt of a complete video packet through
 the SDL surface update, including queuing and decode. It excludes network
-travel and physical scanout. These are Wine loopback measurements. Use
+travel and physical scanout. The runner also moves the pointer five times
+per second and reports input-to-presentation percentiles in `input_p50_ms`,
+`input_p95_ms` and `input_p99_ms`. These include network transport. The
+viewer and server logs are joined by content epoch, frame ID and input
+sequence. Check `inputs_correlated` and `inputs_without_correlation` before
+interpreting the percentiles. These are Wine loopback measurements. Use
 the same environment and workload for comparisons. Each case retains
 `viewer.log` and `server.log`.
 
@@ -192,4 +197,4 @@ and [hardware checks](../../docs/hardware-acceptance.md) for those environments.
 
 ## Protocol v6 checks
 
-The normal CTest step includes `waydisplay.wan_300ms_loss_reorder` (deterministic virtual time), compact generation framing and the low-bandwidth audio policy. The `generation` step records bytes and CPU time for raw, direct Zstd and v6 batches. See the [trade study](../../docs/generation-compression.md).
+The normal CTest step includes `waydisplay.wan_300ms_loss_reorder` (deterministic virtual time), compact generation framing and the low-bandwidth audio policy. The `generation` step records bytes and CPU time for raw, direct Zstd and v6 batches.

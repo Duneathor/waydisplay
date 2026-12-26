@@ -9,6 +9,10 @@ import shutil
 import signal
 import subprocess
 import time
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "performance"))
+from live_runner import current_metrics
 
 
 def measure(text, codec, seconds):
@@ -33,6 +37,29 @@ def measure(text, codec, seconds):
         for p in (50, 95, 99):
             result[f"{field[:-3]}_p{p}_ms"] = round(samples[math.ceil(len(samples) * p / 100) - 1] / 1000, 3)
     return result
+
+
+def input_metrics(viewer, server, window):
+    # Both timestamps come from the same SDL clock. Server logs supply only
+    # the epoch/frame -> sequence mapping, never a cross-machine time delta.
+    times = [int(t) * 1000 for t in re.findall(r"windows-video time_us=(\d+)", window)]
+    if len(times) < 2 or times[-1] <= times[0]:
+        raise ValueError("missing video measurement interval")
+    samples = current_metrics(viewer, times[0], times[-1], 2_000_000_000, server)
+    return {key: value for key, value in samples.items() if key.startswith(("input_", "inputs_"))}
+
+
+def exercise_pointer(seconds):
+    # Drive only the isolated Xvfb desktop used by this suite.
+    windows = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", ".*"],
+                                      text=True, timeout=5).splitlines()
+    window = next(w for w in windows if subprocess.run(["xdotool", "getwindowname", w], text=True,
+                                                        capture_output=True, timeout=3).stdout.strip() == "WayDisplay")
+    start = time.monotonic()
+    for i in range(seconds * 5):
+        subprocess.run(["xdotool", "mousemove", "--window", window, str(80 + i * 37 % 640),
+                        str(80 + i * 23 % 440)], check=True, timeout=3)
+        time.sleep(max(0, start + (i + 1) / 5 - time.monotonic()))
 
 
 def wait_for(process, path, marker, timeout):
@@ -80,16 +107,17 @@ def main():
             server = subprocess.Popen(["waydisplay-server", "-v", "--listen-ipv4", "127.0.0.1",
                                        "--compositor-renderer", "pixman", "--video-encoder", "software",
                                        "--display-size", "800x600", "--launch-command", f"{args.workload} motion"],
-                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                      stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         wait_for(server, sp, "server ready:", 25)
         with cp.open("wb") as log:
             client = subprocess.Popen([wine, viewer, "127.0.0.1", "--tile-transport", "tcp",
+                                       "--audio", "none", "--session-fps", "60",
                                        "--video-mode", "force", "--video-codec", args.codec],
                                       stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         wait_for(client, cp, "windows-video ", 75)
         time.sleep(1)
         offset = cp.stat().st_size
-        time.sleep(args.seconds)
+        exercise_pointer(args.seconds)
         end = cp.stat().st_size
         if client.poll() is not None or server.poll() is not None:
             raise RuntimeError("endpoint stopped during measurement")
@@ -99,7 +127,11 @@ def main():
     data = cp.read_bytes()
     # Keep the actual negotiation evidence, and only samples in the timed window.
     header = data[:offset].decode(errors="replace").split("windows-video ")[0]
-    metrics = measure(header + data[offset:end].decode(errors="replace"), args.codec, args.seconds)
+    window = data[offset:end].decode(errors="replace")
+    metrics = measure(header + window, args.codec, args.seconds)
+    metrics.update(input_metrics(cp, sp, window))
+    if not metrics["inputs_offered"]:
+        raise ValueError("Windows viewer received no pointer input")
     print(json.dumps(metrics))
 
 

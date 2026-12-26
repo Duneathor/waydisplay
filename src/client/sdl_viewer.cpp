@@ -1905,7 +1905,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
         const SDL_Scancode scancode       = event.key.scancode;
         const uint16_t     evdev_key_code = sdl_scancode_to_evdev(scancode);
 
-        if (evdev_key_code == 0)
+        if (evdev_key_code == 0) [[unlikely]]
         {
             return;
         }
@@ -1943,7 +1943,7 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
             return;
         }
 
-        if (client_send_keyboard_key_checked(state, evdev_key_code, pressed))
+        if (client_send_keyboard_key_checked(state, evdev_key_code, pressed)) [[likely]]
         {
             forwarded = pressed;
         }
@@ -1975,13 +1975,13 @@ void handle_sdl_event(ClientState& state, const SDL_Event& event) {
     {
         const uint16_t linux_button = sdl_button_to_linux_button(event.button.button);
 
-        if (linux_button == 0)
+        if (linux_button == 0) [[unlikely]]
         {
             return;
         }
 
         const size_t button_slot = static_cast<size_t>(event.button.button);
-        if (button_slot >= g_forwarded_pointer_buttons.size())
+        if (button_slot >= g_forwarded_pointer_buttons.size()) [[unlikely]]
         {
             return;
         }
@@ -2208,7 +2208,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
 
     if (video_present.valid)
     {
-        if (state.stream_config.performance_trace)
+        if (state.stream_config.performance_trace) [[unlikely]]
             wd_log_status("perf-video-frame: presented_ns=%llu epoch=%llu frame=%llu", static_cast<unsigned long long>(present_ns),
                           static_cast<unsigned long long>(video_present.content_epoch), static_cast<unsigned long long>(video_present.frame_id));
         uint64_t present_audio_playhead = 0;
@@ -2246,7 +2246,7 @@ bool present_sdl_frame(ClientState& state, SDL_Renderer* renderer, SDL_Texture* 
         uint64_t       input_timestamp_ns = 0;
         if (take_input_timestamp(state, sequence, input_timestamp_ns) && present_ns >= input_timestamp_ns)
         {
-            if (state.stream_config.performance_trace)
+            if (state.stream_config.performance_trace) [[unlikely]]
                 wd_log_status("perf-present: sequence=%llu presented_ns=%llu", static_cast<unsigned long long>(sequence),
                               static_cast<unsigned long long>(present_ns));
             state.stats.input_sequence_present_latency_samples.fetch_add(1, std::memory_order_relaxed);
@@ -2750,7 +2750,7 @@ int run_sdl_viewer(ClientState& state) {
         }
 
         const uint64_t now = wd_now_ns();
-        if (now - last_stats_ns >= WD_CLIENT_STATS_FEEDBACK_INTERVAL_NS)
+        if (now - last_stats_ns >= WD_CLIENT_STATS_FEEDBACK_INTERVAL_NS) [[unlikely]]
         {
             const bool log_stats = now - last_stats_log_ns >= WD_STATS_LOG_INTERVAL_NS;
             sample_client_stats(state, log_stats);

@@ -1366,7 +1366,7 @@ bool video_payload_to_packet(ClientState& state, wd_buffer* owner, uint32_t payl
     if (validation != WD_CLIENT_VIDEO_PACKET_VALID)
     {
         state.stats.video_invalid_frames_rx.fetch_add(1, std::memory_order_relaxed);
-        if (state.stream_config.performance_trace)
+        if (state.stream_config.performance_trace) [[unlikely]]
             wd_log_status("perf-video-reject: validation=%d epoch=%llu frame=%llu", (int)validation,
                           (unsigned long long)packet.header.content_epoch, (unsigned long long)packet.header.frame_id);
         if (validation == WD_CLIENT_VIDEO_PACKET_INVALID_GEOMETRY)
@@ -1468,7 +1468,7 @@ void handle_video_frame(ClientState& state, wd_buffer* owner, uint32_t payload_s
     const ClientContentEpochDecision content_decision = client_accept_content_epoch(state, packet.header.content_epoch, content_owner);
     if (content_decision == ClientContentEpochDecision::Stale)
     {
-        if (state.stream_config.performance_trace)
+        if (state.stream_config.performance_trace) [[unlikely]]
             wd_log_status("perf-video-reject: stale_epoch=%llu frame=%llu", (unsigned long long)packet.header.content_epoch,
                           (unsigned long long)packet.header.frame_id);
         state.stats.video_stale_frames_dropped.fetch_add(1, std::memory_order_relaxed);
@@ -2360,7 +2360,7 @@ void client_network_reader_main(ClientState* state) {
     while (udp_state && state->session.running.load(std::memory_order_acquire))
     {
         const uint64_t now_ns = wd_now_ns();
-        if (selection_fd < 0 && (next_selection_reconnect_ns == 0 || now_ns >= next_selection_reconnect_ns))
+        if (selection_fd < 0 && (next_selection_reconnect_ns == 0 || now_ns >= next_selection_reconnect_ns)) [[unlikely]]
         {
             if (reconnect_selection_transport(*state))
             {
@@ -2414,11 +2414,11 @@ void client_network_reader_main(ClientState* state) {
         }
 
         const int rc = ::poll(pfds.data(), nfds, poll_timeout_ms(now_ns, deadline_ns));
-        if (rc < 0 && errno == EINTR)
+        if (rc < 0 && errno == EINTR) [[unlikely]]
         {
             continue;
         }
-        if (rc < 0)
+        if (rc < 0) [[unlikely]]
         {
             WD_LOG_ERROR("client network poll failed: %s", std::strerror(errno));
             session_exit_reason = "poll-failed";
@@ -2429,7 +2429,7 @@ void client_network_reader_main(ClientState* state) {
             *state, control_fd, control_reader, WD_PROTOCOL_CHANNEL_CONTROL,
             [](ClientState& client, wd_tcp_message& message) { return client_dispatch_established_control(client, message); },
             WD_CLIENT_TCP_DRAIN_BATCH);
-        if (control_result != ClientTcpDrainResult::Healthy)
+        if (control_result != ClientTcpDrainResult::Healthy) [[unlikely]]
         {
             WD_LOG_WARN("control TCP channel %s; reconnecting", client_tcp_drain_result_name(control_result));
             session_exit_reason = "control-channel-failed";
@@ -2441,7 +2441,7 @@ void client_network_reader_main(ClientState* state) {
             const ClientTcpDrainResult selection_result =
                 drain_tcp_channel(*state, selection_fd, selection_reader, WD_PROTOCOL_CHANNEL_SELECTION, handle_selection_tcp_message,
                                   WD_CLIENT_TCP_DRAIN_BATCH);
-            if (selection_result != ClientTcpDrainResult::Healthy)
+            if (selection_result != ClientTcpDrainResult::Healthy) [[unlikely]]
             {
                 WD_LOG_WARN("selection TCP channel %s; recovering without reconnecting the display session",
                             client_tcp_drain_result_name(selection_result));
@@ -2452,7 +2452,7 @@ void client_network_reader_main(ClientState* state) {
             }
         }
 
-        if (!client_receive_udp_service(*state, *udp_state))
+        if (!client_receive_udp_service(*state, *udp_state)) [[unlikely]]
         {
             WD_LOG_ERROR("client UDP receive service failed");
             session_exit_reason = "udp-receive-failed";
@@ -2463,7 +2463,7 @@ void client_network_reader_main(ClientState* state) {
         {
             const ClientTcpDrainResult video_result =
                 drain_tcp_channel(*state, video_fd, video_reader, WD_PROTOCOL_CHANNEL_VIDEO, handle_video_tcp_message, 1);
-            if (video_result != ClientTcpDrainResult::Healthy)
+            if (video_result != ClientTcpDrainResult::Healthy) [[unlikely]]
             {
                 wd_tcp_reader_reset(&video_reader);
                 close_video_receive_channel(*state, video_fd);
@@ -2475,7 +2475,7 @@ void client_network_reader_main(ClientState* state) {
         {
             const ClientTcpDrainResult audio_result = drain_tcp_channel(*state, audio_fd, audio_reader, WD_PROTOCOL_CHANNEL_AUDIO,
                                                                         handle_audio_tcp_message, WD_CLIENT_TCP_DRAIN_BATCH);
-            if (audio_result != ClientTcpDrainResult::Healthy)
+            if (audio_result != ClientTcpDrainResult::Healthy) [[unlikely]]
             {
                 wd_tcp_reader_reset(&audio_reader);
                 close_audio_receive_channel(*state, audio_fd);
@@ -3700,7 +3700,7 @@ bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool 
 
     const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Input, WD_MSG_KEYBOARD_KEY, &event, sizeof(event));
 
-    if (state.stream_config.performance_trace)
+    if (state.stream_config.performance_trace) [[unlikely]]
         wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d", static_cast<unsigned long long>(event.input_sequence),
                       static_cast<unsigned long long>(event.client_timestamp_ns), ok ? 1 : 0);
     if (ok) [[likely]]
@@ -3733,7 +3733,7 @@ bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payloa
 
     const bool ok = client_send_tcp_message_queued(state, ClientTcpChannel::Input, WD_MSG_POINTER_EVENT, &outbound, sizeof(outbound));
 
-    if (state.stream_config.performance_trace)
+    if (state.stream_config.performance_trace) [[unlikely]]
         wd_log_status("perf-input: sequence=%llu offered_ns=%llu queued=%d", static_cast<unsigned long long>(outbound.input_sequence),
                       static_cast<unsigned long long>(outbound.client_timestamp_ns), ok ? 1 : 0);
     if (ok) [[likely]]

@@ -12,3 +12,12 @@
 #define ID_TRANSPORT 111
 #define ID_VIDEO_MODE 112
 #define ID_VIDEO_CODEC 113
+#define ID_FPS 114
+#define ID_LINK 115
+#define ID_AUDIO 116
+#define ID_CLIPBOARD 117
+#define ID_PROFILE 118
+#define ID_SAVE 119
+#define ID_DELETE 120
+#define ID_LAUNCH 121
+#define ID_COMMAND 122

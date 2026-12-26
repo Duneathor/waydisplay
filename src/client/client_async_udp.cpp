@@ -563,7 +563,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
                 break;
             }
             if (n == 0 || static_cast<size_t>(n) > buffer.bytes.size() ||
-                (receiver->with_source && (!wd_endpoint_valid(&buffer.source, length))))
+                (receiver->with_source && (!wd_endpoint_valid(&buffer.source, length)))) [[unlikely]]
                 continue;
             ++receiver->completed;
             buffer.delivering = true;
@@ -585,7 +585,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
 
     {
         std::lock_guard<std::mutex> lock(receiver->mutex);
-        if (!post_receives_locked(receiver))
+        if (!post_receives_locked(receiver)) [[unlikely]]
         {
             return false;
         }
@@ -617,6 +617,7 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
                 if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
                     (!receiver->with_source ||
                      (wd_endpoint_valid(&buffer->source, buffer->message.msg_namelen) && !(buffer->message.msg_flags & MSG_TRUNC))))
+                    [[likely]]
                 {
                     buffer->delivering = true;
                     completed.emplace_back(buffer, cqe->res);

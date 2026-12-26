@@ -356,7 +356,7 @@ static bool wd_async_udp_send_prefix(struct wd_async_udp_sender* sender, struct 
             messages[count++] = (struct mmsghdr){.msg_hdr = it->msg};
         }
         const int sent = sendmmsg(packet->fd, messages, count, flags);
-        if (sent > 0)
+        if (WD_LIKELY(sent > 0))
         {
             for (int i = 0; i < sent; ++i)
             {
@@ -474,15 +474,16 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
     {
         return WD_ASYNC_UDP_SEND_FAILED;
     }
-    if (!addr || header_size > WD_UDP_TILE_HEADER_MAX_SIZE || (header_size != 0 && !header) || (payload_size != 0 && !payload && !fill) ||
-        (header_size == 0 && ((!payload_owner && !fill) || payload_size == 0)))
+    if (WD_UNLIKELY(!addr || header_size > WD_UDP_TILE_HEADER_MAX_SIZE || (header_size != 0 && !header) ||
+                    (payload_size != 0 && !payload && !fill) ||
+                    (header_size == 0 && ((!payload_owner && !fill) || payload_size == 0))))
     {
         sender->local_failures++;
         return WD_ASYNC_UDP_SEND_FAILED;
     }
 
     size_t packet_size = (size_t)header_size + (size_t)payload_size;
-    if (packet_size > UINT32_MAX)
+    if (WD_UNLIKELY(packet_size > UINT32_MAX))
     {
         sender->local_failures++;
         return WD_ASYNC_UDP_SEND_FAILED;
@@ -524,7 +525,7 @@ static enum wd_async_udp_send_status wd_async_udp_send_packet_internal(struct wd
 
         size_t                              bytes  = 0;
         const enum wd_async_udp_send_status status = fill(fill_data, packet->generated_payload, payload_size, &bytes);
-        if (status != WD_ASYNC_UDP_SEND_QUEUED || bytes == 0 || bytes > payload_size)
+        if (WD_UNLIKELY(status != WD_ASYNC_UDP_SEND_QUEUED || bytes == 0 || bytes > payload_size))
         {
             wd_async_udp_packet_release(sender, packet);
             if (status == WD_ASYNC_UDP_SEND_SATURATED)
@@ -629,7 +630,7 @@ enum wd_async_udp_send_status wd_async_udp_send_packet_owned(struct wd_async_udp
                                                              const void* header, uint32_t header_size, struct wd_buffer* payload,
                                                              size_t payload_offset, uint32_t payload_size,
                                                              wd_async_udp_completion_fn completion, void* completion_data) {
-    if ((payload_size != 0 && !payload) || (payload && !wd_buffer_range_valid(payload, payload_offset, payload_size)))
+    if (WD_UNLIKELY((payload_size != 0 && !payload) || (payload && !wd_buffer_range_valid(payload, payload_offset, payload_size))))
     {
         if (sender)
         {

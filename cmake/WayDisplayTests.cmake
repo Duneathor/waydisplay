@@ -669,6 +669,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.c_branch_hints
+        TARGET waydisplay_test_c_branch_hints
+        SOURCES tests/common/test_c_branch_hints.c
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include
+        LABELS "unit;build;common"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.cpp20_branch_hints
         TARGET waydisplay_test_cpp20_branch_hints
         SOURCES tests/common/test_cpp20_branch_hints.cpp

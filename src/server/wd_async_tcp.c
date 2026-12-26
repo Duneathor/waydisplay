@@ -172,7 +172,7 @@ static void wd_async_tcp_pending_remove(struct wd_async_tcp_sender* sender, stru
 }
 
 static int wd_async_tcp_syscall_send_once(struct wd_async_tcp_sender* sender, struct wd_async_tcp_message* msg) {
-    if (!sender || !msg || sender->socket_pin.io_fd < 0 || msg->bytes_sent >= msg->total_size)
+    if (WD_UNLIKELY(!sender || !msg || sender->socket_pin.io_fd < 0 || msg->bytes_sent >= msg->total_size))
     {
         return -EINVAL;
     }
@@ -211,7 +211,7 @@ static bool wd_async_tcp_progress_syscall_fallback(struct wd_async_tcp_sender* s
         }
 
         const enum wd_async_tcp_send_progress progress = wd_async_tcp_advance(msg->total_size, &msg->bytes_sent, result);
-        if (progress == WD_ASYNC_TCP_SEND_FAILED)
+        if (WD_UNLIKELY(progress == WD_ASYNC_TCP_SEND_FAILED))
         {
             sender->failed++;
             wd_async_tcp_record_transport_failure(sender, msg, result);
@@ -292,7 +292,7 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
         const void*    payload = msg->payload_size ? wd_buffer_const_data(msg->payload_owner) + msg->payload_offset : NULL;
         const unsigned iov_count =
             wd_tcp_frame_iov(msg->bytes, msg->inline_size, payload, msg->payload_size, msg->bytes_sent, msg->submit_iov);
-        if (iov_count == 0)
+        if (WD_UNLIKELY(iov_count == 0))
         {
             return false;
         }
@@ -307,7 +307,7 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
     {
         const uint8_t* send_data = msg->bytes + msg->bytes_sent;
         send_size                = msg->total_size - msg->bytes_sent;
-        if (send_size == 0)
+        if (WD_UNLIKELY(send_size == 0))
         {
             return false;
         }

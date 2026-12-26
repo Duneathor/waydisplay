@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import run
-from windows_video import measure
+from windows_video import measure, input_metrics
 from report import ctest_result, endpoint, event, summary
 from gpu_probe import probe_nvenc, probe_vaapi, vaapi_paths, vaapi_prime_codecs
 from run import CASES, execute, live_command, nvenc_cases, step_environment, vaapi_prime_cases
@@ -43,6 +43,21 @@ class RegressionTest(unittest.TestCase):
         for codec, seconds in [("h265", 10), ("av1", 25)]:
             with self.assertRaises(ValueError):
                 measure(log, codec, seconds)
+
+    def test_windows_input_correlation(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            viewer, server = Path(folder) / "viewer", Path(folder) / "server"
+            viewer.write_text("perf-input: sequence=7 offered_ns=10000000 queued=1\n"
+                              "perf-input: sequence=8 offered_ns=11000000 queued=1\n"
+                              "perf-video-frame: presented_ns=15000000 epoch=1 frame=3\n"
+                              "perf-video-frame: presented_ns=34000000 epoch=2 frame=3\n")
+            server.write_text("perf-video-input: epoch=2 frame=3 sequence=7\n")
+            metrics = input_metrics(viewer, server, "windows-video time_us=1\nwindows-video time_us=60000")
+            self.assertEqual(metrics["inputs_correlated"], 1)
+            self.assertEqual(metrics["inputs_without_correlation"], 1)
+            self.assertEqual(metrics["input_p95_ms"], 24)
 
     def test_telemetry(self):
         text = ("[2026-01-01 00:00:00.100] WayDisplay [stats]: tile-stream/interval: "

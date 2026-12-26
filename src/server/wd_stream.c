@@ -1770,7 +1770,7 @@ static void wd_stream_mark_summary_dirty_locked(struct wd_server* server, uint16
 
     if (!net->summary_dirty_tiles[tile_id])
     {
-        if (net->summary_dirty_count >= server->total_tiles)
+        if (WD_UNLIKELY(net->summary_dirty_count >= server->total_tiles))
         {
             return;
         }
@@ -2013,13 +2013,13 @@ static void wd_stream_finish_udp_tile_delivery(struct wd_udp_tile_delivery* deli
             .content_epoch          = net->content_epoch,
             .framebuffer_generation = server->framebuffer_generation,
         };
-        if (wd_stream_epoch_identity_equal(&delivery->epoch, &current))
+        if (WD_LIKELY(wd_stream_epoch_identity_equal(&delivery->epoch, &current)))
         {
             if (delivery->input_sequence != 0)
             {
                 wd_stream_note_input_delivery_locked(net, delivery->input_sequence, delivery->input_inject_ns, wd_now_ns(), !failed);
             }
-            if (failed)
+            if (WD_UNLIKELY(failed))
             {
                 for (uint16_t i = 0; i < delivery->covered_base_count; ++i)
                 {
@@ -2131,17 +2131,17 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
     const uint16_t packet_tiles_x     = wd_tiles_for_width_with_tile(server->display_width, tile_width);
     const uint16_t packet_tiles_y     = wd_tiles_for_height_with_tile(server->display_height, tile_height);
     const uint32_t packet_total_tiles = (uint32_t)packet_tiles_x * (uint32_t)packet_tiles_y;
-    if (tile_width == 0 || tile_height == 0 || packet_tiles_x == 0 || packet_tiles_y == 0 || tile_id >= packet_total_tiles ||
-        packet_total_tiles > UINT16_MAX)
+    if (WD_UNLIKELY(tile_width == 0 || tile_height == 0 || packet_tiles_x == 0 || packet_tiles_y == 0 || tile_id >= packet_total_tiles ||
+                    packet_total_tiles > UINT16_MAX))
     {
         return false;
     }
 
-    if (!net->client_connected || tile_payload_size == 0 || !tile_payload)
+    if (WD_UNLIKELY(!net->client_connected || tile_payload_size == 0 || !tile_payload))
     {
         return true;
     }
-    if (wd_buffer_size(tile_owner) < tile_payload_size)
+    if (WD_UNLIKELY(wd_buffer_size(tile_owner) < tile_payload_size))
     {
         return false;
     }
@@ -2186,7 +2186,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         delivery->input_sequence                 = input_sequence;
         delivery->input_inject_ns                = input_inject_ns;
         net->input_correlation_inflight_sequence = input_sequence;
-        if (server->performance_trace)
+        if (WD_UNLIKELY(server->performance_trace))
         {
             wd_log_status("perf-tile-input: sequence=%llu injected_ns=%llu enqueue_ns=%llu",
                           (unsigned long long)input_sequence, (unsigned long long)input_inject_ns, (unsigned long long)wd_now_ns());
@@ -2329,7 +2329,7 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
         }
     }
 
-    if (!result || result->all_packets_sent)
+    if (WD_LIKELY(!result || result->all_packets_sent))
     {
         net->stats.udp_tiles_sent++;
         if (compressed_payload)
@@ -2386,7 +2386,7 @@ static void wd_stream_note_queue_age_locked(uint64_t enqueued_ns, uint64_t* samp
 }
 
 static bool wd_dirty_queue_push_locked(struct wd_net_state* net, uint16_t tile_id, uint16_t total_tiles) {
-    if (!net || tile_id >= total_tiles || !net->dirty_queued)
+    if (WD_UNLIKELY(!net || tile_id >= total_tiles || !net->dirty_queued))
     {
         return false;
     }
@@ -2396,13 +2396,13 @@ static bool wd_dirty_queue_push_locked(struct wd_net_state* net, uint16_t tile_i
         return true;
     }
 
-    if (net->dirty_queue_count >= total_tiles)
+    if (WD_UNLIKELY(net->dirty_queue_count >= total_tiles))
     {
         return false;
     }
 
     /* Fresh content supersedes any queued repair for the same base tile. */
-    if (net->retransmit_queued && net->retransmit_queued[tile_id])
+    if (WD_UNLIKELY(net->retransmit_queued && net->retransmit_queued[tile_id]))
     {
         net->retransmit_queued[tile_id] = false;
         if (net->retransmit_queue_enqueued_ns)
@@ -2600,7 +2600,7 @@ static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server,
     if (net->dirty_epochs)
     {
         net->dirty_epochs[tile_id]++;
-        if (net->dirty_epochs[tile_id] == 0)
+        if (WD_UNLIKELY(net->dirty_epochs[tile_id] == 0))
         {
             net->dirty_epochs[tile_id] = 1;
         }
@@ -2616,8 +2616,8 @@ static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server,
 }
 
 static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* server, uint16_t tile_id, bool force_changed) {
-    if (!server || !server->frames.live.pixels || !server->frames.shadow.pixels || tile_id >= server->total_base_tiles ||
-        server->base_tiles_x == 0)
+    if (WD_UNLIKELY(!server || !server->frames.live.pixels || !server->frames.shadow.pixels || tile_id >= server->total_base_tiles ||
+                    server->base_tiles_x == 0))
     {
         return true;
     }
@@ -2749,7 +2749,7 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
         {
             analysis->changed_base_tile_count++;
             uint16_t protocol_tile_id = 0;
-            if (!wd_stream_protocol_tile_for_base_tile(server, base_tile_id, &protocol_tile_id))
+            if (WD_UNLIKELY(!wd_stream_protocol_tile_for_base_tile(server, base_tile_id, &protocol_tile_id)))
             {
                 return false;
             }
@@ -3466,7 +3466,7 @@ static bool wd_stream_job_collect_wire_tile_base_ids(const struct wd_parallel_en
         for (uint32_t bx = bx0; bx <= bx1; ++bx)
         {
             uint32_t base_id = by * (uint32_t)job->tiles_x + bx;
-            if (base_id >= job->total_tiles || *out_count >= max_count)
+            if (WD_UNLIKELY(base_id >= job->total_tiles || *out_count >= max_count))
             {
                 return false;
             }
@@ -3885,7 +3885,7 @@ static void* wd_stream_encoder_worker_main(void* data) {
             pthread_cond_wait(&pool->work_cond, &pool->lock);
         }
 
-        if (!pool->running)
+        if (WD_UNLIKELY(!pool->running))
         {
             pthread_mutex_unlock(&pool->lock);
             break;

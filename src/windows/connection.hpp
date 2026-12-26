@@ -4,7 +4,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include "tiles.hpp"
-#include "transport.hpp"
+#include "media.hpp"
 #include "video.hpp"
 #include "waydisplay/wd_video_offer.h"
 #include "waydisplay/wd_protocol_dispatch.h"
@@ -18,7 +18,11 @@ struct Connection {
     Surface surface;
     Socket control;
     Security security;
-    Socket input, selection, udp, video;
+    Socket input, selection, udp, video, audio;
+    Socket* channels[5]{&input, &control, &audio, &selection, &video};
+    Playback playback;
+    Clipboard clipboard;
+    std::vector<uint8_t> selectionStream, audioStream;
     wd_client_hello_payload hello{};
     VideoWorker decoder;
     std::vector<uint8_t> videoStream;
@@ -33,8 +37,7 @@ struct Connection {
     sockaddr_in server{};
     std::array<uint8_t, WD_IPV4_UDP_PAYLOAD_MAX> buffer{};
     std::vector<uint8_t> stream;
-    uint64_t nextRepair = 0;
-    uint64_t datagrams = 0;
+    uint64_t datagrams = 0, lastPacket = 0;
     uint8_t requested = WD_TILE_AUTO;
     bool receivedTile = false;
     bool tcpDirty = false;
@@ -50,6 +53,13 @@ struct Connection {
         stats.tile_content_epoch_presented = tilePresented;
         stats.video_content_epoch_presented = videoPresented;
         decoder.collect(stats);
+        stats.partial_tiles_timed_out = surface.timedOut;
+        surface.timedOut = 0;
+        if (logging && stats.input_present_samples)
+            std::printf("Input to presentation: samples=%llu mean_ms=%.3f\n",
+                (unsigned long long)stats.input_present_samples,
+                double(stats.input_present_sum_ns) / stats.input_present_samples / 1e6);
+        surface.updatePressure(stats);
         control.message(WD_MSG_CLIENT_STATS, stats);
         stats = {};
     }
@@ -87,7 +97,22 @@ struct Connection {
         hello.client_udp_port = settings.udp;
         auto offer = wd_client_video_offer_decide(settings.videoMode, WD_CLIENT_VIDEO_DECODER_SOFTWARE,
                                                   softwareCodecs(), settings.videoCodec);
-        hello.capabilities = offer.capabilities;
+        hello.capabilities = offer.capabilities | WD_CLIENT_CAP_COMPACT;
+        hello.requested_session_fps = settings.fps;
+        hello.link_cap_kib_per_second = settings.link;
+        clipboard.enabled = settings.clipboard;
+        if (settings.audio != AudioMode::None) {
+            if (playback.open()) {
+                hello.capabilities |= WD_CLIENT_CAP_AUDIO_STREAM;
+                if (settings.audio == AudioMode::On) hello.capabilities |= WD_CLIENT_CAP_FORCE_AUDIO;
+                hello.audio_codecs = WD_AUDIO_CODEC_OPUS;
+                hello.audio_transport = WD_AUDIO_TRANSPORT_TCP;
+                hello.audio_max_channels = WD_AUDIO_CHANNELS_MAX;
+                hello.audio_target_latency_ms = WD_AUDIO_TARGET_LATENCY_MS_DEFAULT;
+            } else std::fprintf(stderr, "Audio device unavailable: %s\n", SDL_GetError());
+        }
+        std::printf("Requested FPS=%u link_cap_kib_per_second=%u clipboard=%s\n",
+                    unsigned(settings.fps), unsigned(settings.link), clipboard.enabled ? "on" : "off");
         hello.video_mode = settings.videoMode;
         hello.video_codecs = offer.codecs;
         hello.video_transport = offer.transport;
@@ -103,6 +128,8 @@ struct Connection {
             if (GetTickCount64() >= deadline) throw std::runtime_error("Server negotiation timed out");
             pollNetwork(100);
         }
+        for (auto* socket : channels) if (socket->fd != INVALID_SOCKET) socket->activate();
+        if (clipboard.enabled) selection.frame(WD_MSG_CLIPBOARD_REQUEST, nullptr, 0);
     }
 
     // Each authenticated offer fixes a single peer endpoint and key domain.
@@ -246,6 +273,14 @@ struct Connection {
             selection.tcp(server);
             security.bindChannel(selection, WD_SECURITY_CHANNEL_SELECTION);
             security.hello(selection, WD_MSG_SELECTION_CHANNEL_HELLO, wd_selection_channel_hello_payload{c.session_id, c.connection_token});
+            if (c.capabilities & WD_SERVER_CAP_AUDIO_LIMITED)
+                std::puts("Audio disabled below 1 MB/s. Choose Audio On or --audio on to override.");
+            if (c.audio_codec) {
+                audio.tcp(server);
+                security.bindChannel(audio, WD_SECURITY_CHANNEL_AUDIO);
+                security.hello(audio, WD_MSG_AUDIO_CHANNEL_HELLO,
+                               wd_audio_channel_hello_payload{c.session_id, c.connection_token, c.audio_codec, c.audio_transport});
+            }
             if (c.video_codecs) {
                 video.tcp(server);
                 security.bindChannel(video, WD_SECURITY_CHANNEL_VIDEO);
@@ -295,7 +330,10 @@ struct Connection {
             case WD_MSG_TCP_TILE:
                 require(surface.config.tile_transport == WD_TILE_TCP && wd_tcp_tile_valid(data, h.payload_size),
                         "Unexpected or malformed TCP tile");
+                ++stats.udp_packets_rx;
+                stats.udp_bytes_rx += h.payload_size;
                 if (surface.packet(data, h.payload_size)) {
+                    ++stats.udp_tiles_completed;
                     tcpDirty = receivedTile = true;
                     paintedEpoch = surface.config.content_epoch;
                 }
@@ -364,8 +402,9 @@ struct Connection {
     }
 
     void serviceVideo(bool readable) {
-        video.service();
-        while (int n = video.read(buffer.data(), int(buffer.size()), readable)) {
+        for (int pass = 0; pass < 8; ++pass) {
+            int n = video.read(buffer.data(), int(buffer.size()), readable);
+            if (!n) break;
             receiveVideo(n);
             readable = false;
         }
@@ -385,23 +424,55 @@ struct Connection {
         std::fprintf(stderr, "Video recovery: requesting keyframe flags=%u\n", unsigned(feedback.flags));
     }
 
-    bool pollNetwork(int waitMs) {
-        fd_set read{};
-        FD_SET(control.fd, &read);
-        if (requested != WD_TILE_TCP && security.keys && !surface.config.session_id) FD_SET(udp.fd, &read);
-        if (surface.config.session_id) {
-            if (video.fd != INVALID_SOCKET) FD_SET(video.fd, &read);
-            FD_SET(selection.fd, &read);
-            FD_SET(input.fd, &read);
-            if (surface.config.tile_transport == WD_TILE_UDP) FD_SET(udp.fd, &read);
+    void receiveAux(Socket& socket, wd_protocol_channel channel, std::vector<uint8_t>& bytes, bool ready) {
+        for (int pass = 0; pass < 4; ++pass) {
+            int n = socket.read(buffer.data(), int(buffer.size()), ready);
+            if (!n) break;
+            ready = false;
+            bytes.insert(bytes.end(), buffer.begin(), buffer.begin() + n);
         }
+        size_t pos = 0;
+        const auto& c = surface.config;
+        while (bytes.size() - pos >= sizeof(wd_tcp_header)) {
+            auto h = decode<wd_tcp_header>(bytes.data() + pos);
+            require(h.magic == WD_TCP_MAGIC && h.protocol_version == WD_PROTOCOL_VERSION &&
+                    wd_protocol_message_allowed(h.message_type, channel, WD_PROTOCOL_PHASE_ESTABLISHED,
+                                                WD_PROTOCOL_SERVER_TO_CLIENT, h.payload_size), "Invalid auxiliary message");
+            if (bytes.size() - pos < sizeof(h) + h.payload_size) break;
+            const auto* data = bytes.data() + pos + sizeof(h);
+            if (channel == WD_PROTOCOL_CHANNEL_AUDIO) {
+                ++stats.audio_messages_rx;
+                if (h.message_type == WD_MSG_AUDIO_CONFIG)
+                    playback.configure(decode<wd_audio_config_payload>(data), h.payload_size, c);
+                else if (h.message_type == WD_MSG_AUDIO_PACKET)
+                    playback.packet(decode<wd_audio_packet_payload_header>(data), data + sizeof(wd_audio_packet_payload_header),
+                                    h.payload_size, stats);
+            } else if (h.message_type == WD_MSG_CLIPBOARD_SET)
+                clipboard.receive(data, h.payload_size, c);
+            pos += sizeof(h) + h.payload_size;
+        }
+        if (pos) bytes.erase(bytes.begin(), bytes.begin() + pos);
+    }
+
+    bool pollNetwork(int waitMs) {
+        fd_set read{}, write{};
+        for (auto* socket : channels) {
+            if (socket->fd == INVALID_SOCKET) continue;
+            FD_SET(socket->fd, &read);
+            if (socket->writable()) FD_SET(socket->fd, &write);
+        }
+        if (surface.config.session_id ? surface.config.tile_transport == WD_TILE_UDP :
+                requested != WD_TILE_TCP && security.keys) FD_SET(udp.fd, &read);
         timeval timeout{0, waitMs * 1000};
-        if (select(0, &read, nullptr, nullptr, &timeout) < 0) throw std::runtime_error("Socket wait failed");
+        if (select(0, &read, &write, nullptr, &timeout) < 0) throw std::runtime_error("Socket wait failed");
+        // Always run TLS housekeeping, even on a read-only wake. Input goes first.
+        for (auto* socket : channels) if (socket->fd != INVALID_SOCKET) socket->service();
         auto epoch = surface.config.config_epoch;
         auto content = surface.config.content_epoch;
-        control.service();
         bool ready = FD_ISSET(control.fd, &read);
-        while (int n = control.read(buffer.data(), int(buffer.size()), ready)) {
+        for (int pass = 0; pass < 8; ++pass) {
+            int n = control.read(buffer.data(), int(buffer.size()), ready);
+            if (!n) break;
             receiveControl(n);
             ready = false;
         }
@@ -413,38 +484,50 @@ struct Connection {
             rotate(paths[0].rx);
             rotate(paths[0].tx);
         }
-        // Maintain the required auxiliary connections, but never import remote clipboard data.
-        for (auto* socket : {&selection, &input}) {
-            socket->service();
-            bool readable = FD_ISSET(socket->fd, &read);
-            while (socket->read(buffer.data(), int(buffer.size()), readable)) readable = false;
-        }
+        if (audio.fd != INVALID_SOCKET)
+            receiveAux(audio, WD_PROTOCOL_CHANNEL_AUDIO, audioStream, FD_ISSET(audio.fd, &read));
+        receiveAux(selection, WD_PROTOCOL_CHANNEL_SELECTION, selectionStream, FD_ISSET(selection.fd, &read));
+        require(!input.read(buffer.data(), int(buffer.size()), FD_ISSET(input.fd, &read)), "Unexpected input response");
         bool dirty = epoch != surface.config.config_epoch;
         if (surface.config.tile_transport == WD_TILE_TCP) {
             dirty |= tcpDirty;
             tcpDirty = false;
         } else if (FD_ISSET(udp.fd, &read)) {
-            for (int i = 0; i < 256; ++i) {
+            const auto until = SDL_GetTicksNS() + 2 * WD_NSEC_PER_MSEC;
+            for (unsigned i = 0; i < WD_CLIENT_UDP_DRAIN_BATCH; ++i) {
+                if (i && !(i % 8) && SDL_GetTicksNS() >= until) break;
                 int n = recv(udp.fd, reinterpret_cast<char*>(buffer.data()), int(buffer.size()), 0);
                 if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) break;
                 if (n < 0) throw std::runtime_error("UDP receive failed");
                 ++datagrams;
                 if (security.keys) n = openPacket(paths[0], n, WD_SECURITY_UDP_TILE);
+                if (n <= 0) continue;
+                const auto stamp = SDL_GetTicksNS();
+                if (lastPacket) {
+                    ++stats.udp_interarrival_samples;
+                    if (stamp - lastPacket > stats.udp_interarrival_max_ns)
+                        stats.udp_interarrival_max_ns = stamp - lastPacket;
+                }
+                lastPacket = stamp;
+                ++stats.udp_packets_rx;
+                stats.udp_bytes_rx += n;
                 if (n && surface.packet(security.keys ? plain.data() : buffer.data(), n)) {
+                    ++stats.udp_tiles_completed;
                     dirty = receivedTile = true;
                     paintedEpoch = surface.config.content_epoch;
                 }
             }
         }
-        auto now = GetTickCount64();
         if (video.fd != INVALID_SOCKET) {
             if (surface.config.content_epoch != content) decoder.reset();
             serviceVideo(FD_ISSET(video.fd, &read));
         }
-        if (surface.config.tile_transport == WD_TILE_UDP && !surface.videoOwner && now >= nextRepair) {
-            nextRepair = now + std::max<unsigned>(100, surface.config.retransmit_request_interval_ms);
+        if (surface.config.tile_transport == WD_TILE_UDP && !surface.videoOwner) {
             auto data = surface.repairs();
-            if (!data.empty()) control.frame(WD_MSG_TILE_REPAIR_REQUEST, data.data(), uint32_t(data.size()));
+            if (!data.empty()) {
+                stats.retx_requests_tx += decode<wd_tile_repair_request_payload_header>(data.data()).request_count;
+                control.frame(WD_MSG_TILE_REPAIR_REQUEST, data.data(), uint32_t(data.size()));
+            }
         }
         return dirty;
     }

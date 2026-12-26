@@ -40,7 +40,7 @@ The viewer advertises compact encoding with `WD_CLIENT_CAP_COMPACT`. Each summar
 
 The compressed form stores all tile ID differences first, followed by all generations in the same order. Differences start from zero and wrap modulo 65,536. Integers use little-endian byte order. Each batch decodes independently.
 
-A full sweep that exceeds the control budget or batch limit travels as consecutive delta messages. The server clears a completed entry only if its generation still matches. See the [compression measurements](generation-compression.md).
+A full sweep that exceeds the control budget or batch limit travels as consecutive delta messages. The server clears a completed entry only if its generation still matches.
 
 ## Automatic video codec selection
 
