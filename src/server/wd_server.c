@@ -1,4 +1,3 @@
-#include "waydisplay/wd_file.h"
 #include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_eventfd.h"
@@ -1679,11 +1678,6 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
 
     const char* trace = getenv("WAYDISPLAY_PERF_TRACE");
     server->performance_trace = trace && strcmp(trace, "1") == 0;
-    if (config->file_path && !(server->file_transfer = wd_file_open(config->file_path, config->file_send)))
-    {
-        WD_LOG_ERROR("Cannot open transfer file %s", config->file_path);
-        return false;
-    }
     server->startup_command    = config->app_command;
     server->output_scale       = config->output_scale;
     server->output_refresh_mhz = (uint32_t)WD_SERVER_IDLE_REFRESH_HZ * 1000u;
@@ -1856,7 +1850,6 @@ static void wd_server_destroy(struct wd_server* server) {
     wd_xdg_toplevel_icon_destroy(server);
     wd_xdg_decoration_destroy(server);
     wd_net_destroy(server);
-    wd_file_close(server->file_transfer);
 
     /* Release the remaining capture DMA-BUF descriptors before destroying
      * the output and its allocator. The stream workers have released theirs. */

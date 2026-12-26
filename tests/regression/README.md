@@ -190,6 +190,6 @@ sets the session budget. Loopback does not simulate a physical MTU, packet loss
 or a long RTT. Use [live measurements](../../docs/security/performance-live.md)
 and [hardware checks](../../docs/hardware-acceptance.md) for those environments.
 
-## Protocol v5 checks
+## Protocol v6 checks
 
-The normal CTest step includes `waydisplay.wan_300ms_loss_reorder` (deterministic virtual time), `waydisplay.file_resume`, compact generation framing and the low-bandwidth audio policy. The `generation` step records bytes and CPU time for raw, direct Zstd and v5 batches. See the [trade study](../../docs/generation-compression.md).
+The normal CTest step includes `waydisplay.wan_300ms_loss_reorder` (deterministic virtual time), compact generation framing and the low-bandwidth audio policy. The `generation` step records bytes and CPU time for raw, direct Zstd and v6 batches. See the [trade study](../../docs/generation-compression.md).

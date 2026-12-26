@@ -12,19 +12,19 @@
 extern "C" {
 #endif
 
-#define WD_PROTOCOL_VERSION 5u
+#define WD_PROTOCOL_VERSION 6u
 
 #if defined(_MSC_VER) && defined(_M_X64)
 /* MSVC x64 is little endian and does not define the GNU byte-order macros. */
 #elif !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "WayDisplay protocol version 5 requires a little-endian host"
+#error "WayDisplay protocol version 6 requires a little-endian host"
 #endif
 
 /*
- * Protocol version 5 requires little-endian peers.
+ * Protocol version 6 requires little-endian peers.
  * Fixed-width packed C structures are the wire ABI. One-byte packing,
  * the asserted structure sizes below, and little-endian field order are part
- * of the protocol-v5 contract.
+ * of the protocol-v6 contract.
  */
 #define WD_TCP_MAGIC                    0x54434457u
 #define WD_TCP_HEADER_WIRE_SIZE         12u
@@ -32,7 +32,7 @@ extern "C" {
 #define WD_UDP_TILE_ID_MTU_PROBE        0xffffu
 #define WD_UDP_TILE_ID_THROUGHPUT_PROBE 0xfffeu
 
-/* Security profile v1 wraps, but does not change, application protocol v3.
+/* Security profile v1 wraps, but does not change, application protocol v6.
  * These constants are fixed wire/profile values, not policy knobs. All
  * multi-byte security fields are encoded explicitly in little-endian order.
  * The byte-array layouts document offsets without alignment assumptions or
@@ -209,7 +209,6 @@ enum wd_message_type {
     WD_MSG_CLIPBOARD_PASTE         = 30,
     WD_MSG_PRIMARY_PASTE           = 31,
     WD_MSG_TCP_TILE                = 32,
-    WD_MSG_FILE                    = 33,
 };
 
 enum wd_protocol_error_code {
@@ -422,7 +421,7 @@ struct wd_client_hello_payload {
     uint8_t  audio_reserved;
     uint16_t audio_target_latency_ms;
 
-    /* Protocol v3. Hardware is a subset of the effective offer. CPU count is
+    /* Hardware is a subset of the effective offer. CPU count is
      * rounded down to 1, 2, 4 or 8 (8+), or zero if unknown or unused. */
     uint8_t video_hw_codecs;
     uint8_t video_decode_cpus;
@@ -634,7 +633,7 @@ struct wd_client_stats_payload {
     uint32_t audio_video_sync_hold_current_ms;
     uint32_t audio_video_sync_hold_max_ms;
 
-    /* Protocol v3 performance telemetry. These are interval deltas except the
+    /* Performance telemetry. These are interval deltas except the
      * depth/max fields, which describe the reporting interval. */
     uint64_t video_gpu_frames_presented;
     uint64_t video_gpu_present_failures;
@@ -795,7 +794,7 @@ enum wd_tile_size {
     WD_TILE_16x16  = 3,
 };
 
-/* Protocol v3 uses one canonical base header for every tile fragment.
+/* The protocol uses one canonical base header for every tile fragment.
  * tile_payload_size is the total compressed or uncompressed tile payload.
  * The optional input sequence extension is legal only on packet zero. */
 struct wd_udp_tile_packet_header {
@@ -1092,16 +1091,6 @@ struct wd_throughput_probe_result_payload {
 #define WD_SELECTION_MIME_TEXT_PLAIN 2u
 #define WD_SELECTION_MIME_PNG        3u
 #define WD_SELECTION_MAX_TEXT_BYTES  (1024u * 1024u)
-
-#define WD_FILE_CHUNK     32768u
-#define WD_FILE_MAX_BYTES (1024ull * 1024 * 1024)
-enum wd_file_operation { WD_FILE_QUERY = 1, WD_FILE_OFFER, WD_FILE_READ, WD_FILE_DATA, WD_FILE_DONE, WD_FILE_CANCEL };
-struct wd_file_header {
-    uint8_t  session_id;
-    uint64_t connection_token;
-    uint8_t  operation;
-    uint64_t total, offset, checksum;
-};
 
 struct wd_selection_payload_header {
     uint8_t  session_id;

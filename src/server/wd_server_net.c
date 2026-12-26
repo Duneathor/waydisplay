@@ -1,5 +1,4 @@
 #define _GNU_SOURCE
-#include "waydisplay/wd_file.h"
 #include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_generation.h"
 
@@ -2198,7 +2197,7 @@ static struct wd_negotiated_media wd_server_select_media(struct wd_server* serve
     const bool limited = wd_audio_limit_for_rate(effective_rate, (hello.capabilities & WD_CLIENT_CAP_AUDIO_STREAM) != 0,
                                                  (hello.capabilities & WD_CLIENT_CAP_FORCE_AUDIO) != 0);
     if (limited)
-        wd_log_status("Audio disabled at %llu B/s (below 1 MB/s). Client can use --force-audio.", (unsigned long long)effective_rate);
+        wd_log_status("Audio disabled at %llu B/s (below 1 MB/s). Client can use --audio on.", (unsigned long long)effective_rate);
     const bool client_audio_capable = !limited && (hello.capabilities & WD_CLIENT_CAP_AUDIO_STREAM) != 0 &&
                                       (hello.audio_codecs & WD_AUDIO_CODEC_OPUS) != 0 && hello.audio_transport == WD_AUDIO_TRANSPORT_TCP &&
                                       hello.audio_max_channels >= 1 && net->audio_stream && wd_audio_stream_prepare(net->audio_stream);
@@ -2442,22 +2441,6 @@ static void wd_server_retire_session_locked(struct wd_server* server) {
 static void wd_server_dispatch_selection(struct wd_server* server, const struct wd_server_config_payload* cfg,
                                          const struct wd_tcp_message* selection_message) {
     struct wd_net_state* net = &server->net;
-    if (selection_message->message_type == WD_MSG_FILE)
-    {
-        uint8_t  response[sizeof(struct wd_file_header) + WD_FILE_CHUNK];
-        uint32_t n = wd_file_step(server->file_transfer, cfg->session_id, cfg->connection_token, selection_message->payload,
-                                  selection_message->payload_size, response);
-        if (n)
-        {
-            pthread_mutex_lock(&net->lock);
-            bool ok = net->selection_tx && wd_net_selection_ready(net) &&
-                      wd_async_tcp_send_message(net->selection_tx, net->selection_tcp_fd, WD_MSG_FILE, response, n);
-            pthread_mutex_unlock(&net->lock);
-            if (!ok)
-                WD_LOG_WARN("File transfer paused. Reconnect to resume.");
-        }
-        return;
-    }
     if ((selection_message->message_type == WD_MSG_CLIPBOARD_SET || selection_message->message_type == WD_MSG_PRIMARY_SET) &&
         selection_message->payload_size >= sizeof(struct wd_selection_payload_header))
     {

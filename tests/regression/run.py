@@ -24,7 +24,7 @@ OUT = Path("/results")
 # Each case gets a separate server, viewer, credential directory and manifest.
 CASES = {
     "tiles": ["--plaintext"],
-    "capped": ["--plaintext", "--link-cap-kib-per-sec", "512"],
+    "capped": ["--plaintext", "--link", "512"],
     "input": ["--lite", "--interactive", "--reconnect", "--scenario", "input"],
     "full": ["--full"],
     "fallback": ["--full"],
@@ -118,7 +118,7 @@ def collect(step, require_uring=False):
     elif name == "generation":
         with (OUT / step["log"]).open() as results:
             rows = list(csv.DictReader(results))
-        if len(rows) != 16 or any(int(row["v5_bytes"]) > int(row["raw_bytes"]) for row in rows):
+        if len(rows) != 16 or any(int(row["v6_bytes"]) > int(row["raw_bytes"]) for row in rows):
             raise ValueError("Invalid generation compression benchmark")
         step["generation"] = [{key: value(val) for key, val in row.items()} for row in rows]
     elif name in ("private-bus", "taskbar"):

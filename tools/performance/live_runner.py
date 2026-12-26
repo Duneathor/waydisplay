@@ -13,6 +13,8 @@ import re
 import shlex
 import signal
 import secrets
+import select
+import termios
 import statistics
 import tempfile
 import subprocess
@@ -39,15 +41,28 @@ def file_hash(path):
 
 
 class Endpoint:
-    def __init__(self, argv, log, *, env=None, own_group=False, password=None):
+    def __init__(self, argv, log, *, env=None, own_group=False, password=None, confirm=False):
         self.log = log
         self.own_group = own_group
+        self._tty = None
+        self._password = password
+        self._prompts = [b"New password: ", b"Confirm password: "] if confirm else [b"WayDisplay password: "]
+        self._prompt = b""
         with log.open("wb") as output:
-            self.process = subprocess.Popen(argv, stdin=subprocess.PIPE if password else subprocess.DEVNULL, stdout=output,
-                                            stderr=subprocess.STDOUT, env=env, start_new_session=own_group)
-        if password:
-            with self.process.stdin as pipe:
-                pipe.write(password)
+            if password is None:
+                self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
+                                                stderr=subprocess.STDOUT, env=env, start_new_session=own_group)
+            else:
+                # Both the provisioning tool and viewer require a controlling terminal.
+                master, slave = os.openpty()
+                try:
+                    self.process = subprocess.Popen(["setsid", "--ctty", *argv], stdin=slave,
+                                                    stdout=output, stderr=subprocess.STDOUT, env=env)
+                    self._tty = master
+                finally:
+                    os.close(slave)
+                    if self._tty is None:
+                        os.close(master)
         self.offset = 0
         self.pending = b""
         self.workload_pid = None
@@ -69,10 +84,33 @@ class Endpoint:
         details = "\n".join(line if len(line) <= 240 else line[:237] + "..." for line in tail)
         return RunFailure(f"{message}. See {self.log}" + (f"\n{details}" if details else ""))
 
+    def _answer_prompt(self):
+        if not select.select([self._tty], [], [], 0)[0]:
+            return
+        expected = self._prompts[0]
+        chunk = os.read(self._tty, 128)
+        # A completed prompt emits a newline, possibly translated to CRLF.
+        self._prompt = (self._prompt + chunk).lstrip(b"\r\n")
+        if not chunk or not expected.startswith(self._prompt):
+            raise RunFailure("unexpected password prompt")
+        if self._prompt != expected:
+            return
+        if termios.tcgetattr(self._tty)[3] & (termios.ECHO | termios.ECHONL):
+            raise RunFailure("password prompt has terminal echo enabled")
+        line = self._password + b"\n"
+        if os.write(self._tty, line) != len(line):
+            raise RunFailure("incomplete password input")
+        self._prompt = b""
+        self._prompts.pop(0)
+        if not self._prompts:
+            self._password = None
+
     def check(self):
         code = self.process.poll()
         if code is not None:
             raise self.failure(f"{self.log.stem} exited with status {code}")
+        if self._password is not None:
+            self._answer_prompt()
         if self.workload_pid is not None:
             try:
                 process_stats(self.workload_pid)
@@ -80,6 +118,15 @@ class Endpoint:
                 raise self.failure("compositor workload exited") from None
 
     def stop(self, timeout=5):
+        try:
+            self._stop_process(timeout)
+        finally:
+            self._password = None
+            if self._tty is not None:
+                os.close(self._tty)
+                self._tty = None
+
+    def _stop_process(self, timeout):
         if self.process.poll() is not None:
             return
         self.process.terminate()
@@ -405,6 +452,24 @@ def compare_results(current, baseline):
     return rows
 
 
+def provision_password(tool, env, password, log):
+    endpoint = Endpoint([tool, "set-password"], log, env=env, password=password, confirm=True)
+    try:
+        def completed():
+            code = endpoint.process.poll()
+            if code is None:
+                if endpoint._password is not None:
+                    endpoint._answer_prompt()
+                return False
+            if code != 0 or endpoint._password is not None:
+                raise endpoint.failure("password setup failed or skipped confirmation")
+            return True
+
+        wait_until(completed, 30, "password setup")
+    finally:
+        endpoint.stop()
+
+
 def run_profile(args, spec, profile, directory, run):
     with tempfile.TemporaryDirectory(prefix="waydisplay-") as config:
         env = os.environ.copy()
@@ -417,7 +482,7 @@ def run_profile(args, spec, profile, directory, run):
                 subprocess.run([tool, "init"], env=env, check=True, stdout=subprocess.DEVNULL)
                 pin = subprocess.check_output([tool, "fingerprint"], env=env, text=True).strip()
                 subprocess.run([tool, "trust", f"127.0.0.1:{args.tcp_port}", pin], env=env, check=True)
-            subprocess.run([tool, "set-password", "--password-fd", "0"], env=env, input=password, check=True)
+            provision_password(tool, env, password, Path(config) / "provision.log")
         measure_session(args, spec, profile, directory, run, env, password)
 
 
@@ -628,7 +693,7 @@ def options():
     parser.add_argument("--udp-port", type=int, help="Pin the local client UDP port (default: let the viewer choose)")
     parser.add_argument("--tile-transport", choices=("auto", "udp", "tcp"), help="Request and verify a tile transport")
     parser.add_argument("--measure-loopback", action="store_true", help="Count all loopback TX bytes in an isolated network namespace")
-    parser.add_argument("--link-cap-kib-per-sec", type=int, help="Client link budget in KiB/s")
+    parser.add_argument("--link", dest="link_cap_kib_per_sec", type=int, help="Client link budget in KiB/s")
     parser.add_argument("--display-size", default="1280x720")
     parser.add_argument("--session-fps", type=int, default=60)
     parser.add_argument("--video-mode", choices=("off", "auto", "force"), default="off")
@@ -717,7 +782,7 @@ def profiles(args):
                   "--display-size", args.display_size, "--session-fps", str(args.session_fps),
                   "--video-mode", args.video_mode, "--video-codec", args.video_codec]
         if args.link_cap_kib_per_sec is not None:
-            client.extend(("--link-cap-kib-per-sec", str(args.link_cap_kib_per_sec)))
+            client.extend(("--link", str(args.link_cap_kib_per_sec)))
         if args.compositor_renderer:
             server.extend(("--compositor-renderer", args.compositor_renderer))
         if args.diagnostics != "off" and args.video_mode == "off":
@@ -734,15 +799,12 @@ def profiles(args):
             server.extend(("--video-encoder", "software"))
         if args.software_video:
             client.extend(("--video-decoder", "software"))
-        if not args.audio:
-            client.append("--no-audio")
+        client.extend(("--audio", "on" if args.audio else "none"))
         if args.tile_transport:
             client.extend(("--tile-transport", args.tile_transport))
         policy = "off" if profile == "plaintext" else profile
         server.extend(("--security", policy))
         client.extend(("--security", policy))
-        if profile != "plaintext" and args.provision_security:
-            client.extend(("--password-fd", "0"))
         cache = build / "CMakeCache.txt"
         options = {}
         if cache.is_file():

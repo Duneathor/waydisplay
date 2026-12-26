@@ -4,7 +4,7 @@ Extract the whole package to one folder. Keep all four DLLs beside
 `waydisplay-client.exe`. Double-click the executable to open the connection
 dialog. The server runs on Linux.
 
-1. Enter the IPv4 address of a protocol v4 server. **TCP port** and
+1. Enter the IPv4 address of a protocol v6 server. **TCP port** and
    **Local UDP port** both default to **5000**. TCP names the server
    listener. UDP names the receive port on this computer. The viewer
    learns the server's UDP source port during setup.

@@ -27,7 +27,7 @@ void require(bool condition, const char* message) {
 }
 
 void test_protocol_version_and_header_sizes() {
-    require(WD_PROTOCOL_VERSION == 5, "protocol v5 should expose the current wire ABI");
+    require(WD_PROTOCOL_VERSION == 6, "protocol v6 should expose the current wire ABI");
     require(WD_UDP_TILE_HEADER_MIN_SIZE == 36, "canonical tile header size");
     require(WD_UDP_TILE_HEADER_MAX_SIZE == 44, "correlated tile header size");
 }
@@ -49,7 +49,7 @@ void test_old_protocol_is_rejected(uint16_t version) {
     uint8_t* payload      = nullptr;
     uint32_t payload_size = 0;
     require(!wd_recv_tcp_message(sockets[1], &type, &payload, &payload_size),
-            "protocol v5 must reject an older frame before reading its body");
+            "protocol v6 must reject an older frame before reading its body");
     require(payload == nullptr && payload_size == 0, "version rejection must leave receive outputs empty");
 
     close(sockets[0]);
@@ -59,11 +59,11 @@ void test_old_protocol_is_rejected(uint16_t version) {
 template <typename T> void require_fixed_wire_layout(uint16_t message_type, const T& source, const char* message) {
     uint32_t wire_size = 0;
     require(wd_protocol_payload_wire_size(message_type, &source, sizeof(source), &wire_size), message);
-    require(wire_size == sizeof(source), "fixed wire size should match the packed protocol-v5 structure");
+    require(wire_size == sizeof(source), "fixed wire size should match the packed protocol-v6 structure");
     require(wd_protocol_payload_validate(message_type, &source, sizeof(source)), message);
 }
 
-void test_protocol_v3_native_wire_layout() {
+void test_native_wire_layout() {
     wd_tcp_header header{};
     header.magic            = WD_TCP_MAGIC;
     header.protocol_version = WD_PROTOCOL_VERSION;
@@ -71,7 +71,7 @@ void test_protocol_v3_native_wire_layout() {
     header.payload_size     = 0x12345678u;
     uint8_t wire_header[WD_TCP_HEADER_WIRE_SIZE]{};
     require(wd_tcp_header_encode(wire_header, &header), "TCP header should encode");
-    const uint8_t expected_header[WD_TCP_HEADER_WIRE_SIZE] = {0x57, 0x44, 0x43, 0x54, 0x05, 0x00, 0x02, 0x00, 0x78, 0x56, 0x34, 0x12};
+    const uint8_t expected_header[WD_TCP_HEADER_WIRE_SIZE] = {0x57, 0x44, 0x43, 0x54, 0x06, 0x00, 0x02, 0x00, 0x78, 0x56, 0x34, 0x12};
     require(std::memcmp(wire_header, expected_header, sizeof(expected_header)) == 0,
             "TCP header should use the documented little-endian layout");
     wd_tcp_header decoded_header{};
@@ -85,7 +85,7 @@ void test_protocol_v3_native_wire_layout() {
     input_hello.connection_token                            = 0x0102030405060708ull;
     const uint8_t expected_input_hello[sizeof(input_hello)] = {0x7a, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
     require(std::memcmp(&input_hello, expected_input_hello, sizeof(input_hello)) == 0,
-            "packed input-channel hello should match the protocol-v5 golden bytes");
+            "packed input-channel hello should match the protocol-v6 golden bytes");
 
     wd_config_applied_payload applied{};
     applied.session_id                              = 0x11u;
@@ -94,7 +94,7 @@ void test_protocol_v3_native_wire_layout() {
     const uint8_t expected_applied[sizeof(applied)] = {0x11, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
                                                        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
     require(std::memcmp(&applied, expected_applied, sizeof(applied)) == 0,
-            "packed config-applied payload should match the protocol-v5 golden bytes");
+            "packed config-applied payload should match the protocol-v6 golden bytes");
 
     static_assert(sizeof(wd_client_hello_payload) == 47);
     static_assert(offsetof(wd_client_hello_payload, video_hw_codecs) == 44);
@@ -190,7 +190,6 @@ void test_typed_protocol_dispatch() {
         WD_MSG_CLIPBOARD_PASTE,
         WD_MSG_PRIMARY_PASTE,
         WD_MSG_TCP_TILE,
-        WD_MSG_FILE,
     };
     for (const uint16_t message_type : message_types)
     {
@@ -459,8 +458,8 @@ void test_fragment_layout_is_canonical() {
 }
 
 void test_protocol_zero_strict_payload_helpers() {
-    require(sizeof(wd_server_config_payload) == 102, "protocol-v5 server config should include media and audio negotiation");
-    require(sizeof(wd_config_applied_payload) == 17, "protocol-v5 config ACK should include config epoch");
+    require(sizeof(wd_server_config_payload) == 102, "protocol-v6 server config should include media and audio negotiation");
+    require(sizeof(wd_config_applied_payload) == 17, "protocol-v6 config ACK should include config epoch");
     require(wd_fixed_payload_size_is_valid(17, sizeof(wd_config_applied_payload)), "fixed payload helper should accept exact size");
     require(!wd_fixed_payload_size_is_valid(18, sizeof(wd_config_applied_payload)), "fixed payload helper should reject trailing bytes");
     wd_config_applied_payload applied{4, 5, 6};
@@ -835,11 +834,9 @@ int main() {
     require(!wd_generation_unpack(decoded.data(), body.data(), size, entries.size() + 1), "reject oversized batch");
     require(wd_generation_pack(body.data(), entries.data(), 1) == 10 && !memcmp(entries.data(), body.data(), 10), "one repair stays raw");
     test_protocol_version_and_header_sizes();
-    test_protocol_v3_native_wire_layout();
-    test_old_protocol_is_rejected(1);
-    test_old_protocol_is_rejected(2);
-    test_old_protocol_is_rejected(3);
-    test_old_protocol_is_rejected(4);
+    test_native_wire_layout();
+    for (uint16_t version = 1; version < WD_PROTOCOL_VERSION; ++version)
+        test_old_protocol_is_rejected(version);
     test_typed_protocol_dispatch();
     test_media_clock_helpers();
     test_tile_size_round_trip();

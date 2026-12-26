@@ -1133,7 +1133,6 @@ struct wd_server {
     struct wd_gpu_capture gpu_capture;
 
     const char*               socket_name;
-    struct wd_file*           file_transfer;
     const char*               startup_command;
     struct wd_session_bus     session_bus;
     bool                      use_host_bus;

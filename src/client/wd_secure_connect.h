@@ -17,9 +17,6 @@ typedef int (*wd_secure_password_fn)(void* context, unsigned char* password, siz
 int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_runtime* runtime,
                             struct wd_security_session_registry* registry, const struct wd_endpoint* peer, wd_secure_password_fn password,
                             void* context);
-/* Optional explicit descriptor provider: exact bytes to EOF, borrowed fd,
- * rejects terminals. May block; use only during startup. */
-int           wd_secure_password_fd(void* context, unsigned char* password, size_t capacity, size_t* length);
 struct pollfd wd_secure_connect_pollfd(const struct wd_secure_connect* attempt);
 uint64_t      wd_secure_connect_deadline(const struct wd_secure_connect* attempt);
 /* 0 wait, 2 progress (service again before sleeping), 1 committed, negative

@@ -4,6 +4,7 @@
 
 #include <openssl/ssl.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define WD_SECURITY_PIN_PREFIX     "mldsa65-sha384:"
 #define WD_SECURITY_PIN_TEXT_BYTES (sizeof(WD_SECURITY_PIN_PREFIX) - 1u + 2u * WD_SECURITY_SHA384_BYTES + 1u)
@@ -25,6 +26,9 @@ int wd_security_identity_init(int root);
 int wd_security_identity_load(int root, EVP_PKEY** key, X509** cert);
 int wd_security_identity_renew(int root);
 int wd_security_trust_load(int root, const char* endpoint, struct wd_security_pin* pin);
+/* List validated endpoints only, one per line. Removal is local to one endpoint. */
+int wd_security_trust_list(int root, FILE* output);
+int wd_security_trust_remove(int root, const char* endpoint);
 int wd_security_trust_add(int root, const char* endpoint, const struct wd_security_pin* pin);
 /* Explicit compare-and-replace only, serialized against other writers. */
 int wd_security_trust_replace(int root, const char* endpoint, const struct wd_security_pin* old_pin, const struct wd_security_pin* new_pin);

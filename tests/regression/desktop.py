@@ -107,12 +107,7 @@ def private_bus():
 
 def taskbar():
     log, events = Path("server.log"), Path("events")
-    source, target = Path("source.bin").absolute(), Path("target.bin").absolute()
-    source.write_bytes(bytes(range(256)) * 805)
-    partial = target.with_suffix(".bin.waydisplay-part")
-    partial.touch(mode=0o600)
-    partial.write_bytes(source.read_bytes()[:47113])
-    client = ["waydisplay-client", "localhost", "5500", "--send-file", str(source), "--display-size", "800x600", "--no-audio",
+    client = ["waydisplay-client", "localhost", "5500", "--display-size", "800x600", "--audio", "none",
               "--tile-transport", "tcp", "--video-mode", "off", "-v"]
     def seen(token, count=1, file=events):
         wait_for(lambda: file.exists() and file.read_text(errors="replace").count(token) >= count, token)
@@ -142,17 +137,13 @@ def taskbar():
         if [int(x[3:]) for x in events.read_text().splitlines() if x.startswith("key")] != keys:
             raise RuntimeError("keyboard focus went to the wrong application")
 
-    command = server(5500, "exec desktop-window") + ["--receive-file", str(target), "--keyboard-layout", "us,de"]
+    command = server(5500, "exec desktop-window") + ["--keyboard-layout", "us,de"]
     with running(log, command, TEST_XWAYLAND="1") as srv:
         seen("app0 ")
         with running(Path("client.log"), client, SDL_VIDEO_DRIVER="x11"):
             win = xdo("search", "--sync", "--onlyvisible", "--name", "WayDisplay Client").splitlines()[0]
             xdo("windowfocus", win)
             seen("client connected;", file=log)
-            seen("Receiving file from offset 47113", file=log)
-            wait_for(target.exists, "completed file")
-            if source.read_bytes() != target.read_bytes() or partial.exists():
-                raise RuntimeError("resumed file differed from original")
             check_key(0)
             menu(1)
             wait_for(lambda: sp.run(["desktop-window", "--overlay", win], timeout=3).returncode == 0, "statistics overlay")
@@ -220,7 +211,7 @@ def taskbar():
     if srv.returncode:
         raise RuntimeError("server failed during shutdown")
     return dict(windows=3, drivers=drivers, stats_toggle=True, composed_paste=True,
-                file_resume=True, png_clipboard=True, rendered_strip_checks=6, shared_private_bus=True, keyboard_targets=keys,
+                png_clipboard=True, rendered_strip_checks=6, shared_private_bus=True, keyboard_targets=keys,
                 minimize_restore=True, visibility_toggles=2, forward=2, reverse=1, menu_switch=True)
 
 

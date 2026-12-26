@@ -1,6 +1,6 @@
 # Testing WayDisplay
 
-Use the [build and test instructions](../BUILDING.md) to build the relevant tests. Run below from the repository folder.
+Follow the [build instructions](../BUILDING.md) to enable the tests you need. Run the commands in this guide from the repository root.
 
 ## Live checks
 
@@ -14,6 +14,22 @@ Use the [build and test instructions](../BUILDING.md) to build the relevant test
 On two hosts use the default ports with verbose logging. Confirm `tcp=` and `udp_sender=` both show port 5000 on the server, the viewer binds UDP 5000 and auto selects UDP. On one Linux host expect a free viewer port if the server already owns UDP 5000. Try the [independent port overrides](command-line.md#addresses-and-ports) and check the actual endpoints in the logs.
 
 On a TCP-only path confirm that auto displays changing pixels over TCP, TCP only skips UDP probes and UDP only fails to connect. Repeat with full security and verify the fingerprint and password are still required. In the [Windows viewer](../packaging/windows/README.md), use **Tile transport** and **Write log** to check the same choices. Windows supports tiles and CPU video decoding. Test **Force video** with each codec, then resize and check the log for resumed presentations. Audio and clipboard checks apply to Linux.
+
+### Check audio on a limited link
+
+Use a Linux server and viewer with working Opus, PipeWire capture and SDL playback. Connect with `-v --tile-transport tcp --link 512` to set a repeatable upper bound of 512 KiB/s. Reconnect for each case.
+
+| Viewer option | Expected result |
+| --- | --- |
+| `--audio auto` or omitted | Both peers report that audio was disabled below 1 MB/s. The viewer suggests `--audio on`. |
+| `--audio on` | The viewer reports `audio stream negotiation: enabled` and selects Opus. |
+| `--audio none` | The viewer reports `audio playback: requested=no` and opens no audio channel. |
+
+Hold **Ctrl+Alt** and right-click the viewer, then choose **Toggle stats**. Check that the overlay starts hidden and that toggling it leaves the connection active. This check requires `WAYDISPLAY_STATS_OVERLAY=ON`.
+
+### Check the clipboard
+
+Copy text and a PNG image between Linux applications in each direction. Confirm that the primary selection still transfers text. The [Arch regression suite](../tests/regression/README.md) exercises PNG clipboard transfers, composed text, statistics and window switching in a virtual desktop.
 
 ### Verify Windows resizing
 

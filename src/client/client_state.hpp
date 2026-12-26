@@ -1,5 +1,4 @@
 #pragma once
-#include "waydisplay/wd_file.h"
 #include "audio_playback.hpp"
 #include "client_session.h"
 #include "present_telemetry.hpp"
@@ -112,7 +111,6 @@ struct ClientSessionRuntime {
 
 struct ClientStreamConfig {
     wd_security_policy security_policy              = WD_SECURITY_POLICY_OFF;
-    int                security_password_fd         = -1;
     bool               performance_trace            = false;
     bool               client_udp_port_explicit     = false;
     uint8_t            tile_transport               = WD_TILE_AUTO;
@@ -127,8 +125,7 @@ struct ClientStreamConfig {
     uint8_t            video_decoder_mode           = WD_CLIENT_VIDEO_DECODER_AUTO;
     uint32_t           video_codec_mask             = WD_VIDEO_CODEC_MASK;
     bool               disable_vsync                = false;
-    bool               force_audio                  = false;
-    bool               disable_audio                = false;
+    ClientAudioMode    audio_mode                   = ClientAudioMode::Auto;
 };
 
 struct ClientStats {
@@ -495,7 +492,6 @@ struct ClientInputEventStamp {
 struct ClientState {
     ClientSessionRuntime session;
 
-    wd_file*    file_transfer = nullptr;
     std::string server_host;
     uint16_t    tcp_port        = 0;
     uint16_t    client_udp_port = 0;

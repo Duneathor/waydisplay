@@ -18,6 +18,7 @@
         }                                                                                                                                  \
     } while (0)
 
+using waydisplay::ClientAudioMode;
 using waydisplay::ClientCliOptions;
 using waydisplay::ClientCliParseResult;
 
@@ -42,7 +43,7 @@ static void test_defaults(void) {
     CHECK(options.video_codec_mask == WD_VIDEO_CODEC_MASK);
     CHECK(options.video_decoder_mode == WD_CLIENT_VIDEO_DECODER_AUTO);
     CHECK(options.desired_width == 0 && options.desired_height == 0);
-    CHECK(!options.disable_vsync && !options.disable_audio);
+    CHECK(!options.disable_vsync && options.audio_mode == ClientAudioMode::Auto);
     CHECK(!options.verbose);
     CHECK(parse({"client", "192.0.2.1", "5500"}, options, error) == ClientCliParseResult::Ok);
     CHECK(options.tcp_port == 5500 && options.client_udp_port == WD_CLIENT_DEFAULT_UDP_PORT && !options.client_udp_port_explicit);
@@ -75,13 +76,13 @@ static void test_av1_option(void) {
 static void test_retained_options(void) {
     ClientCliOptions options;
     std::string      error;
-    CHECK(parse({"client", "198.51.100.8", "5500", "6500", "--session-fps", "75", "--display-size", "1920x1080", "--link-cap-kib-per-sec",
-                 "8192", "--no-vsync", "--no-audio", "--video-mode", "force", "--video-codec", "auto", "--video-decoder", "software"},
+    CHECK(parse({"client", "198.51.100.8", "5500", "6500", "--session-fps", "75", "--display-size", "1920x1080", "--link", "8192",
+                 "--no-vsync", "--audio", "none", "--video-mode", "force", "--video-codec", "auto", "--video-decoder", "software"},
                 options, error) == ClientCliParseResult::Ok);
     CHECK(options.requested_session_fps == 75);
     CHECK(options.desired_width == 1920 && options.desired_height == 1080);
     CHECK(options.link_cap_kib_per_second == 8192);
-    CHECK(options.disable_vsync && options.disable_audio);
+    CHECK(options.disable_vsync && options.audio_mode == ClientAudioMode::Disabled);
     CHECK(options.video_mode == WD_VIDEO_MODE_FORCE);
     CHECK(options.video_codec_mask == WD_VIDEO_CODEC_MASK);
     CHECK(options.video_decoder_mode == WD_CLIENT_VIDEO_DECODER_SOFTWARE);
@@ -89,6 +90,11 @@ static void test_retained_options(void) {
 
 static void test_removed_options_are_rejected(void) {
     const char* removed[][2] = {
+        {"--stats", nullptr},
+        {"--no-audio", nullptr},
+        {"--force-audio", nullptr},
+        {"--link-cap-kib-per-sec", "512"},
+        {"--password-fd", "3"},
         {"--limited-rate-kib", "4096"},
         {"--wan", nullptr},
         {"--mode", "limited"},
@@ -118,6 +124,23 @@ static void test_removed_options_are_rejected(void) {
             CHECK(parse({"client", "127.0.0.1", "5000", "6000", option[0]}, options, error) == ClientCliParseResult::Error);
         }
     }
+}
+
+static void test_audio_and_link(void) {
+    ClientCliOptions options;
+    std::string      error;
+    CHECK(parse({"client", "::1", "--link", "512", "--audio", "on"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.link_cap_kib_per_second == 512 && options.audio_mode == ClientAudioMode::On);
+    CHECK(parse({"client", "::1", "--audio", "auto"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.audio_mode == ClientAudioMode::Auto);
+    CHECK(parse({"client", "::1", "--audio", "none"}, options, error) == ClientCliParseResult::Ok);
+    CHECK(options.audio_mode == ClientAudioMode::Disabled);
+    CHECK(parse({"client", "::1", "--audio", "on", "--audio", "none"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--audio"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--audio", "off"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--link"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--link", "0"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "::1", "--link", "4294967296"}, options, error) == ClientCliParseResult::Error);
 }
 
 static void test_video_modes(void) {
@@ -189,7 +212,7 @@ static void test_invalid_values(void) {
     CHECK(parse({"client", "127.0.0.1", "5000", "6000", "7000"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "bad"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "--nonsense"}, options, error) == ClientCliParseResult::Error);
-    CHECK(parse({"client", "127.0.0.1", "5000", "6000", "--link-cap-kib-per-sec", "+1"}, options, error) == ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "5000", "6000", "--link", "+1"}, options, error) == ClientCliParseResult::Error);
 }
 
 static void test_success_clears_prior_error(void) {
@@ -215,18 +238,13 @@ static void test_security_policy(void) {
     CHECK(options.security_policy == WD_SECURITY_POLICY_OFF);
 #if WD_SECURITY_BACKEND_BUILT
     CHECK(parse({"client", "127.0.0.1", "--security", "lite"}, options, error) == ClientCliParseResult::Ok);
-    CHECK(options.security_policy == WD_SECURITY_POLICY_LITE && options.security_password_fd == -1);
-    CHECK(parse({"client", "127.0.0.1", "--security", "lite", "--password-fd", "3"}, options, error) == ClientCliParseResult::Ok);
-    CHECK(options.security_password_fd == 3);
+    CHECK(options.security_policy == WD_SECURITY_POLICY_LITE);
+    CHECK(parse({"client", "127.0.0.1", "--security", "lite", "--password-fd", "3"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "--security", "full"}, options, error) == ClientCliParseResult::Ok);
     CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
     CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Ok);
     CHECK(options.security_policy == WD_SECURITY_POLICY_REQUIRED);
-    CHECK(options.security_password_fd == -1);
-    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3", "--security", "required"}, options, error) == ClientCliParseResult::Ok);
-    CHECK(options.security_password_fd == 3);
-    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3", "--password-fd", "4", "--security", "required"}, options, error) ==
-          ClientCliParseResult::Error);
+    CHECK(parse({"client", "127.0.0.1", "--security", "full", "--password-fd", "3"}, options, error) == ClientCliParseResult::Error);
 #else
     CHECK(parse({"client", "127.0.0.1", "--security", "lite"}, options, error) == ClientCliParseResult::Error);
     CHECK(error.find("built without") != std::string::npos);
@@ -235,28 +253,16 @@ static void test_security_policy(void) {
     CHECK(parse({"client", "127.0.0.1", "--security", "required"}, options, error) == ClientCliParseResult::Error);
     CHECK(error.find("built without") != std::string::npos);
 #endif
-    CHECK(parse({"client", "127.0.0.1", "--password-fd", "3"}, options, error) == ClientCliParseResult::Error);
-    CHECK(parse({"client", "127.0.0.1", "--password-fd", "-1", "--security", "required"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "--security", "required", "--security", "off"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "--security", "auto"}, options, error) == ClientCliParseResult::Error);
     CHECK(parse({"client", "127.0.0.1", "--security"}, options, error) == ClientCliParseResult::Error);
 }
 
 int main() {
-    ClientCliOptions v5;
-    std::string      err;
-    CHECK(parse({"client", "localhost", "--force-audio", "--receive-file", "resume.bin"}, v5, err) == ClientCliParseResult::Ok);
-    CHECK(v5.force_audio && v5.file_path && !v5.file_send);
-    CHECK(parse({"client", "::1", "--force-audio", "--no-audio"}, v5, err) == ClientCliParseResult::Error);
-    CHECK(parse({"client", "::1", "--send-file", "file", "--receive-file", "file"}, v5, err) == ClientCliParseResult::Error);
-#if WAYDISPLAY_STATS_OVERLAY
-    CHECK(parse({"client", "::1", "--stats"}, v5, err) == ClientCliParseResult::Ok && v5.show_stats);
-#else
-    CHECK(parse({"client", "::1", "--stats"}, v5, err) == ClientCliParseResult::Error);
-#endif
     test_defaults();
     test_av1_option();
     test_retained_options();
+    test_audio_and_link();
     test_video_modes();
     test_decode_modes();
     test_removed_options_are_rejected();

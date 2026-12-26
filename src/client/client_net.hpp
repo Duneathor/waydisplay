@@ -31,7 +31,6 @@ bool client_start_network_worker(ClientState& state);
 
 bool client_send_keyboard_key(ClientState& state, uint16_t evdev_key_code, bool pressed);
 bool client_send_pointer_event(ClientState& state, const wd_pointer_event_payload& event);
-bool client_file_step(ClientState& state, const void* data, uint32_t size);
 bool client_send_clipboard_png(ClientState& state, const char* data, size_t size);
 bool client_send_clipboard_text(ClientState& state, const char* text);
 bool client_send_primary_text(ClientState& state, const char* text);

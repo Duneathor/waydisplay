@@ -1,13 +1,11 @@
 #define _GNU_SOURCE
 #include "test_temp.h"
 #include "waydisplay/wd_security.h"
-#include "wd_password_input.h"
 #include "wd_security_credentials.h"
 #include "wd_security_storage.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <openssl/crypto.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -110,37 +108,18 @@ static void storage_tests(struct wd_security_backend* backend) {
     WD_TEST_CHECK(rmdir(path) == 0);
 }
 
-static void input_case(const unsigned char* bytes, size_t count, int valid) {
-    int fds[2];
-    WD_TEST_CHECK(pipe(fds) == 0);
-    WD_TEST_CHECK(write(fds[1], bytes, count) == (ssize_t)count);
-    close(fds[1]);
-    unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u];
-    size_t        length = 0;
-    WD_TEST_CHECK((wd_password_input(fds[0], out, &length) == 0) == valid);
-    if (valid)
-        WD_TEST_CHECK(length == count && !memcmp(out, bytes, count));
-    else
-    {
-        unsigned char zero[sizeof(out)] = {0};
-        WD_TEST_CHECK(length == 0 && !memcmp(out, zero, sizeof(out)));
-    }
-    OPENSSL_cleanse(out, sizeof(out));
-    close(fds[0]);
-}
-
 int main(void) {
     struct wd_security_backend* backend = NULL;
     WD_TEST_CHECK(wd_security_backend_create(&backend) == WD_SECURITY_BACKEND_OK);
     parser_tests(backend);
     storage_tests(backend);
-    input_case((const unsigned char*)"  line\n", 7, 1);
-    input_case((const unsigned char*)"", 0, 0);
-    input_case((const unsigned char*)"a\0b", 3, 0);
+    WD_TEST_CHECK(wd_security_password_valid((const unsigned char*)"  line ", 7));
+    WD_TEST_CHECK(!wd_security_password_valid((const unsigned char*)"", 0));
+    WD_TEST_CHECK(!wd_security_password_valid((const unsigned char*)"a\0b", 3));
     unsigned char large[WD_SECURITY_PASSWORD_MAX_BYTES + 1u];
     memset(large, 'x', sizeof(large));
-    input_case(large, sizeof(large) - 1, 1);
-    input_case(large, sizeof(large), 0);
+    WD_TEST_CHECK(wd_security_password_valid(large, sizeof(large) - 1));
+    WD_TEST_CHECK(!wd_security_password_valid(large, sizeof(large)));
     wd_security_backend_destroy(backend);
     return 0;
 }

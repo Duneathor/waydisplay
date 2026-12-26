@@ -10,7 +10,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <netinet/tcp.h>
-#include <openssl/crypto.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -47,37 +46,6 @@ void wd_secure_connect_destroy(struct wd_secure_connect* a) {
     if (a->result != 1)
         fail(a, -ECANCELED);
     free(a);
-}
-int wd_secure_password_fd(void* context, unsigned char* password, size_t capacity, size_t* length) {
-    if (!context || !password || !length || !capacity)
-        return -EINVAL;
-    *length = 0;
-    int fd  = *(const int*)context;
-    if (fd < 0 || isatty(fd))
-        return -EINVAL;
-    size_t n  = 0;
-    int    rc = 0;
-    for (;;)
-    {
-        unsigned char byte = 0;
-        ssize_t       got  = read(fd, &byte, 1);
-        if (got < 0)
-            rc = -errno;
-        else if (got && (n == capacity || !byte))
-            rc = -EINVAL;
-        else if (got)
-            password[n++] = byte;
-        OPENSSL_cleanse(&byte, sizeof(byte));
-        if (rc || !got)
-            break;
-    }
-    if (!rc && !wd_security_password_valid(password, n))
-        rc = -EINVAL;
-    if (rc)
-        OPENSSL_cleanse(password, capacity);
-    else
-        *length = n;
-    return rc;
 }
 int wd_secure_connect_start(struct wd_secure_connect** out, struct wd_security_runtime* runtime,
                             struct wd_security_session_registry* registry, const struct wd_endpoint* peer, wd_secure_password_fn password,

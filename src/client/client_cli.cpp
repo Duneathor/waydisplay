@@ -3,7 +3,6 @@
 #include "waydisplay/wd_config.h"
 #include "waydisplay/wd_protocol.h"
 
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -248,6 +247,7 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
      * Options can follow the address or an explicitly provided port. */
     unsigned positionals       = 0;
     bool     security_explicit = false;
+    bool     audio_explicit    = false;
     for (int i = 1; i < argc; ++i)
     {
         const char* argument = argv[i];
@@ -285,21 +285,6 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
             }
             security_explicit = true;
         }
-        else if (std::strcmp(argument, "--password-fd") == 0)
-        {
-            if (options.security_password_fd >= 0 || ++i >= argc || !argv[i])
-            {
-                set_error(error_message, "invalid or repeated --password-fd");
-                return ClientCliParseResult::Error;
-            }
-            const char* end    = argv[i] + std::strlen(argv[i]);
-            auto        result = std::from_chars(argv[i], end, options.security_password_fd);
-            if (result.ec != std::errc{} || result.ptr != end || options.security_password_fd < 0)
-            {
-                set_error(error_message, "invalid --password-fd descriptor");
-                return ClientCliParseResult::Error;
-            }
-        }
         else if (std::strcmp(argument, "--session-fps") == 0)
         {
             if (++i >= argc || !parse_u16(argv[i], 1u, WD_MAX_SESSION_FPS, options.requested_session_fps))
@@ -316,11 +301,11 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
                 return ClientCliParseResult::Error;
             }
         }
-        else if (std::strcmp(argument, "--link-cap-kib-per-sec") == 0)
+        else if (std::strcmp(argument, "--link") == 0)
         {
             if (++i >= argc || !parse_u32(argv[i], 1u, std::numeric_limits<uint32_t>::max(), options.link_cap_kib_per_second))
             {
-                set_error(error_message, "invalid --link-cap-kib-per-sec value");
+                set_error(error_message, "invalid --link value, expected a positive integer in KiB/s");
                 return ClientCliParseResult::Error;
             }
         }
@@ -328,27 +313,25 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
         {
             options.disable_vsync = true;
         }
-#if WAYDISPLAY_STATS_OVERLAY
-        else if (!std::strcmp(argument, "--stats"))
-            options.show_stats = true;
-#endif
-        else if (!std::strcmp(argument, "--send-file") || !std::strcmp(argument, "--receive-file"))
+        else if (std::strcmp(argument, "--audio") == 0)
         {
-            if (options.file_path || ++i >= argc || !argv[i] || !*argv[i])
+            if (audio_explicit || ++i >= argc || !argv[i])
             {
-                set_error(error_message, "specify one file path");
+                set_error(error_message, "specify --audio once with auto, on or none");
                 return ClientCliParseResult::Error;
             }
-            options.file_path = argv[i];
-            options.file_send = !std::strcmp(argument, "--send-file");
-        }
-        else if (std::strcmp(argument, "--force-audio") == 0)
-        {
-            options.force_audio = true;
-        }
-        else if (std::strcmp(argument, "--no-audio") == 0)
-        {
-            options.disable_audio = true;
+            audio_explicit = true;
+            if (std::strcmp(argv[i], "auto") == 0)
+                options.audio_mode = ClientAudioMode::Auto;
+            else if (std::strcmp(argv[i], "on") == 0)
+                options.audio_mode = ClientAudioMode::On;
+            else if (std::strcmp(argv[i], "none") == 0)
+                options.audio_mode = ClientAudioMode::Disabled;
+            else
+            {
+                set_error(error_message, "invalid --audio value, expected auto, on or none");
+                return ClientCliParseResult::Error;
+            }
         }
         else if (std::strcmp(argument, "--video-mode") == 0)
         {
@@ -403,16 +386,6 @@ ClientCliParseResult client_cli_parse(int argc, const char* const* argv, ClientC
     if (const char* security_error = wd_security_policy_startup_error(options.security_policy))
     {
         set_error(error_message, security_error);
-        return ClientCliParseResult::Error;
-    }
-    if (options.security_password_fd >= 0 && options.security_policy == WD_SECURITY_POLICY_OFF)
-    {
-        set_error(error_message, "--password-fd requires --security lite or full");
-        return ClientCliParseResult::Error;
-    }
-    if (options.disable_audio && options.force_audio)
-    {
-        set_error(error_message, "--no-audio conflicts with --force-audio");
         return ClientCliParseResult::Error;
     }
     if (options.server_host.empty())

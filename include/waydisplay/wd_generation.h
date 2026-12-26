@@ -2,7 +2,7 @@
 #include "waydisplay/wd_protocol.h"
 #include <zstd.h>
 
-/* v5. The identity/count header is never compressed. Exactly 10*n bytes
+/* The identity/count header is never compressed. Exactly 10*n bytes
  * means raw entries. A shorter body is one bounded Zstd frame containing
  * modular 16-bit ID differences, then the original 64-bit generations.
  * No dictionary, previous packet or previous content epoch is required. */

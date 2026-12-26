@@ -45,6 +45,36 @@ class LiveRunnerTest(unittest.TestCase):
         path.chmod(0o700)
         return str(path)
 
+    def test_private_login_prompt(self):
+        program = self.binary("login", """#!/usr/bin/env python3
+import getpass
+import time
+if getpass.getpass("WayDisplay password: ") != "test-value":
+    raise SystemExit(2)
+print("ready", flush=True)
+time.sleep(10)
+""")
+        log = self.directory / "client.log"
+        client = live_runner.Endpoint([program], log, password=b"test-value")
+        self.addCleanup(client.stop)
+
+        def ready():
+            client.check()
+            return "ready" in client.lines()
+
+        live_runner.wait_until(ready, 3, "login")
+        self.assertNotIn(b"test-value", log.read_bytes())
+
+    def test_refuses_echoing_prompt(self):
+        program = self.binary("login", """#!/bin/sh
+printf 'WayDisplay password: ' >/dev/tty
+read -r line
+""")
+        client = live_runner.Endpoint([program], self.directory / "client.log", password=b"test-value")
+        self.addCleanup(client.stop)
+        with self.assertRaisesRegex(live_runner.RunFailure, "echo enabled"):
+            live_runner.wait_until(client.check, 3, "login")
+
     def test_loopback_ports(self):
         self.binary("waydisplay-server", SERVER)
         self.binary("waydisplay-client", CLIENT)
@@ -55,6 +85,12 @@ class LiveRunnerTest(unittest.TestCase):
             specs, _ = live_runner.profiles(live_runner.options())
         self.assertEqual(specs["plaintext"]["client"][1:4], ["127.0.0.1", "5000", "-v"])
         self.assertNotIn("--udp-port", specs["plaintext"]["server"])
+        client = specs["plaintext"]["client"]
+        self.assertEqual(client[client.index("--audio") + 1], "none")
+        with unittest.mock.patch("sys.argv", base + ["--audio"]):
+            specs, _ = live_runner.profiles(live_runner.options())
+        client = specs["plaintext"]["client"]
+        self.assertEqual(client[client.index("--audio") + 1], "on")
         with unittest.mock.patch("sys.argv", base + ["--tcp-port", "5500", "--server-udp-port", "5501", "--udp-port", "6500"]):
             specs, _ = live_runner.profiles(live_runner.options())
         self.assertEqual(specs["plaintext"]["client"][1:4], ["127.0.0.1", "5500", "6500"])
@@ -137,12 +173,46 @@ class LiveRunnerTest(unittest.TestCase):
     def test_lite_provisions_only_a_password(self):
         tool = self.binary("waydisplay-security", "#!/bin/sh\nexit 1\n")
         args = unittest.mock.Mock(lite=self.directory, provision_security=True)
-        with unittest.mock.patch("live_runner.subprocess.run") as run, unittest.mock.patch("live_runner.measure_session") as measure:
+        with unittest.mock.patch("live_runner.provision_password") as setup, unittest.mock.patch("live_runner.measure_session") as measure:
             live_runner.run_profile(args, {}, "lite", self.directory, {})
-        run.assert_called_once()
-        self.assertEqual([str(item) for item in run.call_args.args[0]], [tool, "set-password", "--password-fd", "0"])
-        self.assertTrue(run.call_args.kwargs["input"])
-        self.assertEqual(measure.call_args.args[-1], run.call_args.kwargs["input"])
+        setup.assert_called_once()
+        self.assertEqual(str(setup.call_args.args[0]), tool)
+        self.assertTrue(setup.call_args.args[2])
+        self.assertEqual(measure.call_args.args[-1], setup.call_args.args[2])
+
+    def test_hidden_password_setup(self):
+        tool = self.binary("tool", """#!/usr/bin/env python3
+import getpass
+import sys
+if sys.argv[1:] != ["set-password"]:
+    raise SystemExit(2)
+first = getpass.getpass("New password: ")
+second = getpass.getpass("Confirm password: ")
+if first != "sample" or first != second:
+    raise SystemExit(3)
+""")
+        log = self.directory / "provision.log"
+        live_runner.provision_password(tool, None, b"sample", log)
+        self.assertNotIn(b"sample", log.read_bytes())
+
+    def test_refuses_echoing_confirmation(self):
+        tool = self.binary("tool", """#!/usr/bin/env python3
+import getpass
+getpass.getpass("New password: ")
+with open("/dev/tty", "w") as tty:
+    print("Confirm password: ", end="", file=tty, flush=True)
+input()
+""")
+        with self.assertRaisesRegex(live_runner.RunFailure, "echo enabled"):
+            live_runner.provision_password(tool, None, b"sample", self.directory / "setup.log")
+
+    def test_setup_requires_confirmation(self):
+        tool = self.binary("tool", """#!/usr/bin/env python3
+import getpass
+getpass.getpass("New password: ")
+""")
+        with self.assertRaisesRegex(live_runner.RunFailure, "skipped confirmation"):
+            live_runner.provision_password(tool, None, b"sample", self.directory / "setup.log")
 
     def test_launch_order_and_result_modes(self):
         self.binary("waydisplay-server", SERVER)
@@ -153,7 +223,7 @@ class LiveRunnerTest(unittest.TestCase):
             "live_runner", "--plaintext", str(self.directory), "--full", str(self.directory),
             "--workload", workload, "--out", str(out), "--warmup", "0", "--duration", ".12",
             "--input-timeout", ".01", "--startup-timeout", "3", "--repeats", "2",
-            "--link-cap-kib-per-sec", "512",
+            "--link", "512",
         ]):
             self.assertEqual(live_runner.main(), 0)
         manifest = json.loads((out / "manifest.json").read_text())
@@ -164,7 +234,7 @@ class LiveRunnerTest(unittest.TestCase):
             for endpoint in ("server", "client"):
                 self.assertEqual(manifest["profiles"][profile][endpoint][-2:], ["--security", policy])
             argv = manifest["profiles"][profile]["client"]
-            self.assertEqual(argv[argv.index("--link-cap-kib-per-sec") + 1], "512")
+            self.assertEqual(argv[argv.index("--link") + 1], "512")
         for run in manifest["runs"]:
             self.assertGreater(run["remote_presents"], 0)
             self.assertEqual(set(run["log_window_bytes"]), {"client.log", "server.log"})

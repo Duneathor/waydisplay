@@ -310,11 +310,9 @@ int main(void) {
                                          MUTABLE_ARG("--keyboard-variant"),
                                          MUTABLE_ARG("intl,"),
                                          MUTABLE_ARG("--keyboard-options"),
-                                         MUTABLE_ARG("grp:alt_shift_toggle"),
-                                         MUTABLE_ARG("--send-file"),
-                                         MUTABLE_ARG("source")};
+                                         MUTABLE_ARG("grp:alt_shift_toggle")};
     CHECK(parse_args(sizeof(v6) / sizeof(*v6), v6, &opts) == WD_SERVER_CLI_OK);
-    CHECK(opts.file_send && !strcmp(opts.layout, "us,de") && !strcmp(opts.variant, "intl,") &&
+    CHECK(!strcmp(opts.layout, "us,de") && !strcmp(opts.variant, "intl,") &&
           !strcmp(opts.xkb_options, "grp:alt_shift_toggle"));
     CHECK(opts.listen_address.sin_family == AF_INET6 && IN6_IS_ADDR_LOOPBACK(&opts.listen_address.ip6));
     test_u16_parsing();

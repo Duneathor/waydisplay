@@ -16,7 +16,6 @@ add_library(waydisplay_common STATIC
     src/common/wd_protocol_codec.c
     src/common/wd_protocol_dispatch.c
     src/common/wd_selection.c
-    src/common/wd_file.c
     src/common/wd_tile.c
     src/common/wd_tile_packet.c
     src/common/wd_zstd.c

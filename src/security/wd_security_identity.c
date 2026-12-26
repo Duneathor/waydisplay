@@ -7,6 +7,7 @@
 #include "wd_security_storage.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #endif
 #include <errno.h>
 #include <fcntl.h>
@@ -412,6 +413,57 @@ int wd_security_trust_load(int root, const char* endpoint, struct wd_security_pi
     return wd_security_pin_parse((const char*)data, pin);
 }
 
+/* Invert trust_name only for canonical store entries. Never print directory
+ * contents directly or treat a filename alone as proof of a valid pin. */
+static int trust_endpoint(const char* name, char endpoint[64]) {
+    size_t size = strlen(name);
+    if (size < 13 || size >= 64 || strncmp(name, "trust-", 6) || strcmp(name + size - 4, ".pin"))
+        return 0;
+    char address[64], canonical[64];
+    memcpy(address, name + 6, size - 10);
+    address[size - 10] = '\0';
+    char* port = strrchr(address, '-');
+    if (!port)
+        return 0;
+    *port++ = '\0';
+    int n = snprintf(endpoint, 64, strchr(address, ':') ? "[%s]:%s" : "%s:%s", address, port);
+    return n > 0 && n < 64 && trust_name(endpoint, canonical) == 0 && strcmp(name, canonical) == 0;
+}
+
+int wd_security_trust_list(int root, FILE* output) {
+    struct dirent** entries = NULL;
+    int count = scandirat(root, ".", &entries, NULL, alphasort);
+    if (count < 0)
+        return -1;
+    int error = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        char endpoint[64];
+        struct wd_security_pin pin;
+        if (trust_endpoint(entries[i]->d_name, endpoint))
+        {
+            if (wd_security_trust_load(root, endpoint, &pin) < 0)
+            {
+                /* Another process may have removed this entry since the scan. */
+                if (errno != ENOENT && !error)
+                    error = errno;
+            }
+            else if (fprintf(output, "%s\n", endpoint) < 0 && !error)
+                error = errno;
+        }
+        free(entries[i]);
+    }
+    free(entries);
+    if (fflush(output) < 0 && !error)
+        error = errno;
+    if (error)
+    {
+        errno = error;
+        return -1;
+    }
+    return 0;
+}
+
 static int trust_write(int root, const char* endpoint, const struct wd_security_pin* pin, int replace) {
     char name[64];
     char text[WD_SECURITY_PIN_TEXT_BYTES];
@@ -426,10 +478,11 @@ int wd_security_trust_add(int root, const char* endpoint, const struct wd_securi
     return trust_write(root, endpoint, pin, 0);
 }
 
-int wd_security_trust_replace(int root, const char* endpoint, const struct wd_security_pin* old_pin,
-                              const struct wd_security_pin* new_pin) {
-    if (!old_pin || !new_pin)
-        return invalid();
+static int trust_update(int root, const char* endpoint, const struct wd_security_pin* old_pin,
+                        const struct wd_security_pin* new_pin) {
+    char name[64];
+    if (trust_name(endpoint, name) < 0)
+        return -1;
     /* Separate open description: do not change lock state of caller's fd. */
     int lock = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (lock < 0)
@@ -440,7 +493,9 @@ int wd_security_trust_replace(int root, const char* endpoint, const struct wd_se
         struct wd_security_pin actual;
         if (wd_security_trust_load(root, endpoint, &actual) == 0)
         {
-            if (CRYPTO_memcmp(actual.bytes, old_pin->bytes, sizeof(actual.bytes)) == 0)
+            if (!new_pin)
+                rc = unlinkat(root, name, 0) < 0 ? -1 : fsync(root);
+            else if (CRYPTO_memcmp(actual.bytes, old_pin->bytes, sizeof(actual.bytes)) == 0)
                 rc = trust_write(root, endpoint, new_pin, 1);
             else
                 errno = EACCES;
@@ -450,5 +505,16 @@ int wd_security_trust_replace(int root, const char* endpoint, const struct wd_se
     close(lock);
     errno = error;
     return rc;
+}
+
+int wd_security_trust_remove(int root, const char* endpoint) {
+    return trust_update(root, endpoint, NULL, NULL);
+}
+
+int wd_security_trust_replace(int root, const char* endpoint, const struct wd_security_pin* old_pin,
+                              const struct wd_security_pin* new_pin) {
+    if (!old_pin || !new_pin)
+        return invalid();
+    return trust_update(root, endpoint, old_pin, new_pin);
 }
 #endif

@@ -22,8 +22,6 @@ struct wd_server_cli_options {
     const char *            layout, *variant, *xkb_options;
     bool                    verbose;
     enum wd_security_policy security_policy;
-    const char*             file_path;
-    bool                    file_send;
     const char*             app_command;
     struct wd_endpoint      listen_address;
     uint16_t                tcp_port;

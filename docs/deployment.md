@@ -1,12 +1,23 @@
 # Connect two computers
 
-Run the server on Linux and the viewer on Linux or [Windows](../packaging/windows/README.md). Use [full security](../README.md#connect-securely) for authenticated encryption. Choose the same security mode on both endpoints. Protocol v5 supports UDP and TCP tiles in all three modes.
+Run the server on Linux and the viewer on Linux or [Windows](../packaging/windows/README.md). Use [full security](../README.md#connect-securely) for authenticated encryption. Choose the same security mode on both endpoints. Protocol v6 supports UDP and TCP tiles in all three modes.
 
 ## Find the server address
 
-The Linux client accepts a DNS name or numeric address. For IPv6 bind the server with `--listen-ipv6 ::1` for loopback or an assigned IPv6 address for remote access. See [Linux v5](linux-v5.md) for resolver behavior and pinning.
+On the server, run `ip -4 -brief addr show scope global`. For an entry such as `192.168.1.50/24`, enter `192.168.1.50` in the viewer. For a VPN, use the server’s VPN address. The default listener covers all IPv4 interfaces. Use `--listen-ipv4 ADDRESS` to restrict it to one interface address.
 
-On the server, run `ip -4 -brief addr show scope global`. For an entry such as `192.168.1.50/24`, enter `192.168.1.50` in the viewer. For a VPN use the server’s VPN address. The default server bind address `0.0.0.0` covers all IPv4 interfaces. Restrict it with `--listen-ipv4` when appropriate.
+The Linux viewer resolves a hostname once per connection and uses the same address for all channels. It prefers IPv4 when a name has both IPv4 and IPv6 records. If the server listens only on IPv6, enter its IPv6 address directly.
+
+To test IPv6 locally, run these commands in separate terminals.
+
+```sh
+waydisplay-server --listen-ipv6 ::1
+waydisplay-client ::1
+```
+
+For remote access, replace `::1` with an assigned IPv6 address. The wildcard `::` exposes all IPv6 interfaces. The server listens on one address family at a time. Scoped link-local addresses are unsupported.
+
+Full mode pins the resolved address and TCP port. If DNS starts resolving to a different address, verify the fingerprint independently before [saving a pin](security/runtime-configuration.md#connect-from-the-client) for the new endpoint.
 
 ## Ports and firewall rules
 
@@ -39,10 +50,14 @@ Auto prefers UDP and selects TCP if UDP setup fails. A TCP-only connection needs
 
 See the [command-line examples](command-line.md#addresses-and-ports) for independent overrides.
 
+## Keyboard warnings at startup
+
+Xwayland can report that `xkbcomp` clipped keycodes above 255 or found duplicate virtual modifiers. X11 limits keycodes to 255. When the log says the warnings are nonfatal and the server reports `server ready`, test typing in the remote application before changing the keymap. Use the [keyboard options](command-line.md#keyboard-layout) to adjust layout or key behavior. A failure to create an XKB context is a separate startup error.
+
 ## Applications opening on another desktop
 
 By default the server launches `/usr/bin/dbus-daemon` for its applications with the virtual display environment. Start applications from the remote terminal or the Linux viewer's launch menu. If a program returns immediately, try `gedit --standalone` for gedit or check whether the application uses its own single-instance mechanism. A separate SSH shell does not automatically join the WayDisplay session.
 
 Use `waydisplay-server -v` to see `private application D-Bus ready` and diagnostics from the private daemon and services it activates, including desktop portals. By default the server hides their stderr. WayDisplay still reports bus startup failures, and directly launched applications keep their usual output.
 
-A failure to start the private bus stops the launch. Install the distribution's dbus-daemon package or explicitly choose `WAYDISPLAY_SESSION_BUS=host` before starting WayDisplay to inherit the login bus. Desktop portals, keyrings and other login services may behave differently on the private bus. The server's own audio and display setup retains its original environment.
+If the private bus fails to start, the server cannot launch the application. Install the distribution's dbus-daemon package or explicitly choose `WAYDISPLAY_SESSION_BUS=host` before starting WayDisplay to inherit the login bus. Desktop portals, keyrings and other login services may behave differently on the private bus. The server's own audio and display setup retains its original environment.

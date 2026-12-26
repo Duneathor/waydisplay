@@ -234,16 +234,6 @@ enum wd_server_cli_parse_result wd_server_cli_parse_args(int argc, char* const* 
             }
             security_explicit = true;
         }
-        else if (!strcmp(argument, "--send-file") || !strcmp(argument, "--receive-file"))
-        {
-            if (options->file_path || ++i >= argc || !argv[i] || !*argv[i])
-            {
-                wd_server_cli_set_error(error_message, error_message_size, "specify one file path");
-                return WD_SERVER_CLI_ERROR;
-            }
-            options->file_path = argv[i];
-            options->file_send = !strcmp(argument, "--send-file");
-        }
         else if (strcmp(argument, "--launch-command") == 0)
         {
             if (++i >= argc || !argv[i] || argv[i][0] == '\0')

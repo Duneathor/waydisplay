@@ -61,8 +61,6 @@ static const struct wd_protocol_message_descriptor wd_message_descriptors[] = {
              wd_mtu_probe_start_payload),
     WD_FIXED(WD_MSG_MTU_PROBE_RESULT, WD_PROTOCOL_CHANNEL_CONTROL, WD_PROTOCOL_PHASE_NEGOTIATION, WD_PROTOCOL_CLIENT_TO_SERVER,
              wd_mtu_probe_result_payload),
-    WD_OPAQUE(WD_MSG_FILE, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
-              WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, wd_file_header, sizeof(struct wd_file_header) + WD_FILE_CHUNK),
     WD_OPAQUE(WD_MSG_CLIPBOARD_SET, WD_PROTOCOL_CHANNEL_SELECTION, WD_PROTOCOL_PHASE_ESTABLISHED,
               WD_PROTOCOL_CLIENT_TO_SERVER | WD_PROTOCOL_SERVER_TO_CLIENT, wd_selection_payload_header,
               sizeof(struct wd_selection_payload_header) + WD_SELECTION_MAX_TEXT_BYTES),

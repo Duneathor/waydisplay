@@ -19,26 +19,25 @@ static void usage(const char* argv0) {
             "  %s [options]\n\n"
             "Options:\n"
             "  -v, --verbose                Enable routine diagnostics (default: errors and lifecycle status)\n"
-            "  --listen-ipv6 <IPv6>          Bind TCP and UDP on IPv6 only\n"
-            "  --listen-ipv4 <IPv4>          Bind address, default %s\n"
+            "  --listen-ipv6 <IPv6>         Bind TCP and UDP on IPv6 only\n"
+            "  --listen-ipv4 <IPv4>         Bind address, default %s\n"
             "  --tcp-port <N>               TCP control port, default %u\n"
             "  --udp-port <N>               UDP tile source port, defaults to --tcp-port (0 selects a free port)\n"
-            "  --keyboard-layout LIST       XKB layout(s), e.g. us,de\n"
-            "  --keyboard-variant LIST      XKB variant(s), e.g. intl\n"
-            "  --keyboard-options LIST      XKB options, e.g. grp:alt_shift_toggle\n"
             "  --launch-command <command>   Command launched in the compositor, default %s\n"
             "  --display-size <WxH>         Virtual output size, default %ux%u\n"
             "  --output-scale <N>           Output scale, default %.2f\n"
             "  --compositor-renderer <auto|gles2|vulkan|pixman>\n"
             "  --video-encoder <off|auto|software|vaapi|nvenc|nvenc-upload>\n"
-            "  --send-file PATH             Offer this file to the peer (1 GiB maximum)\n"
-            "  --receive-file PATH          Resume into PATH.waydisplay-part, never replace PATH\n"
             "  --security <off|lite|full>   Off, password-only plaintext, or encrypted\n"
-            "  --help, -h                      Show this help\n\n"
+            "  --help, -h                   Show this help\n\n"
             "Tile policy, Xwayland, and xdg-dialog behavior are configured in wd_config.h.\n\n"
             "Examples:\n"
             "  %s --listen-ipv4 0.0.0.0 --tcp-port %u --launch-command %s\n"
-            "  %s --output-scale 1.25 --display-size 1366x768 --launch-command konsole\n",
+            "  %s --output-scale 1.25 --display-size 1366x768 --launch-command konsole\n\n"
+            "Optional keyboard settings (XKB, comma-separated lists):\n"
+            "  --keyboard-layout LIST       Base layouts, e.g. us,de (default: XKB_DEFAULT_LAYOUT or us)\n"
+            "  --keyboard-variant LIST      Layout variants, e.g. intl for US International\n"
+            "  --keyboard-options LIST      Extra behavior, e.g. grp:alt_shift_toggle to switch with Alt+Shift\n",
             argv0, WD_SERVER_DEFAULT_LISTEN_IPV4, WD_DEFAULT_TCP_PORT, WD_SERVER_DEFAULT_APP_COMMAND, WD_DISPLAY_WIDTH, WD_DISPLAY_HEIGHT,
             WD_SERVER_DEFAULT_OUTPUT_SCALE, argv0, WD_DEFAULT_TCP_PORT, WD_SERVER_DEFAULT_APP_COMMAND, argv0);
 }
@@ -83,8 +82,6 @@ int main(int argc, char** argv) {
         .tcp_port                        = options.tcp_port,
         .udp_port                        = options.udp_port,
         .listen_address                  = options.listen_address,
-        .file_path                       = options.file_path,
-        .file_send                       = options.file_send,
         .app_command                     = options.app_command,
         .output_scale                    = options.output_scale,
         .display_width                   = options.display_width,

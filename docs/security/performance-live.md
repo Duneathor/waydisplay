@@ -12,9 +12,11 @@ cmake --build bench-secure --target waydisplay_server_wlroots waydisplay_client_
   waydisplay_security_tool waydisplay_perf_live_workload
 ```
 
-For password-only runs use `--lite bench-secure --provision-security`. This creates only a temporary password verifier and passes the password by pipe. The diagnostics script accepts `WAYDISPLAY_DIAGNOSTIC_PROFILES=lite` too.
+Use `--lite bench-secure --provision-security` for a password-only run or `--full bench-secure --provision-security` for encrypted transport. The diagnostics script also accepts `WAYDISPLAY_DIAGNOSTIC_PROFILES=lite`.
 
-For automated loopback tests, pass `--provision-security`. The runner creates a temporary configuration per full run, pins the local identity using the security tool, and supplies a random password through a pipe. It removes the configuration when the endpoints stop. For an existing identity, use the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Save the fingerprint for `127.0.0.1:5000`. Use your current identity and password if already set up. Let the runner start the server and viewer. Close any WayDisplay server that already uses that port.
+For unattended loopback tests, the runner creates a temporary configuration and a random password per run. Full mode also creates and pins a local identity. The runner uses `setsid` from util-linux to give each process a private terminal. It answers both `set-password` prompts during setup and the viewer’s login prompt on each connection. It checks that echo is disabled before every response. The runner removes the configuration when both endpoints stop.
+
+To use an existing identity, omit `--provision-security` and follow the [secure setup instructions](../../README.md#connect-securely) with `bench-secure/waydisplay-security`. Pin the fingerprint for the loopback TCP endpoint, normally `127.0.0.1:5000`. Leave the port free for the runner and enter the password at the viewer prompt.
 
 ## Select endpoints and transport
 
@@ -51,9 +53,11 @@ python3 tools/performance/live_runner.py \
   --warmup 5 --duration 30 --repeats 3 --out results/motion
 ```
 
-The runner alternates the order and prompts once per full session. The runner defaults to `--video-mode off` and disables audio. The standalone viewer defaults to automatic video. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
+The runner alternates the profile order. Without `--provision-security`, enter the password once per authenticated connection. The runner starts with video and audio disabled. The standalone viewer uses automatic negotiation for both. For input latency, add `--scenario input`, keep the viewer focused, and press **Space** repeatedly during each measurement. Each press changes the picture. Use `--input-driver PATH` for an input program that accepts duration in seconds as its only argument.
 
-For a video test, add `--video-mode force --video-codec h265`. The runner checks codec negotiation and requires decoded video presentation within the measurement window. Add `--nvenc-video` to require NVIDIA encoding and software decoding. The runner checks the [configured NVENC backend](../hardware-acceptance.md#check-nvidia-encoding) and rejects runs that use another encoder. Use `--nvenc-path prime` or `--nvenc-path upload` for a measured comparison. Each requires STATS or DEBUG logging and complete server intervals after warmup. For audio, add `--audio` with a working PipeWire session manager and a playback device. The supplied workload plays a 500 Hz tone. The client must queue non-silent PCM while its playback clock advances. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
+For a video test, add `--video-mode force --video-codec h265`. The runner checks codec negotiation and requires decoded video presentation within the measurement window. Add `--nvenc-video` to require NVIDIA encoding and software decoding. The runner checks the [configured NVENC backend](../hardware-acceptance.md#check-nvidia-encoding) and rejects runs that use another encoder. Use `--nvenc-path prime` or `--nvenc-path upload` for a measured comparison. Each requires STATS or DEBUG logging and complete server intervals after warmup. Use `--link N` to pass a cap in KiB/s to the viewer.
+
+To measure audio, add `--audio` to the runner command and use a working PipeWire session manager and playback device. The runner selects `--audio on` for this test and `--audio none` otherwise. The supplied workload plays a 500 Hz tone. The client must queue non-silent PCM while its playback clock advances. A custom workload receives `motion` or `input` and writes `perf-workload-ready` to stderr after its first frame.
 
 ## Interactive sessions
 

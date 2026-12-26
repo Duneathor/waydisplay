@@ -1,4 +1,4 @@
-# Developer reference
+# WayDisplay architecture
 
 WayDisplay runs a headless wlroots compositor on the server and an SDL viewer on the client. The server owns the remote applications. The client owns presentation and forwards input.
 
@@ -7,8 +7,8 @@ WayDisplay runs a headless wlroots compositor on the server and an SDL viewer on
 - **Tiles** carry changed regions. UDP uses reliable generation summaries and repair requests. If UDP is unavailable during setup, auto mode sends complete tiles on the existing framed TCP control channel. Input retains its own connection.
 - **Video** carries encoded frames over a separate reliable channel. Auto mode uses content activity and the link budget. The dirty-area thresholds are 30% for entering video and 15% for leaving it, with separate timers. Capture can slow down within the session FPS ceiling.
 - **Resize** keeps the last presented image visible while exact tiles rebuild the new geometry. An active video stream can resume after that recovery.
-- **Audio** uses an independent Opus stream. The viewer derives the playback clock locally and uses media timestamps to compare audio and video presentation.
-- **Control, input, and clipboard** use separate TCP connections to one listener. TCP tiles share the control queue. Input retains its own connection, although tile backlog can delay visible feedback.
+- **Audio** uses an independent Opus stream when the [negotiated link budget](protocol.md#link-budget-and-audio) permits it. The viewer derives the playback clock locally and uses media timestamps to compare audio and video presentation.
+- **Control, input and selection** use separate TCP connections to one listener. The selection channel carries clipboard and primary selection data. TCP tiles share the control queue. A backlog of tiles can delay visible feedback even while the server continues to receive input.
 
 When hardware and renderer support it, the server can hand compatible GPU buffers to the video encoder through DMA-BUF/DRM PRIME. CPU-backed capture remains available. Use [Testing](testing.md) to verify the active path on a particular machine.
 
@@ -44,7 +44,9 @@ The SDL thread copies dense or bounded updates directly into locked texture stor
 
 ## Transport and presentation diagnostics
 
-The server binds its TCP listener and UDP tile socket to the same IPv4 address, normally on port 5000. The optional MTU probe uses a separate temporary UDP socket. The Linux viewer resolves a busy default receive port before sending its hello and retains the negotiated destination across resizes. See [endpoint settings](deployment.md#ports-and-firewall-rules).
+The server binds its TCP listener and UDP tile socket to the same IPv4 or IPv6 address, normally on port 5000. The optional MTU probe uses a separate temporary UDP socket. The Linux viewer resolves a busy default receive port before sending its hello and retains the negotiated destination across resizes. See [endpoint settings](deployment.md#ports-and-firewall-rules).
+
+The [viewer overlay](command-line.md#viewer-menu-and-clipboard) reuses the one-second telemetry sample. When hidden, it skips text formatting and drawing. Configure with `-DWAYDISPLAY_STATS_OVERLAY=OFF` to omit the menu item, text buffer and rendering code. The scheduler still receives transport feedback.
 
 Check `tile transport: selected=` at setup. Interval logs distinguish `client-udp/interval` from `client-tcp-tiles/interval`. The server reports `udp_tiles` or `tcp_tiles` in `tile-stream/interval`. A change of I/O backend does not change the negotiated transport.
 

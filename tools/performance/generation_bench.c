@@ -11,7 +11,7 @@ static double us(void) {
 int main(void) {
     struct wd_tile_generation_entry src[WD_GENERATION_BATCH], decoded[WD_GENERATION_BATCH];
     unsigned char                   packed[WD_GENERATION_BYTES], direct[WD_GENERATION_BYTES + 512];
-    printf("shape,count,raw_bytes,zstd1_bytes,v5_bytes,pack_us,unpack_us\n");
+    printf("shape,count,raw_bytes,zstd1_bytes,v6_bytes,pack_us,unpack_us\n");
     for (int shape = 0; shape < 4; shape++)
     {
         for (size_t n = 4; n <= WD_GENERATION_BATCH; n *= 8)

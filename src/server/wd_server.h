@@ -18,8 +18,6 @@ struct wd_server_config {
     uint16_t                tcp_port;
     uint16_t                udp_port;
     struct wd_endpoint      listen_address;
-    const char*             file_path;
-    bool                    file_send;
     const char*             app_command;
     double                  output_scale;
     uint32_t                display_width;

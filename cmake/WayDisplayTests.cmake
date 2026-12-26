@@ -148,7 +148,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         add_test(NAME waydisplay.security_lite COMMAND waydisplay_test_security_lite)
         set_tests_properties(waydisplay.security_lite PROPERTIES LABELS "unit;security;network" TIMEOUT 30)
         add_executable(waydisplay_test_security_credentials
-            tests/security/test_credentials.c tools/security/wd_password_input.c)
+            tests/security/test_credentials.c)
         target_include_directories(waydisplay_test_security_credentials PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src/security ${CMAKE_CURRENT_SOURCE_DIR}/tools/security)
         target_link_libraries(waydisplay_test_security_credentials PRIVATE waydisplay_security OpenSSL::Crypto)
@@ -903,14 +903,6 @@ if(WAYDISPLAY_BUILD_TESTS)
         SOURCES tests/tiles/test_wan_recovery.cpp
         LIBRARIES waydisplay_client_runtime
         LABELS "tiles;network;repair;regression"
-    )
-
-    waydisplay_add_test(
-        NAME waydisplay.file_resume
-        TARGET waydisplay_test_file_resume
-        SOURCES tests/clipboard/test_file_transfer.cpp
-        LIBRARIES waydisplay_common
-        LABELS "network;clipboard;regression"
     )
 
     waydisplay_add_test(

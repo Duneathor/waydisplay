@@ -1,4 +1,3 @@
-#include "waydisplay/wd_file.h"
 #include "waydisplay/wd_endpoint.h"
 #include "client_net.hpp"
 #include <netdb.h>
@@ -560,12 +559,13 @@ wd_client_hello_payload build_client_hello(ClientState& state) {
     const wd_client_video_offer video_offer            = wd_client_video_offer_decide(
         state.stream_config.video_mode, decoder_mode, decoder.codecs, requested_video_codecs);
     const bool video_decoder_available = (video_offer.capabilities & WD_CLIENT_CAP_VIDEO_STREAM) != 0;
-    const bool audio_available = !state.stream_config.disable_audio && state.session.audio_playback && client_audio_playback_available();
+    const bool audio_available =
+        state.stream_config.audio_mode != ClientAudioMode::Disabled && state.session.audio_playback && client_audio_playback_available();
     hello.capabilities                 = video_offer.capabilities | WD_CLIENT_CAP_COMPACT;
     if (audio_available)
     {
         hello.capabilities |= WD_CLIENT_CAP_AUDIO_STREAM;
-        if (state.stream_config.force_audio)
+        if (state.stream_config.audio_mode == ClientAudioMode::On)
             hello.capabilities |= WD_CLIENT_CAP_FORCE_AUDIO;
         hello.audio_codecs            = WD_AUDIO_CODEC_OPUS;
         hello.audio_transport         = WD_AUDIO_TRANSPORT_TCP;
@@ -592,8 +592,11 @@ wd_client_hello_payload build_client_hello(ClientState& state) {
         static_cast<unsigned>(state.stream_config.video_exit_dirty_percent), static_cast<unsigned>(state.stream_config.video_exit_seconds),
         video_decoder_mode_name(state.stream_config.video_decoder_mode), video_decoder_available ? "yes" : "no");
     WD_LOG_INFO("audio mode: requested=%s backend=%s codec=%s transport=%s target_latency_ms=%u",
-                state.stream_config.disable_audio ? "disabled" : "enabled", client_audio_playback_backend_name(),
-                audio_available ? "opus" : "none", audio_available ? "tcp" : "none", WD_AUDIO_TARGET_LATENCY_MS_DEFAULT);
+                state.stream_config.audio_mode == ClientAudioMode::Disabled ? "none"
+                : state.stream_config.audio_mode == ClientAudioMode::On     ? "on"
+                                                                            : "auto",
+                client_audio_playback_backend_name(), audio_available ? "opus" : "none", audio_available ? "tcp" : "none",
+                WD_AUDIO_TARGET_LATENCY_MS_DEFAULT);
 
     return hello;
 }
@@ -617,9 +620,9 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
     }
 
     if (state.config.capabilities & WD_SERVER_CAP_AUDIO_LIMITED)
-        wd_log_status("Audio disabled below 1 MB/s. Use --force-audio to request it on slow links.");
-    else if (state.stream_config.force_audio && !(state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM))
-        wd_log_status("Forced audio unavailable. Check the audio backend and link budget.");
+        wd_log_status("Audio disabled below 1 MB/s. Use --audio on to request it on slow links.");
+    else if (state.stream_config.audio_mode == ClientAudioMode::On && !(state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM))
+        wd_log_status("Requested audio unavailable. Check the audio backend and link budget.");
     state.session.tcp_tiles = state.config.tile_transport == WD_TILE_TCP;
     WD_LOG_INFO("tile transport: selected=%s", state.session.tcp_tiles ? "tcp" : "udp");
     apply_link_timers_from_config(state, state.config);
@@ -632,9 +635,10 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
     state.video_codecs              = state.video_stream_negotiated ? state.config.video_codecs : 0;
     state.video_transport           = state.video_stream_negotiated ? state.config.video_transport : 0;
     state.video_feedback_negotiated = state.video_stream_negotiated && (state.config.capabilities & WD_SERVER_CAP_VIDEO_FEEDBACK) != 0;
-    state.audio_stream_negotiated   = !state.stream_config.disable_audio && (state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM) != 0 &&
-                                      state.config.audio_codec == WD_AUDIO_CODEC_OPUS &&
-                                      state.config.audio_transport == WD_AUDIO_TRANSPORT_TCP && state.session.audio_playback != nullptr;
+    state.audio_stream_negotiated   = state.stream_config.audio_mode != ClientAudioMode::Disabled &&
+                                    (state.config.capabilities & WD_SERVER_CAP_AUDIO_STREAM) != 0 &&
+                                    state.config.audio_codec == WD_AUDIO_CODEC_OPUS &&
+                                    state.config.audio_transport == WD_AUDIO_TRANSPORT_TCP && state.session.audio_playback != nullptr;
     state.audio_codec               = state.audio_stream_negotiated ? state.config.audio_codec : 0;
     state.audio_transport           = state.audio_stream_negotiated ? state.config.audio_transport : 0;
     state.audio_channels            = state.audio_stream_negotiated ? state.config.audio_channels : 0;
@@ -646,7 +650,9 @@ bool apply_negotiated_config(ClientState& state, const wd_client_hello_payload& 
                 state.video_stream_negotiated ? video_codec_name(state.video_codecs) : "none",
                 state.video_stream_negotiated ? "tcp" : "none");
     WD_LOG_INFO("audio stream negotiation: %s codec=%s transport=%s rate=%u channels=%u target_latency_ms=%u",
-                state.audio_stream_negotiated ? "enabled" : (state.stream_config.disable_audio ? "disabled by client" : "unavailable"),
+                state.audio_stream_negotiated
+                    ? "enabled"
+                    : (state.stream_config.audio_mode == ClientAudioMode::Disabled ? "disabled by client" : "unavailable"),
                 state.audio_stream_negotiated ? "opus" : "none", state.audio_stream_negotiated ? "tcp" : "none",
                 state.audio_stream_negotiated ? state.config.audio_sample_rate : 0, state.audio_channels, state.audio_target_latency_ms);
     WD_LOG_INFO("link timers: rtt=%ums summary_grace=%ums request_interval=%ums inflight=%ums reassembly=%ums summary_delta=%u/%ums",
@@ -1901,12 +1907,6 @@ bool handle_audio_tcp_message(ClientState& state, wd_tcp_message& message) {
 }
 
 bool handle_selection_tcp_message(ClientState& state, wd_tcp_message& message) {
-    if (message.message_type == WD_MSG_FILE)
-    {
-        if (!client_file_step(state, message.payload, message.payload_size))
-            WD_LOG_WARN("File transfer paused. Reconnect to resume.");
-        return true;
-    }
     if (message.message_type != WD_MSG_CLIPBOARD_SET && message.message_type != WD_MSG_PRIMARY_SET)
     {
         return false;
@@ -2557,10 +2557,7 @@ wd_security_path* secure_path(ClientSecureSession& secure, size_t index) {
     return wd_security_session_path(secure.registry, secure.paths[index]);
 }
 
-int client_password(void* context, unsigned char* out, size_t capacity, size_t* length) {
-    const int fd = *static_cast<const int*>(context);
-    if (fd >= 0)
-        return wd_secure_password_fd(context, out, capacity, length);
+int client_password(void*, unsigned char* out, size_t capacity, size_t* length) {
     constexpr size_t bytes    = WD_SECURITY_PASSWORD_MAX_BYTES + 1u;
     auto*            password = static_cast<unsigned char*>(wd_security_secret_alloc(bytes));
     if (!password)
@@ -2806,7 +2803,7 @@ bool client_connect_secure(ClientState& state) {
         return false;
     }
     wd_secure_connect* attempt = nullptr;
-    rc = wd_secure_connect_start(&attempt, s.runtime, s.registry, &s.peer, client_password, &state.stream_config.security_password_fd);
+    rc                         = wd_secure_connect_start(&attempt, s.runtime, s.registry, &s.peer, client_password, nullptr);
     if (!rc)
     {
         short wake = 0;
@@ -2999,15 +2996,16 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
         WD_LOG_WARN("failed to create video decoder skeleton");
     }
 
-    if (!state.stream_config.disable_audio && client_audio_playback_available())
+    if (state.stream_config.audio_mode != ClientAudioMode::Disabled && client_audio_playback_available())
     {
         if (!client_audio_playback_create(&state.session.audio_playback, state.stream_config.performance_trace))
         {
             WD_LOG_WARN("failed to create audio playback state");
         }
     }
-    WD_LOG_INFO("audio playback: requested=%s backend=%s available=%s", state.stream_config.disable_audio ? "no" : "yes",
-                client_audio_playback_backend_name(), state.session.audio_playback ? "yes" : "no");
+    WD_LOG_INFO("audio playback: requested=%s backend=%s available=%s",
+                state.stream_config.audio_mode == ClientAudioMode::Disabled ? "no" : "yes", client_audio_playback_backend_name(),
+                state.session.audio_playback ? "yes" : "no");
 
     state.session.tcp_tiles = false;
     if (stream_config.tile_transport != WD_TILE_TCP && !open_udp_socket(state, !stream_config.client_udp_port_explicit))
@@ -3040,7 +3038,7 @@ bool client_connect(ClientState& state, const char* server_host, uint16_t tcp_po
 #if WD_SECURITY_BACKEND_BUILT
         if (stream_config.security_policy == WD_SECURITY_POLICY_LITE)
         {
-            state.session.lite = wd_lite_client_create(client_password, &state.stream_config.security_password_fd);
+            state.session.lite = wd_lite_client_create(client_password, nullptr);
             if (!state.session.lite)
             {
                 WD_LOG_ERROR("could not read the lite password");
@@ -3828,19 +3826,6 @@ static bool client_send_selection_action(ClientState& state, uint16_t message_ty
         request_selection_transport_recovery_locked(state);
     }
     return false;
-}
-
-bool client_file_step(ClientState& state, const void* data, uint32_t size) {
-    uint8_t  response[sizeof(wd_file_header) + WD_FILE_CHUNK];
-    uint8_t  id;
-    uint64_t token;
-    {
-        std::lock_guard<std::mutex> lock(state.config_mutex);
-        id    = state.config.session_id;
-        token = state.config.connection_token;
-    }
-    const uint32_t n = wd_file_step(state.file_transfer, id, token, data, size, response);
-    return !n || client_send_selection_action(state, WD_MSG_FILE, response, n);
 }
 
 bool client_send_clipboard_png(ClientState& state, const char* data, size_t size) {

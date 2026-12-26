@@ -45,14 +45,18 @@ after sending credentials. Explicit out-of-band provisioning; unknown/changed
 pin fails closed. Renewal may reuse pinned SPKI; key rotation requires explicit
 trust replacement. No automatic TOFU or pin overwrite.
 
-Identity and credentials live under `$XDG_CONFIG_HOME/waydisplay/security/`
-(default `~/.config/waydisplay/security/`). Directory 0700; private key,
-verifier and trust files 0600, owner-checked, no symlink traversal, atomic
-replacement. Implemented `waydisplay-security init`, `set-password`, `fingerprint`,
-`trust IP:PORT FINGERPRINT` or `trust [IPv6]:PORT FINGERPRINT` utility. See [Secure connections](runtime-configuration.md) for provisioning. Passwords from no-echo prompt or
-explicit secure input, never argv, default environment, or logs. No silent
-normalization/truncation. Default password length 1..1024 bytes, no NUL;
-provision and authenticate the identical bytes. The client prompts for the password on a new connection.
+Store the identity and credentials under `$XDG_CONFIG_HOME/waydisplay/security/`
+(default `~/.config/waydisplay/security/`). Use mode 0700 for the directory
+and 0600 for the private key, verifier and trust files. Check ownership,
+reject symbolic links and replace files atomically.
+
+The Linux viewer prompts on its controlling terminal with echo disabled
+for each new connection. Provisioning requires two matching entries at
+the same hidden terminal prompt. Keep passwords out of command arguments,
+environment variables and logs. Passwords contain 1 to 1,024 bytes with
+no NUL bytes. Provision and authenticate identical bytes without silent
+normalization or truncation. See [Secure connections](runtime-configuration.md)
+for identity setup, password changes and fingerprint verification.
 
 Verifier file format: ASCII PHC string, one line, no trailing data except an
 optional LF: `$argon2id$v=19$m=<decimal>,t=<decimal>,p=<decimal>$<salt>$<hash>`.
@@ -100,7 +104,7 @@ ordering on Arch. ALPN is an untrusted routing hint, not authorization. Each
 auxiliary connection has a separate TLS context and independent keys.
 
 Security messages inside TLS use this 12-byte header, explicit little-endian
-unsigned integers (as in application protocol v5), no native struct memcpy:
+unsigned integers (as in application protocol v6), no native struct memcpy:
 
 | Offset | Width | Value |
 | ---: | ---: | --- |
@@ -197,7 +201,7 @@ key material. Erase secrets after last legitimate in-flight reference retires.
 Test vectors in `vectors.md` use synthetic exporter values, not actual TLS
 handshake transcripts; integration tests must also exercise real exporters.
 
-With application protocol v5, the authenticated offer and configuration select the tile transport. TCP tiles use the authenticated control TLS stream. The input and selection bindings remain required. A confirmed main UDP path is required to activate UDP tiles. TCP can activate without it, including after a main path timeout in auto mode. Authentication failures terminate negotiation. No UDP tile authorization is granted for TCP sessions.
+With application protocol v6, the authenticated offer and configuration select the tile transport. TCP tiles use the authenticated control TLS stream. The input and selection bindings remain required. A confirmed main UDP path is required to activate UDP tiles. TCP can activate without it, including after a main path timeout in auto mode. Authentication failures terminate negotiation. No UDP tile authorization is granted for TCP sessions.
 
 ## 5. UDP wire format and ownership
 

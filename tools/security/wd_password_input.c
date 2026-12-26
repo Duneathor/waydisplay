@@ -14,25 +14,23 @@
 static volatile sig_atomic_t interrupted;
 static void interrupt_prompt(int sig) { interrupted = sig; }
 
-static int read_password(int fd, int tty, unsigned char* out, size_t* length) {
+static int read_password(int fd, unsigned char* out, size_t* length) {
     size_t n = 0;
     for (;;) {
-        if (tty) {
-            if (interrupted) { errno = EINTR; return -1; }
-            struct pollfd pfd = { .fd = fd, .events = POLLIN };
-            int rc = poll(&pfd, 1, 200);
-            if (rc == 0) continue;
-            if (rc < 0) return -1;
-        }
+        if (interrupted) { errno = EINTR; return -1; }
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int rc = poll(&pfd, 1, 200);
+        if (rc == 0) continue;
+        if (rc < 0) return -1;
         unsigned char byte = 0;
         ssize_t got = read(fd, &byte, 1);
         if (got < 0) {
-            if (tty && (errno == EAGAIN || (errno == EINTR && !interrupted))) continue;
+            if (errno == EAGAIN || (errno == EINTR && !interrupted)) continue;
             OPENSSL_cleanse(&byte, sizeof(byte)); return -1;
         }
-        if (got == 0 || (tty && byte == '\n')) {
+        if (got == 0 || byte == '\n') {
             OPENSSL_cleanse(&byte, sizeof(byte));
-            if (tty && got == 0) { errno = EINVAL; return -1; }
+            if (got == 0) { errno = EINVAL; return -1; }
             break;
         }
         if (n == WD_SECURITY_PASSWORD_MAX_BYTES || !byte) {
@@ -49,7 +47,7 @@ static int read_password(int fd, int tty, unsigned char* out, size_t* length) {
 static int prompt(int fd, const char* message, unsigned char* out, size_t* length) {
     size_t n = strlen(message);
     if (write(fd, message, n) != (ssize_t)n) { errno = EIO; return -1; }
-    int rc = read_password(fd, 1, out, length);
+    int rc = read_password(fd, out, length);
     int error = errno;
     /* The visual newline is best effort. Preserve the password read result. */
     while (write(fd, "\n", 1) < 0 && errno == EINTR && !interrupted) {
@@ -58,17 +56,10 @@ static int prompt(int fd, const char* message, unsigned char* out, size_t* lengt
     return rc;
 }
 
-static int password_input(int input_fd, unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u], size_t* length,
+static int password_input(unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u], size_t* length,
     bool confirm) {
     *length = 0;
     OPENSSL_cleanse(out, WD_SECURITY_PASSWORD_MAX_BYTES + 1u);
-    if (input_fd >= 0) {
-        /* Never read a terminal with echo enabled, even via an explicit fd. */
-        if (isatty(input_fd)) { errno = EINVAL; return -1; }
-        int rc = read_password(input_fd, 0, out, length);
-        if (rc < 0) OPENSSL_cleanse(out, WD_SECURITY_PASSWORD_MAX_BYTES + 1u);
-        return rc;
-    }
     int fd = open("/dev/tty", O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) return -1;
     struct termios saved, hidden;
@@ -114,9 +105,9 @@ done:
     return rc;
 }
 
-int wd_password_input(int fd, unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u], size_t* length) {
-    return password_input(fd, out, length, true);
+int wd_password_input(unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u], size_t* length) {
+    return password_input(out, length, true);
 }
 int wd_password_login(unsigned char out[WD_SECURITY_PASSWORD_MAX_BYTES + 1u], size_t* length) {
-    return password_input(-1, out, length, false);
+    return password_input(out, length, false);
 }

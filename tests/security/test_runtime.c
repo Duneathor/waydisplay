@@ -393,7 +393,18 @@ static void dispatch_control(struct wd_security_session_registry* client, struct
     WD_TEST_CHECK(wd_secure_control_dispatch_step(&rx, wd_now_ns(), receive_control, &t) == -ESTALE);
     WD_TEST_CHECK(!t.received);
 }
+static int test_password(void* context, unsigned char* out, size_t capacity, size_t* length) {
+    const char* value = context;
+    *length           = strlen(value);
+    if (*length > capacity)
+        return -EINVAL;
+    memcpy(out, value, *length);
+    return 0;
+}
+
 static void admission(struct wd_security_runtime* server, int root, const struct wd_security_pin* pin) {
+    char password[] = "password";
+    char incorrect[] = "incorrect";
     struct wd_net_listener listener;
     wd_net_listener_init(&listener);
     struct wd_endpoint loopback = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -425,16 +436,11 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     struct wd_security_session_registry* cr = NULL;
     WD_TEST_CHECK(!wd_security_session_registry_create(&cr, NULL, NULL));
     struct wd_endpoint peer = {.sin_family = AF_INET, .sin_port = htons(listener.tcp_port), .sin_addr = loopback.sin_addr};
-    int                pass[2];
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
-    close(pass[1]);
     struct wd_secure_connect* attempt = NULL;
     struct wd_endpoint        wrong   = peer;
     wrong.sin_port ^= htons(1);
-    WD_TEST_CHECK(wd_secure_connect_start(&attempt, client, cr, &wrong, wd_secure_password_fd, &pass[0]) == -EINVAL && !attempt);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(wd_secure_connect_start(&attempt, client, cr, &wrong, test_password, password) == -EINVAL && !attempt);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, test_password, password));
     struct pollfd cp = wd_secure_connect_pollfd(attempt);
     WD_TEST_CHECK(cp.fd >= 0 && (fcntl(cp.fd, F_GETFL) & O_NONBLOCK) && (fcntl(cp.fd, F_GETFD) & FD_CLOEXEC));
     uint64_t end = wd_now_ns() + UINT64_C(5000000000);
@@ -462,20 +468,12 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     wd_security_handle current = wd_security_session_current(r);
     WD_TEST_CHECK(current && wd_security_control_state(wd_security_session_control(r, current)) == WD_SECURITY_CONTROL_NEGOTIATING);
     /* A cancelled/expired replacement must not retire the current client. */
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
-    close(pass[1]);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, test_password, password));
     WD_TEST_CHECK(wd_secure_connect_step(attempt, 0, wd_secure_connect_deadline(attempt)) == -ETIMEDOUT);
     WD_TEST_CHECK(wd_secure_connect_pollfd(attempt).fd == -1);
     wd_secure_connect_destroy(attempt);
     WD_TEST_CHECK(wd_security_session_current(cr) == ch);
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "incorrect", 9) == 9);
-    close(pass[1]);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, test_password, incorrect));
     end = wd_now_ns() + UINT64_C(5000000000);
     rc  = 0;
     while (rc >= 0 && rc != 1 && wd_now_ns() < end)
@@ -495,11 +493,7 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     WD_TEST_CHECK(!wd_security_runtime_client_load(&untrusted, root, endpoint));
     struct wd_security_auth_metrics before, after;
     wd_security_auth_pool_get_metrics(wd_security_runtime_auth_pool(server), &before);
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
-    close(pass[1]);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, untrusted, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, untrusted, cr, &peer, test_password, password));
     end = wd_now_ns() + UINT64_C(5000000000);
     rc  = 0;
     while (rc >= 0 && rc != 1 && wd_now_ns() < end)
@@ -527,11 +521,7 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     WD_TEST_CHECK(!wd_secure_control_dispatch_init(&old_client, cr, ch));
     WD_TEST_CHECK(!wd_secure_control_dispatch_init(&old_server, r, current));
     /* The loaded runtime retains its verified pin across reconnects. */
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
-    close(pass[1]);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, test_password, password));
     wd_secure_admission_clear(&a);
     struct wd_secure_server_loop loop;
     WD_TEST_CHECK(!wd_secure_server_loop_init(&loop, listener.listen_fd, server, r));
@@ -547,11 +537,7 @@ static void admission(struct wd_security_runtime* server, int root, const struct
     wd_secure_connect_destroy(attempt);
     WD_TEST_CHECK(wd_security_session_current(cr) == ch);
     WD_TEST_CHECK(wd_security_session_current(r) == current);
-    WD_TEST_CHECK(!pipe(pass));
-    WD_TEST_CHECK(write(pass[1], "password", 8) == 8);
-    close(pass[1]);
-    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, wd_secure_password_fd, &pass[0]));
-    close(pass[0]);
+    WD_TEST_CHECK(!wd_secure_connect_start(&attempt, client, cr, &peer, test_password, password));
     WD_TEST_CHECK(write(wake_pipe[1], "x", 1) == 1);
     WD_TEST_CHECK(!wd_secure_server_loop_turn(&loop, wake_pipe[0], 1, &wake, loop_generation, loop_receive, NULL, &lt));
     WD_TEST_CHECK(wake & POLLIN);

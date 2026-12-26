@@ -6,6 +6,8 @@
 
 namespace waydisplay {
 
+enum class ClientAudioMode : uint8_t { Auto, On, Disabled };
+
 struct ClientAudioPlayback;
 
 struct ClientAudioClockStatus {
