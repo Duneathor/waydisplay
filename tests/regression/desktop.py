@@ -42,8 +42,8 @@ def running(log, command, **env):
                     raise
 
 
-def server(port, launch):
-    return ["waydisplay-server", "-v", "--listen-ipv4", "127.0.0.1", "--tcp-port", str(port),
+def server(port, launch, *, verbose=True):
+    return ["waydisplay-server", *(["-v"] if verbose else []), "--listen-ipv4", "127.0.0.1", "--tcp-port", str(port),
             "--compositor-renderer", "pixman", "--video-encoder", "off", "--launch-command", launch]
 
 
@@ -54,20 +54,45 @@ def bus_id(address):
     return reply.stdout.split('"')[1] if not reply.returncode else None
 
 
+def check_bus_logging(address, log, *, verbose):
+    # A service that exits before claiming its name gives a synchronous reply
+    # after both the daemon and the service have written to stderr.
+    reply = sp.run(["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus",
+                    "/org/freedesktop/DBus", "org.freedesktop.DBus.StartServiceByName",
+                    "string:org.waydisplay.LogProbe", "uint32:0"],
+                   env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address), capture_output=True, text=True, timeout=4)
+    if "org.freedesktop.DBus.Error.Spawn.ChildExited" not in reply.stderr:
+        raise RuntimeError(f"failed to activate logging probe: {reply.stderr}")
+    output = log.read_text(errors="replace")
+    if "wd-app-stderr" not in output.splitlines():
+        raise RuntimeError("direct application stderr lost")
+    for marker in ("org.waydisplay.LogProbe", "wd-activated-stderr"):
+        if (marker in output) != verbose:
+            raise RuntimeError(f"unexpected visibility of {marker} with verbose={verbose}")
+
+
 def private_bus():
     host = bus_id(os.environ["DBUS_SESSION_BUS_ADDRESS"])
-    launch = 'printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$PROBE"; exec sleep 60'
+    services = Path("dbus-1/services")
+    services.mkdir(parents=True)
+    (services / "org.waydisplay.LogProbe.service").write_text(
+        "[D-BUS Service]\nName=org.waydisplay.LogProbe\nExec=/bin/sh -c 'echo wd-activated-stderr >&2; exit 1'\n")
+    launch = 'echo wd-app-stderr >&2; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$PROBE"; exec sleep 60'
     a, b = Path("a"), Path("b")
-    with running(Path("first.log"), server(5500, launch), PROBE=str(a.absolute())) as first:
+    with running(Path("first.log"), server(5500, launch, verbose=False),
+                 XDG_DATA_HOME=str(Path.cwd()), PROBE=str(a.absolute())) as first:
         wait_for(lambda: a.exists() and a.stat().st_size, "first application")
         address = a.read_text().strip()
         one = bus_id(address)
-        with running(Path("second.log"), server(5501, launch), PROBE=str(b.absolute())) as second:
+        check_bus_logging(address, Path("first.log"), verbose=False)
+        with running(Path("second.log"), server(5501, launch),
+                     XDG_DATA_HOME=str(Path.cwd()), PROBE=str(b.absolute())) as second:
             wait_for(lambda: b.exists() and b.stat().st_size, "second application")
             other = b.read_text().strip()
             two = bus_id(other)
             if not all([one, two, host]) or len({one, two, host}) != 3:
                 raise RuntimeError("session buses missing or shared")
+            check_bus_logging(other, Path("second.log"), verbose=True)
         if second.returncode or bus_id(other) or bus_id(address) != one:
             raise RuntimeError("second session shutdown leaked or affected first session")
     if first.returncode or bus_id(address) or bus_id(os.environ["DBUS_SESSION_BUS_ADDRESS"]) != host:
@@ -77,7 +102,7 @@ def private_bus():
         wait_for(lambda: Path("host").exists() and Path("host").stat().st_size, "host application")
         if bus_id(Path("host").read_text().strip()) != host:
             raise RuntimeError("explicit host session not respected")
-    return dict(distinct_buses=3, private_buses_stopped=2, host_opt_in=True)
+    return dict(distinct_buses=3, private_buses_stopped=2, host_opt_in=True, bus_logging_modes=["quiet", "verbose"])
 
 
 def taskbar():

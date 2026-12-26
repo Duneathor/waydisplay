@@ -1,14 +1,14 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include <fcntl.h>
-#include <poll.h>
-
 #include "wd_process.h"
 
 #include "waydisplay/wd_config.h"
+#include "waydisplay/wd_log.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -310,6 +310,12 @@ int wd_session_bus_start(struct wd_session_bus* bus, const struct wd_process_env
     if (!error)
     {
         error = posix_spawn_file_actions_adddup2(&actions, fd[1], STDOUT_FILENO);
+        /* Activated services inherit the daemon's stderr. Keep the address
+         * pipe and the output of independently launched applications intact. */
+        if (!error && !wd_log_is_verbose())
+        {
+            error = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+        }
         if (!error)
         {
             char* const argv[] = {(char*)"/usr/bin/dbus-daemon", (char*)"--session",         (char*)"--nofork",

@@ -6,7 +6,7 @@ file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/wd_xwayland.c" xwayland_source)
 file(READ "${WAYDISPLAY_SOURCE_DIR}/src/server/wd_pointer.c" pointer_source)
 
 foreach(required
-        "xwayland_view_set_minimized(view, true);"
+        "wd_xwayland_set_minimized(view, true);"
         "wlr_scene_node_set_enabled(&view->scene_tree->node"
         "xwayland_view_clear_focus_and_grabs(view);"
         "wl_signal_add(&xsurface->events.request_move, &view->xwayland_request_move);"
