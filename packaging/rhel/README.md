@@ -24,6 +24,27 @@ For NVIDIA encoding, the bundled FFmpeg must include `h264_nvenc` or `hevc_nvenc
 
 H.264 and HEVC encoding and decoding are enabled. AV1 decoding is enabled, but server AV1 encoding defaults to off because FFmpeg 7.1.5 can corrupt memory during encoder initialization. Use `--build-arg WAYDISPLAY_ENABLE_AV1_ENCODER=ON` only with a patched FFmpeg.
 
+## If the runtime check cannot load a repository
+
+The build writes the RPM before testing it in a fresh UBI container. The
+`artifacts` target exports files only after the runtime checks pass.
+The runtime stage installs the EPEL release RPM without loading repository
+metadata. It then loads the repositories in `RHEL_RUNTIME_REPOS`. On failure
+it clears the container's DNF cache and retries metadata loading once.
+
+If the retry fails, check the named repository and available space on the
+build host. To test the default RHEL BaseOS repository in isolation, run
+
+```sh
+podman run --rm registry.access.redhat.com/ubi9/ubi:9.9 \
+    dnf -v --refresh --disablerepo='*' --enablerepo=rhel-9-for-x86_64-baseos-rpms \
+    --setopt='*.skip_if_unavailable=False' makecache
+```
+
+After restoring repository access or storage, rerun the original build
+with the layer cache enabled. Use `packaging/rhel/Dockerfile.9.9` for RHEL.
+The `packaging/el9` directory contains the shared RPM scripts and spec.
+
 ## Install and connect
 
 Before installing, ask the administrator if the host may allow unprivileged io_uring. The package installs a system-wide setting for `kernel.io_uring_disabled=0` and applies it during installation. An administrator can override it in `/etc/sysctl.d/`. Removing the package removes its configuration file. The running kernel value may still need to be restored by the administrator.
