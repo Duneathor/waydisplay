@@ -52,7 +52,8 @@ void exercise_receiver(bool with_source) {
     const bool ring = event.fd != fd;
     std::printf("UDP receiver with_source=%d backend=%s\n", with_source, ring ? "io_uring" : "socket");
     Delivery delivery{fd, addr.sin_port};
-    auto drain = [&](uint32_t budget) {
+    auto     drain = [&](uint32_t budget) {
+        event.fd = client_async_udp_receiver_poll_fd(receiver);
         WD_TEST_CHECK(poll(&event, 1, 2000) == 1 && (event.revents & POLLIN));
         return with_source ? client_async_udp_receiver_drain_from(receiver, &delivery, record_source, budget)
                            : client_async_udp_receiver_drain(receiver, &delivery, record_packet, budget);
@@ -73,7 +74,8 @@ void exercise_receiver(bool with_source) {
     const auto stats = client_async_udp_receiver_stats(receiver);
     WD_TEST_CHECK(stats.completed == delivery.count && stats.failed == 0);
     WD_TEST_CHECK(stats.posted == stats.retired + stats.inflight && stats.accounting_errors == 0);
-    WD_TEST_CHECK((client_async_udp_receiver_take_inflight_max(receiver) > 0) == ring);
+    WD_TEST_CHECK((client_async_udp_receiver_take_inflight_max(receiver) > 0) ==
+                  (ring || client_async_udp_receiver_poll_fd(receiver) != fd));
 
     // The consumer can terminate the stream. Destroy must retire all posted
     // receives without closing the caller's socket, even on the fatal path.

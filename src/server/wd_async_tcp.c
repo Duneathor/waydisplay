@@ -14,6 +14,7 @@
 #include "waydisplay/wd_uring_perf.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <liburing.h>
 #include <limits.h>
 #include <stddef.h>
@@ -55,6 +56,8 @@ struct wd_async_tcp_message {
     struct iovec                 submit_iov[2];
     struct msghdr                submit_msg;
     bool                         submitted;
+    bool                         zc_submitted, zc_waiting;
+    int                          zc_result;
     wd_async_tcp_complete_fn     complete;
     void*                        user_data;
     uint8_t                      bytes[];
@@ -64,6 +67,7 @@ struct wd_async_tcp_sender {
     struct io_uring ring;
     WD_UP_OWNER
     bool                 ring_ready;
+    bool                 video_zc;
     uint64_t             secure_generation, secure_accepted;
     bool                 secure_failed;
     int                  secure_wake_fd;
@@ -301,7 +305,23 @@ static bool wd_async_tcp_submit_message(struct wd_async_tcp_sender* sender, stru
 
         msg->submit_msg.msg_iov    = msg->submit_iov;
         msg->submit_msg.msg_iovlen = iov_count;
-        io_uring_prep_sendmsg(sqe, sender->socket_pin.io_fd, &msg->submit_msg, MSG_NOSIGNAL);
+#ifdef WD_MODERN_URING
+        // Keep the small protocol prefix on the copied path. Only immutable
+        // encoder packets qualify. Never submit the prefix again on retry.
+        if (sender->video_zc && msg->message_type == WD_MSG_VIDEO_FRAME && msg->payload_size >= 16384 && send_size >= 16384)
+        {
+            send_size = msg->submit_iov[0].iov_len;
+            if (msg->bytes_sent < msg->inline_size)
+                io_uring_prep_send(sqe, sender->socket_pin.io_fd, msg->submit_iov[0].iov_base, send_size, MSG_MORE | MSG_NOSIGNAL);
+            else
+            {
+                io_uring_prep_send_zc(sqe, sender->socket_pin.io_fd, msg->submit_iov[0].iov_base, send_size, MSG_NOSIGNAL, 0);
+                msg->zc_submitted = true;
+            }
+        }
+        else
+#endif
+            io_uring_prep_sendmsg(sqe, sender->socket_pin.io_fd, &msg->submit_msg, MSG_NOSIGNAL);
     }
     else
     {
@@ -626,6 +646,18 @@ bool wd_async_tcp_sender_create(struct wd_async_tcp_sender** out_sender, uint32_
     }
 
     sender->ring_ready = wd_io_uring_try_init(&sender->ring, entries, WD_IO_URING_OPERATION_SEND | WD_IO_URING_OPERATION_SENDMSG | WD_IO_URING_OPERATION_ASYNC_CANCEL, "server TCP sender");
+#ifdef WD_MODERN_URING
+    const char* zc = getenv("WAYDISPLAY_VIDEO_SEND_ZC");
+    if (sender->ring_ready && zc && strcmp(zc, "1") == 0)
+    {
+        struct io_uring_probe* capabilities = io_uring_get_probe_ring(&sender->ring);
+        if (capabilities)
+        {
+            sender->video_zc = io_uring_opcode_supported(capabilities, IORING_OP_SEND_ZC);
+            io_uring_free_probe(capabilities);
+        }
+    }
+#endif
     sender->syscall_fallback = !sender->ring_ready;
     sender->socket_pin        = (struct wd_socket_pin)WD_SOCKET_PIN_INITIALIZER;
     sender->max_pending_bytes = WD_ASYNC_TCP_DEFAULT_MAX_PENDING_BYTES;
@@ -693,7 +725,40 @@ void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t
 
         struct wd_async_tcp_message* msg            = cqe_data;
         size_t                       submitted_size = 0;
-        WD_UP_COMPLETE(sender, msg, cqe);
+        int                          result         = cqe->res;
+#ifdef WD_MODERN_URING
+        bool zc_notification = false;
+        if (msg && msg->zc_submitted)
+        {
+            // The first CQE counts bytes. The notification only returns ownership.
+            // Hold the queue head through both, including on partial sends.
+            if (cqe->flags & IORING_CQE_F_NOTIF)
+            {
+                zc_notification = true;
+                result          = msg->zc_waiting ? msg->zc_result : -EIO;
+                msg->zc_waiting = false;
+            }
+            else if (cqe->flags & IORING_CQE_F_MORE)
+            {
+                msg->zc_waiting = true;
+                msg->zc_result  = result;
+                WD_UP_COMPLETE(sender, msg, cqe);
+                WD_UP_SEEN(sender, cqe);
+                continue;
+            }
+            msg->zc_submitted = false;
+            if (result == -EINVAL || result == -ENOBUFS || result == -EOPNOTSUPP || result == -ENOMEM)
+            {
+                sender->video_zc = false;
+                result           = -EOPNOTSUPP;
+            }
+            WD_LOG_DEBUG("video send_zc completion: result=%d", result);
+        }
+#endif
+#ifdef WD_MODERN_URING
+        if (!zc_notification)
+#endif
+            WD_UP_COMPLETE(sender, msg, cqe);
 
         if (msg && msg->submitted)
         {
@@ -706,11 +771,11 @@ void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t
             }
         }
 
-        if (msg && wd_async_tcp_cqe_should_try_syscall(cqe->res))
+        if (msg && wd_async_tcp_cqe_should_try_syscall(result))
         {
             if (!sender->syscall_fallback)
             {
-                WD_LOG_WARN("io_uring TCP send result=%d for fd=%d message_type=%u; validating with nonblocking syscall fallback", cqe->res,
+                WD_LOG_WARN("io_uring TCP send result=%d for fd=%d message_type=%u; validating with nonblocking syscall fallback", result,
                             msg->fd, msg->message_type);
             }
             sender->syscall_fallback = true;
@@ -724,10 +789,10 @@ void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t
         {
             sender->failed++;
         }
-        else if (wd_async_tcp_advance(msg->total_size, &msg->bytes_sent, cqe->res) == WD_ASYNC_TCP_SEND_FAILED)
+        else if (wd_async_tcp_advance(msg->total_size, &msg->bytes_sent, result) == WD_ASYNC_TCP_SEND_FAILED)
         {
             sender->failed++;
-            wd_async_tcp_record_transport_failure(sender, msg, cqe->res);
+            wd_async_tcp_record_transport_failure(sender, msg, result);
             wd_async_tcp_pending_remove(sender, msg);
             wd_async_tcp_complete_message(msg, false);
             wd_async_tcp_message_destroy(msg);
@@ -745,7 +810,7 @@ void wd_async_tcp_sender_reap_up_to(struct wd_async_tcp_sender* sender, uint32_t
             }
             else
             {
-                if (cqe->res >= 0 && (size_t)cqe->res < submitted_size)
+                if (result >= 0 && (size_t)result < submitted_size)
                 {
                     sender->partial_resubmits++;
                     WD_UP_PARTIAL(sender);
@@ -1012,7 +1077,7 @@ static void wd_async_tcp_sender_request_cancels(struct wd_async_tcp_sender* send
 
     for (struct wd_async_tcp_message* msg = sender->pending_head; msg; msg = msg->next)
     {
-        if (!msg->submitted)
+        if (!msg->submitted || msg->zc_waiting)
         {
             continue;
         }
@@ -1083,6 +1148,38 @@ static void wd_async_tcp_sender_fail_all_after_ring_exit(struct wd_async_tcp_sen
     sender->inflight = 0;
 }
 
+#ifdef WD_MODERN_URING
+// A peer can retain pinned pages past the normal shutdown budget. Keep
+// the ring and the immutable video packet alive until the terminal CQE.
+// All callbacks run on the session owner before handing off this ring.
+static void* wd_async_tcp_finish_zc(void* arg) {
+    struct wd_async_tcp_sender*  sender = arg;
+    struct wd_async_tcp_message* msg    = sender->pending_head;
+    while (true)
+    {
+        struct io_uring_cqe* cqe = NULL;
+        int                  rc  = io_uring_wait_cqe(&sender->ring, &cqe);
+        if (rc == -EINTR || rc == -EAGAIN)
+            continue;
+        if (rc < 0)
+        {
+            WD_LOG_ERROR("Cannot verify send_zc buffer release (%d), retaining outstanding packet", rc);
+            // Fail closed on a broken ring. This packet cannot safely be reused.
+            msg->payload_owner = NULL;
+            break;
+        }
+        bool done = io_uring_cqe_get_data(cqe) == msg && !(cqe->flags & IORING_CQE_F_MORE);
+        WD_UP_SEEN(sender, cqe);
+        if (done)
+            break;
+    }
+    WD_UP_EXIT(sender, "wd_async_tcp");
+    wd_async_tcp_message_destroy(msg);
+    free(sender);
+    return NULL;
+}
+#endif
+
 void wd_async_tcp_sender_destroy(struct wd_async_tcp_sender* sender) {
     if (!sender)
     {
@@ -1091,6 +1188,26 @@ void wd_async_tcp_sender_destroy(struct wd_async_tcp_sender* sender) {
 
     if (!sender->secure_generation && !wd_async_tcp_sender_drain(sender))
     {
+#ifdef WD_MODERN_URING
+        struct wd_async_tcp_message* msg = sender->pending_head;
+        if (sender->ring_ready && msg && msg->submitted && msg->zc_submitted && !sender->submit_retry_pending)
+        {
+            wd_async_tcp_sender_fail_unsubmitted(sender);
+            wd_async_tcp_complete_message(msg, false);
+            msg->complete = NULL;
+            wd_socket_pin_reset(&sender->socket_pin);
+            pthread_t thread;
+            if (!pthread_create(&thread, NULL, wd_async_tcp_finish_zc, sender))
+            {
+                (void)pthread_detach(thread);
+            }
+            else
+            {
+                (void)wd_async_tcp_finish_zc(sender);
+            }
+            return;
+        }
+#endif
         WD_LOG_WARN("async TCP sender destroy timed out; forcing io_uring teardown");
     }
 

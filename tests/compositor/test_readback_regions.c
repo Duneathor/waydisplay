@@ -62,6 +62,15 @@ static int check_frame_sequence(void) {
 }
 
 int main(void) {
+    const uint32_t                  src[2][4] = {{1, 2, 3, 0}, {4, 5, 6, 0}};
+    uint32_t                        dst[6]    = {0};
+    const struct wd_readback_region rects[]   = {{1, 0, 1, 2}, {2, 1, 1, 1}};
+    CHECK(wd_readback_copy_regions(dst, 3, 2, (const uint8_t*)src, sizeof(src[0]), 3, 2, rects, 2));
+    CHECK(dst[0] == 0 && dst[2] == 0 && dst[3] == 0);
+    CHECK(dst[1] == 0xff000002 && dst[4] == 0xff000005 && dst[5] == 0xff000006);
+    CHECK(!wd_readback_copy_regions(dst, 3, 2, (const uint8_t*)src, 8, 3, 2, rects, 2));
+    CHECK(!wd_readback_copy_regions(dst, 2, 2, (const uint8_t*)src, 16, 3, 2, rects, 2));
+    CHECK(!wd_readback_copy_regions(dst, 3, 2, (const uint8_t*)src, 16, 3, 1, rects, 2));
     CHECK(check_frame_sequence() == 0);
     /* Guard the readback work budget independently of renderer speed. */
     bool desktop_damage[120 * 64] = {false};

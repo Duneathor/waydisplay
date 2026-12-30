@@ -3,8 +3,16 @@ name: Arch regression and performance
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: Regression suite
+        type: choice
+        default: standard
+        options:
+          - standard
+          - linux-matrix
+          - wan
       seconds:
-        description: Measured seconds per case (15 base cases plus detected GPU cases, 10 to 300 seconds each)
+        description: Measured seconds per case (10 to 300)
         required: true
         type: number
         default: 25
@@ -20,9 +28,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Arch package and run regression suite
         env:
+          SUITE: ${{ inputs.suite }}
           CASE_SECONDS: ${{ inputs.seconds }}
           RESULTS_DIR: out/regression/manual
-        run: bash tests/regression/run.sh --seconds "$CASE_SECONDS"
+        run: |
+          case "$SUITE" in
+            standard) args=() ;;
+            linux-matrix) args=(--linux-matrix) ;;
+            wan) args=(--wan) ;;
+            *) exit 2 ;;
+          esac
+          bash tests/regression/run.sh "${args[@]}" --seconds "$CASE_SECONDS"
       - name: Upload report and diagnostics
         if: always()
         uses: actions/upload-artifact@v4

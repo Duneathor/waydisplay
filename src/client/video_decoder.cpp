@@ -439,7 +439,7 @@ bool decoder_config_matches(const ClientVideoDecoder* decoder, const ClientVideo
            decoder->config.width == config.width && decoder->config.height == config.height &&
            decoder->config.coded_width == config.coded_width && decoder->config.coded_height == config.coded_height &&
            decoder->config.target_fps == config.target_fps && decoder->config.codec == config.codec &&
-           decoder->config.decode_mode == config.decode_mode && decoder->config.prefer_gpu_output == config.prefer_gpu_output;
+           decoder->config.decode_mode == config.decode_mode;
 }
 
 #if WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER
@@ -560,20 +560,28 @@ bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder, const wd_video_frame
     }
 
     const AVDRMFrameDescriptor* descriptor = reinterpret_cast<const AVDRMFrameDescriptor*>(drm_frame->data[0]);
-    if (descriptor->nb_layers != 1 || descriptor->layers[0].nb_planes <= 0 ||
-        descriptor->layers[0].nb_planes > static_cast<int>(WD_FRAME_MAX_PLANES))
+    // VAAPI drivers can describe NV12 as a composed layer or separate R8 and GR88 layers.
+    constexpr uint32_t nv12     = UINT32_C(0x3231564e);
+    const auto&        layer    = descriptor->layers[0];
+    const bool         composed = descriptor->nb_layers == 1 && layer.format == nv12 && layer.nb_planes == 2;
+    const bool         separate = descriptor->nb_layers == 2 && layer.format == UINT32_C(0x20203852) && layer.nb_planes == 1 &&
+                                  descriptor->layers[1].format == UINT32_C(0x38385247) && descriptor->layers[1].nb_planes == 1;
+    const auto*        frames =
+        decoder->frame->hw_frames_ctx ? reinterpret_cast<const AVHWFramesContext*>(decoder->frame->hw_frames_ctx->data) : nullptr;
+    if ((!composed && !separate) || !frames || frames->sw_format != AV_PIX_FMT_NV12 || descriptor->nb_objects < 1 ||
+        descriptor->nb_objects > AV_DRM_MAX_PLANES)
     {
         av_frame_free(&drm_frame);
-        decoder->gpu_output_fallbacks++;
+        ++decoder->gpu_output_fallbacks;
         return false;
     }
-
-    const AVDRMLayerDescriptor& layer = descriptor->layers[0];
     wd_frame_drm_plane          planes[WD_FRAME_MAX_PLANES]{};
-    for (int i = 0; i < layer.nb_planes; ++i)
+    for (int i = 0; i < 2; ++i)
     {
-        const int object_index = layer.planes[i].object_index;
-        if (object_index < 0 || object_index >= descriptor->nb_objects)
+        const auto& plane        = separate ? descriptor->layers[i].planes[0] : layer.planes[i];
+        const int   object_index = plane.object_index;
+        if (object_index < 0 || object_index >= descriptor->nb_objects || plane.pitch <= 0 || plane.offset < 0 || plane.pitch > INT32_MAX ||
+            plane.offset > INT32_MAX)
         {
             av_frame_free(&drm_frame);
             decoder->gpu_output_fallbacks++;
@@ -581,20 +589,32 @@ bool export_vaapi_frame_to_drm(ClientVideoDecoder* decoder, const wd_video_frame
         }
         const AVDRMObjectDescriptor& object = descriptor->objects[object_index];
         planes[i].fd                        = object.fd;
-        planes[i].stride                    = layer.planes[i].pitch;
-        planes[i].offset                    = layer.planes[i].offset;
+        planes[i].stride                    = plane.pitch;
+        planes[i].offset                    = plane.offset;
         planes[i].modifier                  = object.format_modifier;
     }
 
     output->clear();
-    if (!wd_frame_set_drm_prime_dup(&output->gpu_frame, header.width, header.height, layer.format, header.pts_usec, planes,
-                                    static_cast<uint32_t>(layer.nb_planes)))
+    if (!wd_frame_set_drm_prime_dup(&output->gpu_frame, header.width, header.height, nv12, header.pts_usec, planes, 2))
     {
         av_frame_free(&drm_frame);
         decoder->gpu_output_fallbacks++;
         return false;
     }
 
+    AVFrame* retained = av_frame_clone(decoder->frame);
+    if (!retained)
+    {
+        output->clear();
+        av_frame_free(&drm_frame);
+        return false;
+    }
+    output->hardware_surface = std::shared_ptr<void>(retained, [](void* ptr) {
+        auto* held = static_cast<AVFrame*>(ptr);
+        av_frame_free(&held);
+    });
+    output->bt709            = retained->colorspace == AVCOL_SPC_BT709;
+    output->full_range       = retained->color_range == AVCOL_RANGE_JPEG;
     output->format = ClientVideoPixelFormat::DRMPrime;
     output->width  = header.width;
     output->height = header.height;
@@ -807,6 +827,29 @@ bool activate_next_output(ClientVideoDecoder* decoder, ClientDecodedVideoFrame* 
     return true;
 }
 #endif
+
+bool ClientVideoFrameBuffer::download_nv12() {
+#if WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER &&                                                                                                \
+    (WAYDISPLAY_HAVE_H265_CLIENT_DECODER || WAYDISPLAY_HAVE_H264_CLIENT_DECODER || WAYDISPLAY_HAVE_AV1_CLIENT_DECODER)
+    if (!gpu_valid() || !hardware_surface)
+        return false;
+    AVFrame* cpu = av_frame_alloc();
+    if (!cpu)
+        return false;
+    bool ok = av_hwframe_transfer_data(cpu, static_cast<AVFrame*>(hardware_surface.get()), 0) >= 0 && cpu->format == AV_PIX_FMT_NV12 &&
+              cpu->width >= int(width) && cpu->height >= int(height);
+    if (ok)
+    {
+        const uint8_t* planes[3] = {cpu->data[0], cpu->data[1], nullptr};
+        ok = client_video_decoder_copy_visible_planes(ClientVideoPlaneLayout::NV12, planes, cpu->linesize, cpu->width, cpu->height, width,
+                                                      height, *this);
+    }
+    av_frame_free(&cpu);
+    return ok;
+#else
+    return false;
+#endif
+}
 
 bool client_video_decoder_create(ClientVideoDecoder** out_decoder) {
     if (!out_decoder)
@@ -1030,6 +1073,7 @@ bool client_video_decoder_configure(ClientVideoDecoder* decoder, const ClientVid
 
     if (decoder_config_matches(decoder, config)) [[likely]]
     {
+        decoder->config.prefer_gpu_output = config.prefer_gpu_output;
         return true;
     }
 

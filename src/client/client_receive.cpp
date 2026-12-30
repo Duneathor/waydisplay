@@ -341,6 +341,8 @@ bool process_udp_datagram(ClientState& state, TileReassembler& reassembler, Clie
             }
         }
 
+        if (completed.input_sequence != 0)
+            wake_render |= !state.pending_input_present.exchange(true, std::memory_order_release);
         if (completed.completed_timestamp_ns != 0)
         {
             std::lock_guard<std::mutex> present_lock(state.present_mutex);

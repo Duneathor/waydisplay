@@ -6,7 +6,8 @@
 #include <semaphore.h>
 #include <stdatomic.h>
 
-#define WD_ENCODE_BATCH_LIMIT (WD_STREAM_ENCODER_MAX_THREADS * WD_STREAM_ENCODER_QUEUE_WAVES)
+#define WD_DENSE_QUEUE_WAVES  24u
+#define WD_ENCODE_BATCH_LIMIT (WD_STREAM_ENCODER_MAX_THREADS * WD_DENSE_QUEUE_WAVES)
 
 /* One pool, one batch at a time. The owner starts the batch under the work
  * mutex and drains every completion before reusing any job or dispatch slot.

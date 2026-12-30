@@ -1,5 +1,6 @@
 #pragma once
 
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_frame.h"
 #include "wd_pixel_buffer.h"
@@ -804,6 +805,8 @@ struct wd_net_state {
     bool                    client_connected;
     uint16_t                udp_payload_target;
     uint32_t                tcp_cap_kib;
+    uint8_t                 tcp_probe_ticks;
+    struct wd_tcp_pressure  tcp_pressure;
     bool                    tcp_tile_backlog;
     uint8_t                 tile_transport;
 
@@ -1011,6 +1014,7 @@ struct wd_server {
     struct wlr_viewporter*                   viewporter;
 #if WAYDISPLAY_ENABLE_XWAYLAND
     struct wlr_xwayland* xwayland;
+    struct wd_xwayland_log_pipe* xwayland_log;
     struct wl_listener   xwayland_ready;
     struct wl_listener   new_xwayland_surface;
     bool                 enable_xwayland;
@@ -1093,6 +1097,8 @@ struct wd_server {
     struct wl_listener request_set_selection;
     struct wl_listener request_set_primary_selection;
 
+    int                     frame_timer_fd;
+    struct wl_event_source* frame_timer_source;
     struct wl_event_source* frame_timer;
     uint64_t                frame_timer_deadline_ns;
     int                     input_wakeup_fd;

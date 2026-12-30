@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import run
-from windows_video import measure, input_metrics
+from windows_video import measure, input_metrics, pointer_offsets
+from tile_latency import check_output_mode, measure as measure_tiles, measure_cadence
 from report import ctest_result, endpoint, event, summary
 from gpu_probe import probe_nvenc, probe_vaapi, vaapi_paths, vaapi_prime_codecs
 from run import CASES, execute, live_command, nvenc_cases, step_environment, vaapi_prime_cases
@@ -58,6 +59,55 @@ class RegressionTest(unittest.TestCase):
             self.assertEqual(metrics["inputs_correlated"], 1)
             self.assertEqual(metrics["inputs_without_correlation"], 1)
             self.assertEqual(metrics["input_p95_ms"], 24)
+
+    def test_paired_input(self):
+        samples = list(pointer_offsets(12, 8, 1234))
+        self.assertEqual(samples, list(pointer_offsets(12, 8, 1234)))
+        self.assertNotEqual(samples, list(pointer_offsets(12, 8, 1235)))
+        self.assertEqual(len(samples), 96)
+        self.assertTrue(all(i / 8 < v < (i + 1) / 8 for i, v in enumerate(samples)))
+
+    def test_output_mode_window(self):
+        default = b"updated headless output mode to 1920x1080 refresh=60.000Hz\n"
+        active = b"updated headless output mode to 1920x1080 refresh=24.000Hz\n"
+        log = default + active + b"frame\n" + default + active
+        start = len(default + active)
+        check_output_mode(log, start, start + 6, "1920x1080", 24)
+        with self.assertRaises(ValueError):
+            check_output_mode(log, start, len(log), "1920x1080", 24)
+        with self.assertRaises(ValueError):
+            check_output_mode(log, start, start + 6, "1920x1080", 120)
+
+    def test_tile_cadence(self):
+        source = (b"perf-workload-step=1 ts=100\n"
+                  b"perf-capture: start_ns=110 worker_ns=120 read_ns=130 stream_ns=140 end_ns=1perf-workload-step=2 ts=200\n60 changed=8 processed=1 pending=3\n"
+                  b"perf-capture: start_ns=210 worker_ns=220 read_ns=235 stream_ns=240 end_ns=270 changed=8 processed=1 pending=0\n"
+                  b"perf-capture: start_ns=310 worker_ns=320 read_ns=330 stream_ns=340 end_ns=35 changed=8 processed=1 pending=0\n")
+        viewer = b"perf-frame: presented_ns=155\nperf-frame: presented_ns=185\nperf-frame: presented_ns=280\n"
+        samples = {}
+        metrics = measure_cadence(source, viewer, 0.5, samples)
+        self.assertEqual(metrics["drained_capture_fps"], 2)
+        self.assertEqual(metrics["capture_fps"], 4)
+        self.assertEqual(samples["encode_enqueue_ns"], [20, 30])
+        self.assertEqual(samples["frame_interval_ns"], [30, 95])
+        self.assertEqual(samples["source_interval_ns"], [100])
+        self.assertIsNone(measure_cadence(b"", b"", 1, {})["frame_interval_p99_ms"])
+
+    def test_tile_latency(self):
+        window = ("perf-input: sequence=5 offered_ns=3000000 queued=1\n"
+                  "perf-input: sequence=6 offered_ns=4000000 queued=1\n"
+                  "perf-input: sequence=7 offered_ns=5000000 queued=0\n"
+                  "perf-tile-receive: sequence=5 received_ns=5000000 processing_ns=6000000\n"
+                  "perf-tile-receive: sequence=5 received_ns=8000000 processing_ns=9000000\n")
+        viewer = window + "perf-present: sequence=5 presented_ns=3003000000\n"
+        server = "perf-tile-input: sequence=5 injected_ns=9000000000 enqueue_ns=9004000000\n"
+        metrics = measure_tiles(window, viewer, server)
+        self.assertEqual(metrics["inputs_without_correlation"], 1)
+        self.assertEqual(metrics["input_p95_ms"], 3000)
+        self.assertEqual(metrics["input_receive_p95_ms"], 2)
+        self.assertEqual(metrics["receive_processing_p95_ms"], 1)
+        self.assertEqual(metrics["receive_present_p95_ms"], 2998)
+        self.assertEqual(metrics["server_inject_enqueue_p95_ms"], 4)
 
     def test_telemetry(self):
         text = ("[2026-01-01 00:00:00.100] WayDisplay [stats]: tile-stream/interval: "

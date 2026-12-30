@@ -41,13 +41,15 @@ uint64_t wd_tcp_tile_queue_limit(uint64_t rate) {
     return limit < floor_bytes ? floor_bytes : (limit > ceiling ? ceiling : limit);
 }
 
-uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool backlogged, uint32_t cap_kib) {
+uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool budget_limited, bool backlogged, uint32_t cap_kib) {
     // Delivery samples cover one second. Idle desktops give no capacity signal.
     uint64_t rate = wd_bandwidth_clamp_link_rate(previous);
     if (backlogged && delivered < rate / 2u)
         rate = (3u * rate + delivered * 4u / 3u) / 4u;
-    else if (delivered >= rate * 3u / 5u)
-        rate += rate / 8u;
+    // A drained token bucket alone says nothing about TCP congestion.
+    // Probe faster only when the receiver confirms most of the tile budget.
+    else if (!backlogged && delivered >= rate * 3u / 5u)
+        rate += budget_limited ? rate : rate / 8u;
     return wd_bandwidth_session_rate(rate, cap_kib);
 }
 

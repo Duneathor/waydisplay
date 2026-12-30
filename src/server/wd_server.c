@@ -1,3 +1,4 @@
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_eventfd.h"
@@ -13,6 +14,7 @@
 #include "wd_renderer_policy.h"
 #include "wd_server_internal.h"
 #include "wd_stream_pipeline_internal.h"
+#include "wd_xwayland_log.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -21,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -380,8 +383,7 @@ void wd_server_wake_input(struct wd_server* server) {
     }
 }
 
-static void server_arm_frame_timer(struct wd_server* server, uint32_t delay_ms) {
-    const uint64_t deadline_ns = wd_now_ns() + (uint64_t)delay_ms * WD_NSEC_PER_MSEC;
+static void server_arm_deadline(struct wd_server* server, uint64_t deadline_ns) {
 
     /* Input wakes may advance a frame tick, including while another event
      * is due. Repeated wakes must leave an earlier tick armed. */
@@ -390,11 +392,32 @@ static void server_arm_frame_timer(struct wd_server* server, uint32_t delay_ms) 
         return;
     }
 
+    if (server->frame_timer_source)
+    {
+        const struct itimerspec timer = {
+            .it_value = {.tv_sec = (time_t)(deadline_ns / WD_NSEC_PER_SEC), .tv_nsec = (long)(deadline_ns % WD_NSEC_PER_SEC)}};
+        if (timerfd_settime(server->frame_timer_fd, TFD_TIMER_ABSTIME, &timer, NULL) == 0)
+        {
+            server->frame_timer_deadline_ns = deadline_ns;
+            return;
+        }
+        wl_event_source_remove(server->frame_timer_source);
+        server->frame_timer_source = NULL;
+        close(server->frame_timer_fd);
+    }
+    const uint64_t now      = wd_now_ns();
+    const uint64_t delay_ms = deadline_ns > now ? (deadline_ns - now + WD_NSEC_PER_MSEC - 1) / WD_NSEC_PER_MSEC : 1;
     if (wl_event_source_timer_update(server->frame_timer, (int)delay_ms) == 0)
     {
         server->frame_timer_deadline_ns = deadline_ns;
     }
 }
+
+static void server_arm_frame_timer(struct wd_server* server, uint32_t delay_ms) {
+    server_arm_deadline(server, wd_now_ns() + (uint64_t)delay_ms * WD_NSEC_PER_MSEC);
+}
+
+static bool server_promote_wlroots_scene_damage(struct wd_server* server);
 
 static int server_input_wakeup(int fd, uint32_t mask, void* data) {
     struct wd_server* server      = data;
@@ -421,9 +444,23 @@ static int server_input_wakeup(int fd, uint32_t mask, void* data) {
 
     server_apply_pending_compositor_requests(server);
     server_drain_pending_input(server);
-    if (server->frame_timer && server->scene_dirty && wd_stream_frame_worker_idle(server))
+    // A surface commit or worker completion can fall just after the
+    // service tick. Check actual damage, then wait only for admission.
+    if (server->frame_timer && wd_stream_frame_worker_idle(server) && (server->scene_dirty || server_promote_wlroots_scene_damage(server)))
     {
-        server_arm_frame_timer(server, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
+        pthread_mutex_lock(&server->net.lock);
+        const bool     ready    = server->net.client_connected && !server->net.config_update_pending;
+        const bool     input    = server->net.input_since_last_fresh_tile;
+        const uint64_t deadline = server->net.stream_policy.frame_pacing.next_deadline_ns;
+        pthread_mutex_unlock(&server->net.lock);
+        if (ready)
+        {
+            const uint64_t now = wd_now_ns();
+            if (input && deadline > now)
+                server_arm_frame_timer(server, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
+            else
+                server_arm_deadline(server, deadline > now ? deadline : now);
+        }
     }
 
     const uint64_t write_failures = atomic_exchange_explicit(&server->input_wakeup_write_failures, 0, memory_order_relaxed);
@@ -456,7 +493,23 @@ static void wd_server_reap_and_sample_async_locked(struct wd_server* server) {
     wd_async_tcp_sender_reap_up_to(server->net.control_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
     wd_async_tcp_sender_reap_up_to(server->net.selection_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
     wd_async_tcp_sender_reap_up_to(server->net.video_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
-    wd_async_udp_sender_reap_up_to(server->net.udp_tx, WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER);
+    // A 1080p update can produce 255 datagrams. Draining only 32 per
+    // service tick leaves completed sends (including the input marker)
+    // queued for many ticks. Stop on no progress or after a short slice.
+    struct wd_async_udp_sender* udp = server->net.udp_tx;
+    const uint32_t batch = WD_SERVER_FRAME_SERVICE_COMPLETIONS_PER_SENDER;
+    uint64_t pending = wd_async_udp_sender_pending_packets(udp);
+    const uint64_t start = pending > batch ? wd_now_ns() : 0;
+    for (unsigned pass = 0; pending && pass < 8; ++pass)
+    {
+        wd_async_udp_sender_reap_up_to(udp, batch);
+        const uint64_t remaining = wd_async_udp_sender_pending_packets(udp);
+        if (!remaining || remaining >= pending || !start || wd_now_ns() - start >= 250u * WD_NSEC_PER_USEC)
+        {
+            break;
+        }
+        pending = remaining;
+    }
 
     if (server->net.control_tx)
     {
@@ -707,6 +760,14 @@ static int server_frame_timer(void* data) {
     bool                  tile_stream_pass   = false;
     uint64_t              render_readback_ns = 0;
     enum wd_render_result render_result      = WD_RENDER_RESULT_IDLE;
+
+    // Keep the service tick for completions and housekeeping, but wake exactly
+    // on a capture boundary that falls before it.
+    pthread_mutex_lock(&server->net.lock);
+    const uint64_t capture_deadline = server->net.stream_policy.frame_pacing.next_deadline_ns;
+    pthread_mutex_unlock(&server->net.lock);
+    if (capture_deadline > t)
+        server_arm_deadline(server, capture_deadline);
 
     if (should_render)
     {
@@ -1646,7 +1707,19 @@ bool wd_server_apply_display_mode(struct wd_server* server, uint32_t width, uint
     return true;
 }
 
+static int server_frame_ready(int fd, uint32_t mask, void* data) {
+    (void)mask;
+    uint64_t count;
+    ssize_t  n;
+    do
+    {
+        n = read(fd, &count, sizeof(count));
+    } while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof(count) ? server_frame_timer(data) : 0;
+}
+
 static bool wd_server_init(struct wd_server* server, const struct wd_server_config* config) {
+    wd_linux_thread(WD_CPU_DISPLAY, 0, "wd-compositor");
     memset(server, 0, sizeof(*server));
     atomic_init(&server->gpu_capture.in_use, false);
     const char* policy   = getenv("WAYDISPLAY_SESSION_BUS");
@@ -1771,6 +1844,14 @@ static bool wd_server_init(struct wd_server* server, const struct wd_server_conf
         return false;
     }
 
+    server->frame_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (server->frame_timer_fd >= 0)
+    {
+        server->frame_timer_source =
+            wl_event_loop_add_fd(server->event_loop, server->frame_timer_fd, WL_EVENT_READABLE, server_frame_ready, server);
+        if (!server->frame_timer_source)
+            close(server->frame_timer_fd);
+    }
     server_arm_frame_timer(server, WD_SERVER_FRAME_SERVICE_MIN_INTERVAL_MS);
 
     setenv("WAYLAND_DISPLAY", server->socket_name, 1);
@@ -1804,6 +1885,12 @@ static void wd_server_destroy(struct wd_server* server) {
 
     wd_session_bus_stop(&server->session_bus);
 
+    if (server->frame_timer_source)
+    {
+        wl_event_source_remove(server->frame_timer_source);
+        server->frame_timer_source = NULL;
+        close(server->frame_timer_fd);
+    }
     if (server->frame_timer)
     {
         wl_event_source_remove(server->frame_timer);
@@ -1855,6 +1942,7 @@ static void wd_server_destroy(struct wd_server* server) {
      * the output and its allocator. The stream workers have released theirs. */
     wd_frame_reset(&server->captured_frame);
     wd_gpu_capture_reap(&server->gpu_capture);
+    wd_dma_cache_release(&server->gpu_capture.shm_maps);
 
     if (server->new_xdg_surface.link.prev && server->new_xdg_surface.link.next)
     {
@@ -1982,6 +2070,25 @@ static void server_request_network_stop(struct wd_server* server) {
     pthread_mutex_unlock(&server->net.lock);
 }
 
+#if WAYDISPLAY_ENABLE_XWAYLAND
+static void server_log_wlroots(enum wlr_log_importance level, const char* format, va_list args) {
+    // wlroots calls a custom logger for every level, including debug.
+    if (level > wlr_log_get_verbosity())
+        return;
+    if (level == WLR_ERROR && !wd_log_is_verbose() && strstr(format, "xcb error: op "))
+    {
+        char message[384];
+        va_list copy;
+        va_copy(copy, args);
+        const int length = vsnprintf(message, sizeof(message), format, copy);
+        va_end(copy);
+        if (length > 0 && (size_t)length < sizeof(message) && wd_xwm_window_gone(message))
+            return;
+    }
+    wd_log_message_va(level == WLR_ERROR ? WD_LOG_LEVEL_ERROR : WD_LOG_LEVEL_INFO, format, args);
+}
+#endif
+
 struct wd_server* wd_server_create(const struct wd_server_config* config) {
     if (!config)
     {
@@ -1995,7 +2102,12 @@ struct wd_server* wd_server_create(const struct wd_server_config* config) {
     }
 
     /* Renderer initialization diagnostics are needed before the server runs. */
-    wlr_log_init(wd_log_is_verbose() ? WLR_INFO : WLR_ERROR, NULL);
+    wlr_log_func_t logger = NULL;
+#if WAYDISPLAY_ENABLE_XWAYLAND
+    if (config->enable_xwayland && !wd_log_is_verbose())
+        logger = server_log_wlroots;
+#endif
+    wlr_log_init(wd_log_is_verbose() ? WLR_INFO : WLR_ERROR, logger);
 
     if (!wd_server_init(server, config))
     {

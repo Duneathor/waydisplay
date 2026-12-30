@@ -3,6 +3,7 @@
 #include "waydisplay/wd_generation.h"
 #include "waydisplay/wd_media_clock.h"
 #include "waydisplay/wd_net.h"
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_tile.h"
 #include "waydisplay/wd_time.h"
 #include "waydisplay/wd_zstd.h"
@@ -38,7 +39,7 @@
 
 static void wd_stream_encoder_pool_destroy(struct wd_server* server);
 static void wd_stream_encode_workspace_destroy(struct wd_server* server);
-static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server, uint16_t tile_id);
+static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server, uint16_t tile_id, uint64_t now, bool mark_region);
 static bool wd_stream_collect_wire_tile_base_ids(const struct wd_server* server, uint16_t tile_id, uint16_t tile_width,
                                                  uint16_t tile_height, uint16_t* out_ids, uint16_t* out_count, uint16_t max_count);
 static bool wd_stream_protocol_tile_for_base_tile(const struct wd_server* server, uint32_t base_tile_id, uint16_t* out_tile_id);
@@ -1202,7 +1203,7 @@ static void wd_stream_policy_update_video_frame_rate_locked(struct wd_stream_pol
     }
 }
 
-void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, struct wd_stats* stats) {
+void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, struct wd_stats* stats, bool probing_tile_budget) {
     if (!policy || !stats)
     {
         return;
@@ -1279,7 +1280,8 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
     const uint64_t normal_dirty_budget_blocked = stats->dirty_budget_blocked > stats->dirty_budget_blocked_full_refresh
                                                      ? stats->dirty_budget_blocked - stats->dirty_budget_blocked_full_refresh
                                                      : 0;
-    const bool budget_frame_pressure = normal_dirty_budget_blocked != 0 && (stats->dirty_tiles != 0 || stats->udp_fresh_tiles_sent != 0);
+    const bool     budget_frame_pressure =
+        !probing_tile_budget && normal_dirty_budget_blocked != 0 && (stats->dirty_tiles != 0 || stats->udp_fresh_tiles_sent != 0);
     const bool client_render_pressure_sample = wd_stream_client_render_pressure_sample(policy, stats);
     if (!policy->client_render_visible || !client_render_pressure_sample)
     {
@@ -1471,7 +1473,7 @@ void wd_stream_policy_update_health_locked(struct wd_stream_policy* policy, stru
         }
         else if (!video_frame_mode && budget_frame_pressure)
         {
-            pressure_reason = "UDP budget pressure";
+            pressure_reason = "tile budget pressure";
         }
         else if (client_render_pressure)
         {
@@ -1527,7 +1529,10 @@ bool wd_stream_policy_should_render_now(struct wd_server* server, uint64_t now_n
 
     const uint16_t output_refresh_hz = (uint16_t)((server->output_refresh_mhz + 500u) / 1000u);
     uint16_t       fps               = wd_stream_policy_capture_pacing_fps_locked(policy, output_refresh_hz);
-    if (wd_frame_pacing_due(&policy->frame_pacing, now_ns, fps))
+    const bool     interactive = net->input_since_last_fresh_tile && net->last_input_inject_ns > policy->frame_pacing.last_admitted_ns &&
+                                 policy->stream_mode == WD_STREAM_MODE_TILES && !net->tcp_tile_backlog &&
+                                 policy->fresh_tile_bucket.tokens >= (double)WD_NET_MTU_PROBE_PAYLOAD_HIGH;
+    if (wd_frame_pacing_admit(&policy->frame_pacing, now_ns, fps, interactive))
     {
         should = true;
     }
@@ -2026,7 +2031,7 @@ static void wd_stream_finish_udp_tile_delivery(struct wd_udp_tile_delivery* deli
                     const uint16_t tile_id = delivery->covered_base_ids[i];
                     if (tile_id < server->total_tiles && net->tiles && net->tiles[tile_id].generation <= delivery->generation)
                     {
-                        wd_detect_one_dirty_tile_into_queue_locked(server, tile_id);
+                        wd_detect_one_dirty_tile_into_queue_locked(server, tile_id, wd_now_ns(), true);
                     }
                 }
             }
@@ -2252,9 +2257,18 @@ static bool wd_stream_send_tile_payload_sized_locked(struct wd_server* server, u
             // on TCP. Saturation uses the normal dirty-tile retry path.
             const uint64_t limit = wd_tcp_tile_queue_limit(net->stream_policy.recent_link_bytes_per_second);
             packet_wire_size += WD_TCP_HEADER_WIRE_SIZE;
+            int pressure_fd = net->tcp_fd;
+#if WD_SECURITY_BACKEND_BUILT
+            // The protected sender uses a generation handle for writes. Sample
+            // its live socket under the same lock without retaining the fd.
+            if (net->security)
+                pressure_fd = wd_security_control_fd(net->secure_control);
+#endif
+            wd_linux_tcp_sample(&net->tcp_pressure, pressure_fd, limit, udp_send_start_ns);
             if (WD_UNLIKELY(packet_count != 1 || !net->control_tx))
                 async_status = WD_ASYNC_UDP_SEND_FAILED;
-            else if (net->config_update_pending || wd_async_tcp_sender_pending_bytes(net->control_tx) + packet_wire_size > limit)
+            else if (net->config_update_pending || wd_linux_tcp_full(wd_async_tcp_sender_pending_bytes(net->control_tx),
+                                                                     net->tcp_pressure.unsent, packet_wire_size, limit))
             {
                 if (!net->config_update_pending)
                     net->tcp_tile_backlog = true;
@@ -2385,7 +2399,7 @@ static void wd_stream_note_queue_age_locked(uint64_t enqueued_ns, uint64_t* samp
     *sum_ns += now - enqueued_ns;
 }
 
-static bool wd_dirty_queue_push_locked(struct wd_net_state* net, uint16_t tile_id, uint16_t total_tiles) {
+static bool wd_dirty_queue_push_locked(struct wd_net_state* net, uint16_t tile_id, uint16_t total_tiles, uint64_t now) {
     if (WD_UNLIKELY(!net || tile_id >= total_tiles || !net->dirty_queued))
     {
         return false;
@@ -2420,7 +2434,7 @@ static bool wd_dirty_queue_push_locked(struct wd_net_state* net, uint16_t tile_i
     net->dirty_queue_count++;
     if (net->dirty_queue_enqueued_ns)
     {
-        net->dirty_queue_enqueued_ns[tile_id] = wd_now_ns();
+        net->dirty_queue_enqueued_ns[tile_id] = now;
     }
 
     return true;
@@ -2590,7 +2604,7 @@ static void wd_stream_collapse_tile_queues_for_video_locked(struct wd_server* se
 static void wd_stream_mark_dirty_top_region_locked(struct wd_server* server, uint16_t base_tile_id);
 static void wd_stream_maybe_clear_dirty_top_region_for_base_locked(struct wd_server* server, uint16_t base_tile_id);
 
-static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server, uint16_t tile_id) {
+static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server, uint16_t tile_id, uint64_t now, bool mark_region) {
     if (!server || tile_id >= server->total_tiles)
     {
         return;
@@ -2605,17 +2619,13 @@ static void wd_detect_one_dirty_tile_into_queue_locked(struct wd_server* server,
             net->dirty_epochs[tile_id] = 1;
         }
     }
-    if (wd_dirty_queue_push_locked(net, tile_id, server->total_tiles))
-    {
-        wd_stream_mark_dirty_top_region_locked(server, tile_id);
-    }
-    else if (net->dirty_queued && net->dirty_queued[tile_id])
+    if (wd_dirty_queue_push_locked(net, tile_id, server->total_tiles, now) && mark_region)
     {
         wd_stream_mark_dirty_top_region_locked(server, tile_id);
     }
 }
 
-static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* server, uint16_t tile_id, bool force_changed) {
+static bool wd_framebuffer_tile_changed(struct wd_server* server, uint16_t tile_id, bool force_changed, bool rotated) {
     if (WD_UNLIKELY(!server || !server->frames.live.pixels || !server->frames.shadow.pixels || tile_id >= server->total_base_tiles ||
                     server->base_tiles_x == 0))
     {
@@ -2655,7 +2665,7 @@ static bool wd_framebuffer_tile_changed_and_update_shadow(struct wd_server* serv
         }
     }
 
-    if (changed)
+    if (changed && !rotated)
     {
         for (uint32_t row = 0; row < height; ++row)
         {
@@ -2694,7 +2704,7 @@ bool wd_stream_frame_force_full_refresh(struct wd_server* server) {
 }
 
 bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_damage_view* damage, bool force_full_refresh,
-                             bool cpu_framebuffer_refreshed, bool* changed_tiles, uint32_t changed_capacity,
+                             bool cpu_framebuffer_refreshed, bool rotated, bool* changed_tiles, uint32_t changed_capacity,
                              struct wd_stream_frame_analysis* analysis) {
     if (!server || !changed_tiles || !analysis || changed_capacity < server->total_base_tiles)
     {
@@ -2745,7 +2755,7 @@ bool wd_stream_analyze_frame(struct wd_server* server, const struct wd_stream_da
         }
 
         analysis->candidate_count++;
-        if (wd_framebuffer_tile_changed_and_update_shadow(server, (uint16_t)base_tile_id, !shadow_valid))
+        if (wd_framebuffer_tile_changed(server, (uint16_t)base_tile_id, !shadow_valid, rotated))
         {
             analysis->changed_base_tile_count++;
             uint16_t protocol_tile_id = 0;
@@ -2791,11 +2801,19 @@ static uint16_t wd_stream_apply_frame_analysis_locked(struct wd_server* server, 
         net->stats.framebuffer_diff_full_refreshes++;
     }
 
+    // One admission time per damage snapshot. For an entirely changed
+    // aligned grid, only the upper-left tile needs to enqueue each region.
+    const uint64_t now   = wd_now_ns();
+    const bool     dense = analysis->changed_tile_count == server->total_tiles && server->tiles_x && server->tile_width &&
+                           server->tile_height && WD_WIRE_TILE_MAX_WIDTH % server->tile_width == 0 &&
+                           WD_WIRE_TILE_MAX_HEIGHT % server->tile_height == 0;
     for (uint32_t tile_id = 0; tile_id < server->total_tiles; ++tile_id)
     {
         if (analysis->changed_tiles[tile_id])
         {
-            wd_detect_one_dirty_tile_into_queue_locked(server, (uint16_t)tile_id);
+            const bool mark = !dense || ((tile_id % server->tiles_x) * server->tile_width % WD_WIRE_TILE_MAX_WIDTH == 0 &&
+                                         (tile_id / server->tiles_x) * server->tile_height % WD_WIRE_TILE_MAX_HEIGHT == 0);
+            wd_detect_one_dirty_tile_into_queue_locked(server, (uint16_t)tile_id, now, mark);
         }
     }
     return analysis->changed_tile_count;
@@ -3015,7 +3033,7 @@ static struct wd_encode_workspace* wd_stream_encode_workspace_ensure(struct wd_s
 static void*    wd_stream_encoder_worker_main(void* data);
 static uint16_t wd_stream_encoder_thread_count(void);
 
-static uint16_t wd_stream_encode_batch_capacity(const struct wd_server* server, uint16_t available_jobs) {
+static uint16_t wd_stream_encode_batch_capacity(const struct wd_server* server, uint16_t available_jobs, uint64_t fresh_budget) {
     uint16_t workers = wd_stream_encoder_thread_count();
     if (server && server->net.encoder_pool)
     {
@@ -3025,20 +3043,17 @@ static uint16_t wd_stream_encode_batch_capacity(const struct wd_server* server, 
             workers = pool->thread_count;
         }
     }
-    return wd_tile_encode_pipeline_capacity(available_jobs, workers, WD_STREAM_ENCODER_QUEUE_WAVES);
+    // Amortize worker wakeups on dense updates. Reserve a full datagram
+    // per speculative job and keep repairs and constrained links shallow.
+    const uint16_t waves = available_jobs > workers * WD_STREAM_ENCODER_QUEUE_WAVES &&
+                                   fresh_budget >= (uint64_t)workers * WD_DENSE_QUEUE_WAVES * WD_UDP_PAYLOAD_TARGET
+                               ? WD_DENSE_QUEUE_WAVES
+                               : WD_STREAM_ENCODER_QUEUE_WAVES;
+    return wd_tile_encode_pipeline_capacity(available_jobs, workers, waves);
 }
 
 static uint16_t wd_stream_encoder_thread_count(void) {
-    long cpu_count = sysconf(_SC_NPROCESSORS_ONLN);
-    if (cpu_count < 2)
-    {
-        return 1;
-    }
-    if (cpu_count > (long)WD_STREAM_ENCODER_MAX_THREADS + (long)WD_STREAM_ENCODER_RESERVED_CPUS)
-    {
-        return WD_STREAM_ENCODER_MAX_THREADS;
-    }
-    return (uint16_t)(cpu_count - (long)WD_STREAM_ENCODER_RESERVED_CPUS);
+    return (uint16_t)wd_linux_encoder_count();
 }
 
 static void wd_stream_encoder_pool_destroy(struct wd_server* server) {
@@ -3876,6 +3891,7 @@ static void* wd_stream_encoder_worker_main(void* data) {
     }
 
     struct wd_encoder_pool* pool = worker->pool;
+    wd_linux_thread(WD_CPU_ENCODER, (unsigned)(worker - pool->workers), "wd-encode");
     pthread_mutex_lock(&pool->lock);
     for (;;)
     {
@@ -4294,7 +4310,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server, uint64_t
             break;
         }
 
-        const uint16_t              workspace_batch_capacity = wd_stream_encode_batch_capacity(server, net->retransmit_queue_count);
+        const uint16_t              workspace_batch_capacity = wd_stream_encode_batch_capacity(server, net->retransmit_queue_count, 0);
         struct wd_encode_workspace* workspace = wd_stream_encode_workspace_ensure(server, server->total_tiles, workspace_batch_capacity);
         if (!workspace)
         {
@@ -4354,7 +4370,7 @@ static void wd_stream_send_retransmits_locked(struct wd_server* server, uint64_t
 
         const uint64_t retx_input_sequence = 0;
 
-        uint16_t batch_capacity = wd_stream_encode_batch_capacity(server, region_count);
+        uint16_t batch_capacity = wd_stream_encode_batch_capacity(server, region_count, 0);
         if (batch_capacity == 0)
         {
             break;
@@ -4636,8 +4652,9 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
      */
     uint16_t       dirty_frame_tiles                   = 0;
     const uint16_t pending_tiles_at_frame_start        = net->dirty_queue_count;
-    const uint64_t dirty_budget_blocked_at_frame_start = net->stats.dirty_budget_blocked;
-    const uint64_t full_refresh_at_frame_start         = net->stats.framebuffer_diff_full_refreshes;
+    // A controller tick can rotate the counters while a batch runs unlocked.
+    bool       budget_pressure_this_frame = false;
+    const bool full_refresh_this_frame    = analysis && analysis->full_refresh;
 
     bool process_new_damage = detect_new_damage;
     if (process_new_damage && net->stream_policy.stream_mode == WD_STREAM_MODE_TILE_RECOVERY &&
@@ -4685,11 +4702,14 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
             wd_stream_tile_wire_bytes_for_payload(base_uncompressed_bytes, net->udp_payload_target, tile_input_sequence, false);
         if (minimum_wire_bytes == 0 || minimum_wire_bytes > remaining_byte_budget)
         {
+            budget_pressure_this_frame = true;
             net->stats.dirty_budget_blocked++;
+            if (process_new_damage && full_refresh_this_frame)
+                net->stats.dirty_budget_blocked_full_refresh++;
             break;
         }
 
-        uint16_t batch_capacity = wd_stream_encode_batch_capacity(server, net->dirty_region_count);
+        uint16_t batch_capacity = wd_stream_encode_batch_capacity(server, net->dirty_region_count, remaining_byte_budget);
         if (batch_capacity == 0)
         {
             break;
@@ -4777,7 +4797,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                 {
                     if (result->budget_blocked && net->dirty_region_count > 0)
                     {
+                        budget_pressure_this_frame = true;
                         net->stats.dirty_budget_blocked++;
+                        if (process_new_damage && full_refresh_this_frame)
+                            net->stats.dirty_budget_blocked_full_refresh++;
                         stop_sending = true;
                     }
                     wd_stream_requeue_dirty_top_region_locked(server, result->top_region_id);
@@ -4799,7 +4822,10 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                 const uint64_t current_budget        = wd_stream_tile_byte_budget_locked(net, false);
                 if (!wd_stream_result_fits_locked(server, result, current_budget, send_input_sequence))
                 {
+                    budget_pressure_this_frame = true;
                     net->stats.dirty_budget_blocked++;
+                    if (process_new_damage && full_refresh_this_frame)
+                        net->stats.dirty_budget_blocked_full_refresh++;
                     wd_stream_requeue_dirty_top_region_locked(server, result->top_region_id);
                     wd_stream_free_encode_result_payload(result);
                     stop_sending = true;
@@ -4855,7 +4881,6 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
                     {
                         wd_dirty_queue_note_cleared_locked(net, covered_id, server->total_tiles);
                     }
-                    wd_stream_maybe_clear_dirty_top_region_for_base_locked(server, covered_id);
                     wd_stream_mark_summary_dirty_locked(server, covered_id);
                 }
 
@@ -4877,8 +4902,13 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
 
         for (uint16_t ri = 0; ri < job_count; ++ri)
         {
+            // Every split belongs to this one top region. Reconcile it once
+            // after all its results, including stale and budget-limited jobs.
             const uint16_t top_id = jobs[ri].top_region_id;
-            wd_stream_requeue_dirty_top_region_locked(server, top_id);
+            if (wd_stream_top_region_still_dirty_locked(server, top_id))
+                wd_stream_requeue_dirty_top_region_locked(server, top_id);
+            else
+                wd_stream_remove_dirty_top_region_locked(server, top_id);
         }
 
         wd_stream_release_batch_payloads(jobs, job_count);
@@ -4904,13 +4934,6 @@ static bool wd_stream_send_tiles(struct wd_server* server, bool detect_new_damag
 
     if (process_new_damage)
     {
-        const bool budget_pressure_this_frame = net->stats.dirty_budget_blocked != dirty_budget_blocked_at_frame_start;
-        const bool full_refresh_this_frame    = net->stats.framebuffer_diff_full_refreshes != full_refresh_at_frame_start;
-        if (budget_pressure_this_frame && full_refresh_this_frame)
-        {
-            const uint64_t blocked_now = net->stats.dirty_budget_blocked - dirty_budget_blocked_at_frame_start;
-            net->stats.dirty_budget_blocked_full_refresh += blocked_now;
-        }
         wd_stream_note_mode_frame_locked(net, dirty_frame_tiles, pending_tiles_at_frame_start, server->total_tiles,
                                          budget_pressure_this_frame, full_refresh_this_frame);
     }

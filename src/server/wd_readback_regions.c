@@ -140,3 +140,27 @@ void wd_readback_publish_regions(uint32_t* destination, const uint32_t* scratch,
         }
     }
 }
+
+bool wd_readback_copy_regions(uint32_t* dst, uint32_t width, uint32_t height, const uint8_t* src, size_t pitch, uint32_t src_width,
+                              uint32_t src_height, const struct wd_readback_region* regions, size_t count) {
+    if (!dst || !src || !regions || !count || !height || !src_height || pitch / 4 < src_width || pitch > SIZE_MAX / src_height ||
+        width > SIZE_MAX / 4 / height)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const struct wd_readback_region r = regions[i];
+        if (r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0)
+            return false;
+        const uint64_t end_x = (uint64_t)r.x + r.width, end_y = (uint64_t)r.y + r.height;
+        if (end_x > width || end_y > height || end_x > src_width || end_y > src_height)
+            return false;
+        for (size_t y = (size_t)r.y; y < end_y; ++y)
+        {
+            uint32_t* row = dst + y * width + r.x;
+            memcpy(row, src + y * pitch + (size_t)r.x * 4, (size_t)r.width * 4);
+            for (int x = 0; x < r.width; ++x)
+                row[x] |= UINT32_C(0xff000000);
+        }
+    }
+    return true;
+}

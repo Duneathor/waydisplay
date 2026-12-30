@@ -28,10 +28,16 @@ int main() {
     CHECK(!wd_audio_limit_for_rate(999999, false, false));
     CHECK(wd_audio_limit_for_rate(wd_bandwidth_session_rate(10000000, 512), true, false));
     constexpr uint64_t initial = 1024u * 1024u;
-    CHECK(wd_tcp_tile_estimate(initial, 0, false, 0) == initial);
-    CHECK(wd_tcp_tile_estimate(initial, 2048, true, 0) < initial);
-    CHECK(wd_tcp_tile_estimate(initial, initial, true, 0) > initial);
-    CHECK(wd_tcp_tile_estimate(initial, initial, true, 512) == initial / 2);
+    CHECK(wd_tcp_tile_estimate(initial, 0, false, false, 0) == initial);
+    CHECK(wd_tcp_tile_estimate(initial, 2048, true, true, 0) < initial);
+    CHECK(wd_tcp_tile_estimate(initial, initial, true, true, 0) == initial);
+    CHECK(wd_tcp_tile_estimate(initial, initial, true, false, 512) == initial / 2);
+    CHECK(wd_tcp_tile_estimate(initial, initial / 3, true, false, 0) == initial);
+    CHECK(wd_tcp_tile_estimate(initial, initial, false, false, 0) == initial + initial / 8);
+    uint64_t estimate = initial;
+    for (int i = 0; i < 3; ++i)
+        estimate = wd_tcp_tile_estimate(estimate, estimate * 3 / 4, true, false, 0);
+    CHECK(estimate == initial * 8);
     CHECK(wd_tcp_tile_queue_limit(1) > 32768);
     CHECK(wd_tcp_tile_queue_limit(initial) == initial / 10);
     CHECK(wd_tcp_tile_queue_limit(UINT64_MAX) == WD_SERVER_CONTROL_TX_PENDING_BYTES / 8);

@@ -4,6 +4,8 @@
 #include "wd_async_tcp.h"
 
 #include <errno.h>
+#include <netinet/in.h>
+#include "waydisplay/wd_linux.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -217,6 +219,30 @@ static bool test_owned_slice_wire_and_lifetime(void) {
     return true;
 }
 
+static bool connect_loopback(int sockets[2]) {
+    int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t          len     = sizeof(address);
+    CHECK(bind(listener, (struct sockaddr*)&address, len) == 0);
+    CHECK(listen(listener, 1) == 0);
+    CHECK(getsockname(listener, (struct sockaddr*)&address, &len) == 0);
+    sockets[0] = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    CHECK(sockets[0] >= 0 && connect(sockets[0], (struct sockaddr*)&address, len) == 0);
+    sockets[1] = accept(listener, NULL, NULL);
+    close(listener);
+    CHECK(sockets[1] >= 0);
+    struct wd_tcp_pressure sample = {0};
+    wd_linux_tcp_sample(&sample, sockets[0], 65536, 1000000000ull);
+    CHECK(sample.fd == sockets[0] && sample.unsent == 0);
+    CHECK(sample.lowat == 0 || sample.lowat == 32768);
+    wd_linux_tcp_sample(&sample, sockets[0], 131072, 1000000001ull);
+    CHECK(sample.sampled_ns == 1000000000ull);
+    wd_linux_tcp_sample(&sample, sockets[0], 131072, 2000000000ull);
+    CHECK(sample.lowat == 0 || sample.lowat == 65536);
+    return true;
+}
+
 static bool test_hevc_owned_payload_wire_integrity(void) {
     struct wd_async_tcp_sender* sender = NULL;
     if (!wd_async_tcp_sender_create(&sender, 8))
@@ -225,7 +251,11 @@ static bool test_hevc_owned_payload_wire_integrity(void) {
     }
 
     int sockets[2] = {-1, -1};
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    if(getenv("WAYDISPLAY_TEST_TCP_LOOPBACK")) {
+        CHECK(connect_loopback(sockets));
+    } else {
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+    }
 
     /*
      * Make the sender's socket buffer deliberately small relative to the

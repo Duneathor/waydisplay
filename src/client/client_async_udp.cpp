@@ -21,6 +21,10 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+#include <array>
+#include <memory>
+#include <netinet/udp.h>
+#include "udp_multishot.hpp"
 
 namespace waydisplay {
 namespace {
@@ -31,6 +35,8 @@ void* const CANCEL_CQE = &g_cancel_cqe_tag;
 struct Buffer {
     WD_UP_REQUEST
     std::vector<uint8_t> bytes;
+    uint8_t*             view = nullptr;
+    alignas(cmsghdr) uint8_t ancillary[64]{};
     wd_endpoint          source{};
     iovec                iov{};
     msghdr               message{};
@@ -69,6 +75,18 @@ struct ClientAsyncUdpReceiver {
 
     std::vector<Buffer>  buffers;
     std::vector<Buffer*> prepared;
+    std::vector<std::pair<Buffer*, int>> completions;
+    static constexpr unsigned            batch_size = 16;
+    std::array<mmsghdr, batch_size>      messages{};
+    size_t                               maximum = 0;
+    uint32_t                             drops   = 0;
+    bool                                 gro = false, gro_reported = false, single = false;
+    std::mutex                           drain_mutex;
+#ifdef WD_MODERN_URING
+    std::unique_ptr<UdpMultishot> multi;
+    unsigned                      multi_entries = 0;
+    bool                          defer         = false;
+#endif
 
     uint64_t inflight              = 0;
     uint64_t inflight_max          = 0;
@@ -119,6 +137,8 @@ bool prepare_receive_locked(ClientAsyncUdpReceiver* receiver, Buffer& buffer) {
         buffer.source              = {};
         buffer.iov                 = {buffer.bytes.data(), buffer.bytes.size()};
         buffer.message             = {};
+        buffer.message.msg_control    = buffer.ancillary;
+        buffer.message.msg_controllen = sizeof(buffer.ancillary);
         buffer.message.msg_name    = &buffer.source;
         buffer.message.msg_namelen = sizeof(buffer.source);
         buffer.message.msg_iov     = &buffer.iov;
@@ -429,12 +449,34 @@ ClientAsyncUdpReceiver* create_receiver(int fd, uint32_t entries, size_t packet_
     receiver->fd          = fd;
     receiver->with_source = with_source;
     const uint32_t receive_op = with_source ? WD_IO_URING_OPERATION_RECVMSG : WD_IO_URING_OPERATION_RECV;
-    receiver->ring_ready = wd_io_uring_try_init(&receiver->ring, entries, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL,
-                                                "client UDP receiver");
-    receiver->buffers.resize(receiver->ring_ready ? entries : 1);
+    receiver->maximum         = packet_size;
+    const int yes             = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RXQ_OVFL, &yes, sizeof(yes));
+    const char* mode  = std::getenv("WAYDISPLAY_UDP_RX");
+    bool        batch = mode && !strcmp(mode, "batch");
+#ifdef UDP_GRO
+    const char* gro    = std::getenv("WAYDISPLAY_UDP_GRO");
+    int         enable = gro && !strcmp(gro, "1");
+    if (setsockopt(fd, IPPROTO_UDP, UDP_GRO, &enable, sizeof(enable)) == 0 && enable)
+    {
+        receiver->gro = true;
+        batch         = true;
+    }
+#endif
+#ifdef WD_MODERN_URING
+    if (!batch && mode && (!strcmp(mode, "multi") || !strcmp(mode, "defer")))
+    {
+        receiver->multi_entries = entries;
+        receiver->defer         = !strcmp(mode, "defer");
+        batch                   = true;
+    }
+#endif
+    receiver->ring_ready =
+        !batch && wd_io_uring_try_init(&receiver->ring, entries, receive_op | WD_IO_URING_OPERATION_ASYNC_CANCEL, "client UDP receiver");
+    receiver->buffers.resize(receiver->ring_ready ? entries : ClientAsyncUdpReceiver::batch_size);
     for (Buffer& buffer : receiver->buffers)
     {
-        buffer.bytes.resize(packet_size);
+        buffer.bytes.resize(receiver->gro ? std::max(packet_size, size_t(65536)) : packet_size);
     }
     if (!receiver->ring_ready)
     {
@@ -480,6 +522,14 @@ void client_async_udp_receiver_destroy(ClientAsyncUdpReceiver* receiver, ClientA
 
     {
         std::lock_guard<std::mutex> lock(receiver->mutex);
+#ifdef WD_MODERN_URING
+        if (receiver->multi)
+        {
+            receiver->multi.reset();
+            receiver->retired += receiver->inflight;
+            receiver->inflight = 0;
+        }
+#endif
         const bool                  drained = drain_destroy_locked(receiver);
         if (!drained)
         {
@@ -522,12 +572,36 @@ bool client_async_udp_receiver_ready(ClientAsyncUdpReceiver* receiver) {
     return !receiver->fatal;
 }
 
+#ifdef WD_MODERN_URING
+static void start_multishot_locked(ClientAsyncUdpReceiver* receiver) {
+    if (receiver->multi_entries)
+    {
+        unsigned entries = std::exchange(receiver->multi_entries, 0u);
+        auto     multi   = std::make_unique<UdpMultishot>();
+        if (multi->start(receiver->fd, entries, receiver->maximum, receiver->defer))
+        {
+            receiver->multi = std::move(multi);
+            ++receiver->submitted;
+            receiver->inflight = receiver->inflight_max = receiver->inflight_interval_max = 1;
+        }
+        else
+            WD_LOG_INFO("UDP multishot unavailable, using recvmmsg");
+    }
+}
+#endif
+
 int client_async_udp_receiver_poll_fd(ClientAsyncUdpReceiver* receiver) {
     if (!receiver)
     {
         return -1;
     }
     std::lock_guard<std::mutex> lock(receiver->mutex);
+#ifdef WD_MODERN_URING
+    if (!receiver->fatal)
+        start_multishot_locked(receiver);
+    if (!receiver->fatal && receiver->multi)
+        return receiver->multi->poll_fd();
+#endif
     return receiver->fatal ? -1 : (receiver->ring_ready ? receiver->ring.ring_fd : receiver->fd);
 }
 
@@ -539,6 +613,9 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
         return false;
     }
 
+    std::unique_lock<std::mutex> owner(receiver->drain_mutex, std::try_to_lock);
+    if (!owner)
+        return true; // another reader owns the shared slots
     if (max_packets == 0)
     {
         max_packets = WD_CLIENT_ASYNC_UDP_DEFAULT_DRAIN_BATCH;
@@ -546,41 +623,132 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
 
     if (!receiver->ring_ready)
     {
-        Buffer& buffer = receiver->buffers.front();
         std::unique_lock<std::mutex> lock(receiver->mutex);
-        for (uint32_t i = 0; i < max_packets && !receiver->fatal && !buffer.delivering; ++i)
-        {
-            socklen_t length = sizeof(buffer.source);
-            const ssize_t n = recvfrom(receiver->fd, buffer.bytes.data(), buffer.bytes.size(), MSG_DONTWAIT | MSG_TRUNC,
-                                       reinterpret_cast<sockaddr*>(&buffer.source), &length);
-            if (n < 0)
-            {
-                if (!is_transient_receive_error(errno)) [[unlikely]]
-                {
-                    ++receiver->failed;
-                    receiver->fatal = true;
-                }
-                break;
-            }
-            if (n == 0 || static_cast<size_t>(n) > buffer.bytes.size() ||
-                (receiver->with_source && (!wd_endpoint_valid(&buffer.source, length)))) [[unlikely]]
-                continue;
+        if (receiver->fatal)
+            return false;
+        auto deliver = [&](const wd_endpoint& source, uint8_t* ptr, size_t n) {
+            Buffer packet;
+            packet.view   = ptr;
+            packet.source = source;
             ++receiver->completed;
-            buffer.delivering = true;
             lock.unlock();
-            const bool ok = handler(buffer, static_cast<size_t>(n));
+            bool ok = handler(packet, n);
             lock.lock();
-            buffer.delivering = false;
-            if (!ok) [[unlikely]]
+            if (!ok)
+            {
+                receiver->fatal = true;
+                ++receiver->failed;
+            }
+            return ok;
+        };
+#ifdef WD_MODERN_URING
+        start_multishot_locked(receiver);
+        if (receiver->multi)
+        {
+            if (receiver->multi->drain(receiver->fd, max_packets, receiver->maximum, receiver->with_source, deliver))
+                return true;
+            receiver->multi.reset();
+            ++receiver->retired;
+            receiver->inflight = 0;
+            if (receiver->fatal)
+                return false;
+            WD_LOG_WARN("UDP multishot retired, using recvmmsg");
+        }
+#endif
+        // Persistent slots. Each GRO superpacket is split before source validation
+        // by the transport and before any secure datagram is opened.
+        while (max_packets)
+        {
+            auto& msgs = receiver->messages;
+            // Never consume a second GRO aggregate after reaching the packet budget.
+            unsigned count = receiver->gro || receiver->single ? 1 : std::min(max_packets, ClientAsyncUdpReceiver::batch_size);
+            for (unsigned i = 0; i < count; ++i)
+            {
+                Buffer& slot     = receiver->buffers[i];
+                slot.iov         = {slot.bytes.data(), slot.bytes.size()};
+                auto& m          = msgs[i].msg_hdr;
+                m                = {};
+                m.msg_iov        = &slot.iov;
+                m.msg_iovlen     = 1;
+                m.msg_control    = slot.ancillary;
+                m.msg_controllen = sizeof(slot.ancillary);
+                if (receiver->with_source)
+                {
+                    m.msg_name    = &slot.source;
+                    m.msg_namelen = sizeof(slot.source);
+                }
+            }
+            int n = receiver->single ? -1 : recvmmsg(receiver->fd, msgs.data(), count, MSG_DONTWAIT | MSG_TRUNC, nullptr);
+            if (receiver->single || (n < 0 && (errno == ENOSYS || errno == EPERM)))
+            {
+                receiver->single = true;
+                count            = 1;
+                const auto bytes = recvmsg(receiver->fd, &msgs[0].msg_hdr, MSG_DONTWAIT | MSG_TRUNC);
+                if (bytes >= 0)
+                {
+                    msgs[0].msg_len = static_cast<unsigned>(bytes);
+                    n               = 1;
+                }
+            }
+            if (n < 0 && !is_transient_receive_error(errno))
             {
                 ++receiver->failed;
                 receiver->fatal = true;
+                return false;
             }
+            if (n <= 0)
+                break;
+            max_packets -= static_cast<unsigned>(n);
+            for (int i = 0; i < n; ++i)
+            {
+                Buffer& slot  = receiver->buffers[i];
+                auto&   m     = msgs[i].msg_hdr;
+                size_t  bytes = msgs[i].msg_len, segment = bytes;
+                if (!bytes || (m.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || bytes > slot.bytes.size() ||
+                    (receiver->with_source && !wd_endpoint_valid(&slot.source, m.msg_namelen)))
+                    continue;
+                for (auto* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+                {
+                    if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SO_RXQ_OVFL && c->cmsg_len >= CMSG_LEN(sizeof(uint32_t)))
+                    {
+                        uint32_t drops;
+                        memcpy(&drops, CMSG_DATA(c), sizeof(drops));
+                        if (drops != receiver->drops)
+                        {
+                            receiver->drops = drops;
+                            WD_LOG_STATS("UDP socket drops=%u", drops);
+                        }
+                    }
+#ifdef UDP_GRO
+                    if (receiver->gro && c->cmsg_level == IPPROTO_UDP && c->cmsg_type == UDP_GRO && c->cmsg_len >= CMSG_LEN(sizeof(int)))
+                    {
+                        int length = 0;
+                        memcpy(&length, CMSG_DATA(c), sizeof(length));
+                        segment = length > 0 ? static_cast<size_t>(length) : 0;
+                    }
+#endif
+                }
+                if (!segment || segment > receiver->maximum)
+                    continue;
+                if (segment < bytes && !receiver->gro_reported)
+                {
+                    WD_LOG_INFO("UDP GRO active: segment=%zu", segment);
+                    receiver->gro_reported = true;
+                }
+                for (size_t pos = 0; pos < bytes; pos += segment)
+                    if (!deliver(slot.source, slot.bytes.data() + pos, std::min(segment, bytes - pos)))
+                        return false;
+                const size_t extra = (bytes - 1) / segment;
+                max_packets -= static_cast<unsigned>(std::min<size_t>(max_packets, extra));
+            }
+            if (unsigned(n) < count)
+                break;
         }
-        return !receiver->fatal;
+        return true;
     }
 
-    std::vector<std::pair<Buffer*, int>> completed;
+    auto& completed = receiver->completions;
+    completed.clear();
     completed.reserve(std::min<uint32_t>(max_packets, WD_CLIENT_ASYNC_UDP_COMPLETION_RESERVE));
 
     {
@@ -590,54 +758,72 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
             return false;
         }
 
-        for (uint32_t processed = 0; processed < max_packets; ++processed)
+        while (max_packets)
         {
-            io_uring_cqe* cqe = nullptr;
-            if (WD_UP_PEEK(receiver, &cqe) != 0 || !cqe)
-            {
+            io_uring_cqe* batch[64];
+            unsigned      n = WD_UP_BATCH(receiver, batch, std::min(max_packets, 64u));
+            if (!n)
                 break;
-            }
-
-            void* data = io_uring_cqe_get_data(cqe);
-            if (data == CANCEL_CQE) [[unlikely]]
+            for (unsigned i = 0; i < n; ++i)
             {
-                WD_UP_CANCEL_COMPLETE(receiver, cqe);
-                receiver->cancels++;
-                WD_UP_SEEN(receiver, cqe);
-                continue;
-            }
+                io_uring_cqe* cqe = batch[i];
 
-            auto* buffer = static_cast<Buffer*>(data);
-            WD_UP_COMPLETE(receiver, buffer, cqe);
-            mark_buffer_complete_locked(receiver, buffer);
-
-            if (cqe->res > 0) [[likely]]
-            {
-                receiver->completed++;
-                if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
-                    (!receiver->with_source ||
-                     (wd_endpoint_valid(&buffer->source, buffer->message.msg_namelen) && !(buffer->message.msg_flags & MSG_TRUNC))))
-                    [[likely]]
+                void* data = io_uring_cqe_get_data(cqe);
+                if (data == CANCEL_CQE) [[unlikely]]
                 {
-                    buffer->delivering = true;
-                    completed.emplace_back(buffer, cqe->res);
-                }
-            }
-            else if (cqe->res < 0)
-            {
-                const int err = -cqe->res;
-                if (err == ECANCELED)
-                {
+                    WD_UP_CANCEL_COMPLETE(receiver, cqe);
                     receiver->cancels++;
+                    continue;
                 }
-                else if (!is_transient_receive_error(err))
+
+                auto* buffer = static_cast<Buffer*>(data);
+                WD_UP_COMPLETE(receiver, buffer, cqe);
+                mark_buffer_complete_locked(receiver, buffer);
+
+                if (cqe->res > 0) [[likely]]
                 {
-                    receiver->failed++;
-                    receiver->fatal = true;
+                    receiver->completed++;
+                    if (buffer && static_cast<size_t>(cqe->res) <= buffer->bytes.size() &&
+                        (!receiver->with_source || (wd_endpoint_valid(&buffer->source, buffer->message.msg_namelen) &&
+                                                    !(buffer->message.msg_flags & MSG_TRUNC)))) [[likely]]
+                    {
+                        if (receiver->with_source)
+                        {
+                            for (auto* cm = CMSG_FIRSTHDR(&buffer->message); cm; cm = CMSG_NXTHDR(&buffer->message, cm))
+                            {
+                                if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SO_RXQ_OVFL &&
+                                    cm->cmsg_len >= CMSG_LEN(sizeof(uint32_t)))
+                                {
+                                    uint32_t drops;
+                                    memcpy(&drops, CMSG_DATA(cm), sizeof(drops));
+                                    if (drops != receiver->drops)
+                                    {
+                                        receiver->drops = drops;
+                                        WD_LOG_STATS("UDP socket drops=%u", drops);
+                                    }
+                                }
+                            }
+                        }
+                        buffer->delivering = true;
+                        completed.emplace_back(buffer, cqe->res);
+                    }
+                }
+                else if (cqe->res < 0)
+                {
+                    const int err = -cqe->res;
+                    if (err == ECANCELED)
+                    {
+                        receiver->cancels++;
+                    }
+                    else if (!is_transient_receive_error(err))
+                    {
+                        receiver->failed++;
+                        receiver->fatal = true;
+                    }
                 }
             }
-
-            WD_UP_SEEN(receiver, cqe);
+            WD_UP_ADVANCE(receiver, n);
+            max_packets -= n;
         }
     }
 
@@ -667,7 +853,10 @@ template <typename Handler> bool drain_receiver(ClientAsyncUdpReceiver* receiver
 bool client_async_udp_receiver_drain(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpPacketHandler handler,
                                      uint32_t max_packets) {
     return receiver && !receiver->with_source && handler &&
-           drain_receiver(receiver, [=](Buffer& buffer, size_t size) { return handler(userdata, buffer.bytes.data(), size); }, max_packets);
+           drain_receiver(
+               receiver,
+               [=](Buffer& buffer, size_t size) { return handler(userdata, buffer.view ? buffer.view : buffer.bytes.data(), size); },
+               max_packets);
 }
 
 bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void* userdata, ClientAsyncUdpDatagramHandler handler,
@@ -675,7 +864,9 @@ bool client_async_udp_receiver_drain_from(ClientAsyncUdpReceiver* receiver, void
     return receiver && receiver->with_source && handler &&
            drain_receiver(
                receiver,
-               [=](Buffer& buffer, size_t size) { return handler(userdata, receiver->fd, buffer.source, buffer.bytes.data(), size); },
+               [=](Buffer& buffer, size_t size) {
+                   return handler(userdata, receiver->fd, buffer.source, buffer.view ? buffer.view : buffer.bytes.data(), size);
+               },
                max_packets);
 }
 

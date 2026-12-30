@@ -108,3 +108,19 @@ bool wd_frame_pacing_due(struct wd_frame_pacing_state* state, uint64_t now_ns, u
     }
     return true;
 }
+
+/* Borrow at most half a period from the next frame. Charge the full period to
+ * the original deadline so a continuous input stream cannot create extra slots. */
+bool wd_frame_pacing_admit(struct wd_frame_pacing_state* state, uint64_t now_ns, uint16_t fps, bool interactive) {
+    if (wd_frame_pacing_due(state, now_ns, fps))
+        return true;
+    if (!interactive || !state || !fps)
+        return false;
+    const uint64_t period = wd_frame_interval_ns(fps);
+    if (now_ns < state->last_admitted_ns || now_ns - state->last_admitted_ns < period / 2 ||
+        state->next_deadline_ns - now_ns > period / 2 || UINT64_MAX - state->next_deadline_ns < period)
+        return false;
+    state->last_admitted_ns = now_ns;
+    state->next_deadline_ns += period;
+    return true;
+}

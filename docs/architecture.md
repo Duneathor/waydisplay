@@ -44,6 +44,8 @@ The SDL thread copies dense or bounded updates directly into locked texture stor
 
 ## Transport and presentation diagnostics
 
+See [Linux performance](linux-performance.md) for deadline scheduling, TCP queue sampling, UDP receive modes, memory advice and optional GPU presentation.
+
 The server binds its TCP listener and UDP tile socket to the same IPv4 or IPv6 address, normally on port 5000. The optional MTU probe uses a separate temporary UDP socket. The Linux viewer resolves a busy default receive port before sending its hello and retains the negotiated destination across resizes. See [endpoint settings](deployment.md#ports-and-firewall-rules).
 
 The [viewer overlay](command-line.md#viewer-menu-and-clipboard) reuses the one-second telemetry sample. When hidden, it skips text formatting and drawing. Configure with `-DWAYDISPLAY_STATS_OVERLAY=OFF` to omit the menu item, text buffer and rendering code. The scheduler still receives transport feedback.

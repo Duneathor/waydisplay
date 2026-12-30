@@ -24,7 +24,7 @@ workers. `IMAGE` defaults to `waydisplay-regression:local`.
 
 For a manual GitHub run, put the workflow on the default branch. Under **Actions**
 open **Arch regression and performance**, choose **Run workflow**, select the
-branch and duration, then download the artifact from the completed run.
+branch, suite and duration, then download the artifact from the completed run.
 The workflow has no automatic triggers. It uploads available diagnostics on
 failure and keeps them for 14 days.
 
@@ -198,3 +198,42 @@ and [hardware checks](../../docs/hardware-acceptance.md) for those environments.
 ## Protocol v6 checks
 
 The normal CTest step includes `waydisplay.wan_300ms_loss_reorder` (deterministic virtual time), compact generation framing and the low-bandwidth audio policy. The `generation` step records bytes and CPU time for raw, direct Zstd and v6 batches.
+
+## Linux compute and network matrix
+
+Use these independent runs for the Linux client and server. This mode builds the Arch package, skips the Windows artifact build and runs the selected matrix. Use the main suite for CTest, hardware discovery and the other live scenarios.
+
+```sh
+bash tests/regression/run.sh --linux-matrix
+bash tests/regression/run.sh --linux-matrix --source sdl --warmup 2
+bash tests/regression/run.sh --wan
+WAYDISPLAY_UDP_RX=multi bash tests/regression/run.sh --linux-matrix --io-uring
+WAYDISPLAY_UDP_GSO=1 WAYDISPLAY_UDP_GRO=1 bash tests/regression/run.sh --linux-matrix
+```
+
+The primary case is 1920×1080 at 60 FPS. Every profile exercises 60, 24 and 120 FPS over UDP and TCP on a private Xvfb display. The test checks the workload output, server resolution, negotiated transport, requested cadence and presented dimensions. It uses full-surface motion, Pixman, software SDL, uncapped link estimation, plaintext and no video or audio. A seeded schedule issues eight pointer moves per second at randomized offsets. Use `--seed N` to repeat the timing pattern. The matrix accepts `--seconds 6` through `--seconds 300` per case and defaults to 25.
+
+The matrix draws the SDL workload directly into three reusable Wayland shared-memory buffers. This avoids an extra OpenGL blit through a software GPU on headless systems. Each buffer is reused only after the compositor releases it. The workload still redraws the entire scene and handles input. Building this mode requires the Wayland client development files. The matrix warms up for seven seconds before measuring sustained throughput. To compare the original SDL window path with the shared-memory path, run these commands in the regression environment on separate runs of the same display.
+
+```sh
+build=/work/packaging/arch/src/build-release
+for source in sdl shm; do
+    python3 tests/regression/tile_latency.py linux tcp 0 "$build/waydisplay_perf_live_workload" \
+        "/results/tcp-$source" 25 --compute --fps 60 --source "$source" --warmup 7 --seed 108060
+done
+```
+
+The local matrix measures twelve sessions, first idle and then with competing CPU workers. Both profiles share the same set of up to four allowed CPUs. The load phase adds one busy worker per two CPUs, with a minimum of one. A separate memory benchmark writes `memory.csv`.
+
+The WAN matrix runs six sessions in a new Docker network namespace with only loopback. Only this mode requests NET_ADMIN for network setup. The suite runs as the unprivileged builder. The host needs the `sch_netem` kernel module or built-in support. Each direction adds 150 ms of delay with 2 ms jitter, 1% loss and 2% reordering with 25% correlation. The runner verifies the qdisc and median TCP handshake time before testing. It saves qdisc counters after the run. An unavailable qdisc fails the run. Keep UDP offloads off for this test so a simulated loss corresponds to an individual datagram.
+
+`report.json` includes remote presentation rate, frame interval p99, input percentiles, correlation counts, per-process CPU use, socket drops and total loopback TX KiB/s. CPU use counts one fully occupied CPU as 100% and excludes the separately launched workload. Throughput includes both directions and protocol overhead. Each case saves its timing distributions in nanoseconds in `samples.json`. Compare the following rates over the same measurement window.
+
+| Metric | Event counted |
+| --- | --- |
+| `source_fps` | The workload submitted a new image. |
+| `capture_fps` | The server processed a captured frame. |
+| `drained_capture_fps` | A changed capture finished its send pass with the fresh tile queue empty. Data may still be in flight. |
+| `remote_present_fps` | SDL presented a remote update, which may cover only part of an image. |
+
+Capture stages record render and dispatch, readback, difference detection and snapshot preparation, then encoding and enqueue time. Each stage includes scheduling delays. A drained capture does not guarantee delivery or atomic presentation. Input percentiles use correlated samples only. A passing run establishes usable traffic and matching settings. Compare achieved FPS with the target, inspect the sample counts and repeat runs before treating tail differences as significant. The [Linux performance guide](../../docs/linux-performance.md) describes the optional backends and hardware checks.

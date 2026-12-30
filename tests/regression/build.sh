@@ -11,7 +11,7 @@ cd /work/packaging/arch
 runuser -u builder -- makepkg --printsrcinfo > /tmp/waydisplay.srcinfo
 mapfile -t packages < <(awk '$1 ~ /^(depends|makedepends|checkdepends)$/ {print $3}' /tmp/waydisplay.srcinfo)
 test "${#packages[@]}" -gt 0
-pacman -Syu --noconfirm --needed "${packages[@]}" wine ttf-dejavu xorg-server-xvfb xorg-xauth xdotool mesa vulkan-swrast libva-utils intel-media-driver x264 x265
+pacman -Syu --noconfirm --needed "${packages[@]}" wine ttf-dejavu xorg-server-xvfb xorg-xauth xdotool iproute2 mesa vulkan-swrast libva-utils intel-media-driver x264 x265
 pacman -Scc --noconfirm
 
 runuser -u builder -- env WAYDISPLAY_PACKAGE_REGRESSION=1 WAYDISPLAY_PACKAGE_LOG_LEVEL=DEBUG \

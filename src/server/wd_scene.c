@@ -853,6 +853,9 @@ static void surface_commit_tracker_handle_commit(struct wl_listener* listener, v
      * unrelated input event.
      */
     view_track_surface_commits(state->view);
+    // Defer the scene check until all wlroots commit listeners have run.
+    if (state->view->server && !state->view->server->scene_dirty)
+        wd_server_wake_input(state->view->server);
 }
 
 static void surface_commit_tracker_handle_destroy(struct wl_listener* listener, void* data) {

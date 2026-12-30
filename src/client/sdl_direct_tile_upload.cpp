@@ -106,6 +106,7 @@ void ClientTilePresentation::claim(ClientState& state, bool full) {
             includes_repair = true;
             state.pending_repair_present.store(false, std::memory_order_release);
         }
+        state.pending_input_present.store(false, std::memory_order_release);
         claim_tile_present_telemetry(state.pending_tile_telemetry, generations, state.remote_content_epoch, wd_now_ns(), telemetry);
     }
 }
@@ -165,6 +166,8 @@ void ClientTilePresentation::finish(ClientState& state, bool presented) {
     if (!presented) [[unlikely]]
     {
         requeue_tile_generation_updates(state.pending_present_generation, generations);
+        if (telemetry.input_sequence_count)
+            state.pending_input_present.store(true, std::memory_order_release);
         if (includes_repair)
         {
             state.pending_repair_present.store(true, std::memory_order_release);

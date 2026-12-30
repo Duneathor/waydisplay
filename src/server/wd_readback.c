@@ -244,9 +244,10 @@ enum wd_render_result wd_render_scene_and_readback_xrgb8888(struct wd_server* se
         goto commit_only;
     }
 
-    /* Keep sparse damage on the region path. A complete, linear render
-     * buffer can be read by the worker without a graphics context. */
-    if (full_readback && !wlr_renderer_is_pixman(server->renderer) && server->output->swapchain &&
+    /* The worker can publish sparse updates from a linear DMA-BUF only
+     * after its fence and CPU synchronization complete. */
+    if ((full_readback || (read_width == (int)server->display_width && read_height == (int)server->display_height)) &&
+        !wlr_renderer_is_pixman(server->renderer) && server->output->swapchain &&
         wlr_swapchain_has_buffer(server->output->swapchain, state.buffer) && wd_now_ns() >= server->linear_readback_retry_ns &&
         wd_gpu_capture_retain_linear(&server->gpu_capture, &state, &server->captured_frame))
     {

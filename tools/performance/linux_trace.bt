@@ -1,0 +1,37 @@
+#!/usr/bin/env bpftrace
+// Use host thread names even when the workload runs in a PID namespace.
+// Pass the server TCP port. UDP queue errors are host totals by errno.
+tracepoint:sched:sched_wakeup
+/str(args->comm) == "wd-compositor" || str(args->comm) == "wd-sdl" ||
+ str(args->comm) == "wd-client-net" || str(args->comm) == "wd-server-net" ||
+ str(args->comm) == "wd-encode" || str(args->comm) == "wd-frame" || str(args->comm) == "wd-video"/
+{
+    @ready[args->pid] = nsecs;
+}
+tracepoint:sched:sched_switch
+/@ready[args->next_pid]/
+{
+    @wake_to_run_us[str(args->next_comm)] = hist((nsecs - @ready[args->next_pid]) / 1000);
+    @dispatches[str(args->next_comm), cpu] = count();
+    delete(@ready[args->next_pid]);
+}
+tracepoint:sched:sched_migrate_task
+/str(args->comm) == "wd-compositor" || str(args->comm) == "wd-sdl" ||
+ str(args->comm) == "wd-client-net" || str(args->comm) == "wd-server-net" ||
+ str(args->comm) == "wd-encode" || str(args->comm) == "wd-frame" || str(args->comm) == "wd-video"/
+{
+    @migrations[str(args->comm)] = count();
+}
+tracepoint:tcp:tcp_retransmit_skb
+/args->sport == $1 || args->dport == $1/
+{
+    @tcp_retransmits = count();
+}
+tracepoint:udp:udp_fail_queue_rcv_skb
+{
+    @host_udp_queue_errors[args->rc] = count();
+}
+END
+{
+    clear(@ready);
+}

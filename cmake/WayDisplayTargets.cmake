@@ -8,6 +8,7 @@ add_library(waydisplay_common STATIC
     src/common/wd_buffer.c
     src/common/wd_frame.c
     src/common/wd_time.c
+    src/common/wd_linux.c
     src/common/wd_log.c
     src/common/wd_eventfd.c
     src/common/wd_io_uring.c
@@ -260,6 +261,11 @@ if(WAYDISPLAY_BUILD_CLIENT_SDL)
         src/client/sdl_direct_tile_upload.cpp
         src/client/sdl_viewer.cpp
     )
+    pkg_check_modules(DMABUF_VIEW QUIET IMPORTED_TARGET egl glesv2 libdrm)
+    if(DMABUF_VIEW_FOUND AND WAYDISPLAY_HAVE_VAAPI_CLIENT_DECODER)
+        target_link_libraries(waydisplay_client_sdl PRIVATE PkgConfig::DMABUF_VIEW)
+        target_compile_definitions(waydisplay_client_sdl PRIVATE WD_DMABUF_VIEW=1)
+    endif()
     set_target_properties(waydisplay_client_sdl PROPERTIES
         OUTPUT_NAME waydisplay-client
     )
@@ -488,6 +494,7 @@ if(WAYDISPLAY_BUILD_WLROOTS_SERVER)
             src/server/wd_xdg_decoration.c
             src/server/wd_wlroots_backend.c
             src/server/wd_xwayland.c
+            src/server/wd_xwayland_log.c
             src/server/wd_scene.c
             src/server/wd_taskbar.c
             src/server/wd_scene_graph.c

@@ -1,3 +1,4 @@
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_endpoint.h"
 #include "client_net.hpp"
 #include <netdb.h>
@@ -1575,7 +1576,8 @@ void handle_video_frame(ClientState& state, wd_buffer* owner, uint32_t payload_s
         config.codec            = packet.header.codec;
         config.decode_mode      = state.stream_config.video_decoder_mode;
         ClientVideoOutputCapabilities output_capabilities{};
-        output_capabilities.drm_prime_import = state.video_gpu_present_supported.load(std::memory_order_acquire);
+        output_capabilities.modifiers = output_capabilities.drm_prime_import =
+            state.video_gpu_present_supported.load(std::memory_order_acquire);
         config.prefer_gpu_output             = client_video_output_storage(true, output_capabilities) == ClientVideoOutputStorage::DrmPrime;
 
         const bool configured = client_video_decoder_configure(state.session.video_decoder, config);
@@ -2314,6 +2316,7 @@ void clear_audio_decode_queue(ClientState& state) {
 }
 
 void client_network_reader_main(ClientState* state) {
+    wd_linux_thread(WD_CPU_NETWORK, 0, "wd-client-net");
     if (!state)
     {
         return;
@@ -3465,6 +3468,7 @@ int start_secure_selection_connect(const wd_endpoint& peer) {
 }
 
 void client_secure_network_reader(ClientState* state) {
+    wd_linux_thread(WD_CPU_NETWORK, 0, "wd-client-net");
     auto&    app                        = *state;
     auto&    s                          = *app.session.secure;
     auto*    udp                        = client_receive_state_create(app);

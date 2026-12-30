@@ -1,3 +1,4 @@
+#include "sdl_dmabuf.hpp"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_selection.h"
@@ -1481,6 +1482,8 @@ bool upload_frame_region(ClientState& state, SDL_Texture* texture, uint32_t widt
 }
 
 struct VideoPresentInfo {
+    OwnedVideoTexture replacement{nullptr, SDL_DestroyTexture};
+    bool              imported       = false;
     bool     valid          = false;
     uint64_t frame_id       = 0;
     uint64_t pts_usec       = 0;
@@ -1499,8 +1502,9 @@ enum class VideoTextureUploadResult : uint8_t {
     Failed,
 };
 
-VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Texture* texture, uint32_t frame_width, uint32_t frame_height,
-                                                      ClientVideoFrameBuffer& frame, VideoPresentInfo& present_info) {
+VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Renderer* renderer, SDL_Texture* texture,
+                                                      uint32_t frame_width, uint32_t frame_height, ClientVideoFrameBuffer& frame,
+                                                      VideoPresentInfo& present_info) {
     const uint64_t started_ns          = wd_now_ns();
     uint64_t       frame_epoch         = 0;
     bool           dropped_for_audio   = false;
@@ -1638,11 +1642,39 @@ VideoTextureUploadResult upload_pending_video_texture(ClientState& state, SDL_Te
 
     const size_t expected_pixels = static_cast<size_t>(frame_width) * static_cast<size_t>(frame_height);
     if (frame_width == 0 || frame_height == 0 || !frame.valid() || frame.width != frame_width || frame.height != frame_height ||
-        frame.u_offset >= frame.bytes.size() || frame.v_offset >= frame.bytes.size())
+        (frame.cpu_valid() && (frame.u_offset >= frame.bytes.size() || frame.v_offset >= frame.bytes.size())))
     {
         return VideoTextureUploadResult::Failed;
     }
 
+    if (frame.gpu_valid())
+    {
+        if (state.video_gpu_present_supported.load(std::memory_order_acquire))
+            present_info.replacement.reset(import_dmabuf(renderer, frame));
+        if (present_info.replacement)
+        {
+            present_info.imported = true;
+            if (!wd_client_stream_ownership_is_current(&state.stream_ownership, frame_epoch, WD_CLIENT_CONTENT_OWNER_VIDEO))
+                return VideoTextureUploadResult::UploadedStale;
+            present_info.valid = true;
+            return VideoTextureUploadResult::Uploaded;
+        }
+        if (state.video_gpu_present_supported.exchange(false))
+        {
+            WD_LOG_WARN("DMA-BUF import failed, switching to CPU video upload");
+            ++state.stats.video_gpu_present_failures;
+        }
+        ++state.stats.video_gpu_present_fallbacks;
+        if (!frame.download_nv12())
+            return VideoTextureUploadResult::Failed;
+    }
+    if (texture->format == SDL_PIXELFORMAT_EXTERNAL_OES)
+    {
+        present_info.replacement.reset(create_video_texture(renderer, frame_width, frame_height));
+        if (!present_info.replacement)
+            return VideoTextureUploadResult::Failed;
+        texture = present_info.replacement.get();
+    }
     const uint8_t* y = frame.bytes.data();
     const uint8_t* u = frame.bytes.data() + frame.u_offset;
     const uint8_t* v = frame.bytes.data() + frame.v_offset;
@@ -2273,8 +2305,24 @@ int run_sdl_viewer(ClientState& state) {
 
     const char* requested = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
     const bool  software  = requested && !strcmp(requested, "software");
-    SDL_Window* window    = SDL_CreateWindow("WayDisplay Client", state.config.width, state.config.height,
-                                          software ? SDL_WINDOW_RESIZABLE : SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    // X11 supplies a native CPU framebuffer. Avoid a second software GL
+    // blit and SDL's simulated refresh wait when we already pace the viewer.
+    // Wayland can require its accelerated framebuffer even with software SDL.
+    const char* driver     = SDL_GetCurrentVideoDriver();
+    const bool  native_x11 = software && driver && !strcmp(driver, "x11");
+    if (native_x11)
+        SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_DEFAULT);
+    bool external = !software && dmabuf_requested();
+    if (external)
+        SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
+    SDL_Window* window =
+        SDL_CreateWindow("WayDisplay Client", state.config.width, state.config.height,
+                         software ? SDL_WINDOW_RESIZABLE : SDL_WINDOW_RESIZABLE | (external ? SDL_WINDOW_OPENGL : SDL_WINDOW_VULKAN));
+    if (!window && external)
+    {
+        external = false;
+        window   = SDL_CreateWindow("WayDisplay Client", state.config.width, state.config.height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    }
 
     if (!window)
     {
@@ -2298,11 +2346,19 @@ int run_sdl_viewer(ClientState& state) {
     update_render_feedback_visibility(state, window);
     state.render_feedback_focused.store((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0, std::memory_order_relaxed);
 
-    const char* renderer_driver = software ? "software" : "vulkan";
-    WD_LOG_INFO("SDL renderer vsync: %s", state.stream_config.disable_vsync ? "disabled" : "enabled");
+    const char* renderer_driver = software ? "software" : external ? "opengles2" : "vulkan";
+    const bool  paced_software =
+        native_x11 && !SDL_GetHintBoolean(SDL_HINT_FRAMEBUFFER_ACCELERATION, true) && !SDL_GetHintBoolean(SDL_HINT_RENDER_VSYNC, false);
+    const bool vsync = !state.stream_config.disable_vsync && !paced_software;
+    WD_LOG_INFO("SDL renderer vsync: %s", vsync ? "enabled" : paced_software ? "disabled (paced X11 software)" : "disabled");
     WD_LOG_INFO("SDL local present cap: %u fps", (unsigned)client_local_present_fps(state));
 
     SDL_Renderer* renderer = SDL_CreateRenderer(window, renderer_driver);
+    if (!renderer && external)
+    {
+        renderer_driver = "software";
+        renderer        = SDL_CreateRenderer(window, renderer_driver);
+    }
 
     if (!renderer)
     {
@@ -2314,12 +2370,12 @@ int run_sdl_viewer(ClientState& state) {
     const char* renderer_name = SDL_GetRendererName(renderer);
     WD_LOG_INFO("SDL renderer: requested=%s active=%s", renderer_driver, renderer_name ? renderer_name : "unknown");
 
-    /* SDL_UpdateYUVTexture is the only implemented video upload path here.
-     * Do not let the decoder retain DRM-PRIME frames merely because the SDL
-     * renderer itself happens to use Vulkan internally. */
-    state.video_gpu_present_supported.store(false, std::memory_order_release);
+    const bool supports_dma = external && dmabuf_supported(renderer);
+    state.video_gpu_present_supported.store(supports_dma, std::memory_order_release);
+    if (external)
+        WD_LOG_INFO("DMA-BUF presentation: %s", supports_dma ? "available" : "CPU fallback");
 
-    if (!SDL_SetRenderVSync(renderer, state.stream_config.disable_vsync ? SDL_RENDERER_VSYNC_DISABLED : 1))
+    if (!SDL_SetRenderVSync(renderer, vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED))
     {
         WD_LOG_ERROR("SDL_SetRenderVSync failed: %s", SDL_GetError());
         SDL_DestroyRenderer(renderer);
@@ -2529,13 +2585,15 @@ int run_sdl_viewer(ClientState& state) {
         const bool     remote_dirty_pending = video_frame_pending || dirty_grid_pending || queued_uploads != 0;
         const uint64_t frame_start_ns       = (local_frame_dirty || remote_dirty_pending) ? wd_now_ns() : 0;
         const bool repair_ready = !video_frame_pending && state.pending_repair_present.load(std::memory_order_acquire);
-        remote_frame_dirty = remote_dirty_pending &&
-            (local_frame_dirty || client_remote_frame_wait_ns(last_frame_start_ns, last_repair_frame_ns, frame_start_ns,
-                                                              client_local_present_interval_ns(state), repair_ready) == 0);
+        const bool     input_ready          = !video_frame_pending && state.pending_input_present.load(std::memory_order_acquire);
+        remote_frame_dirty =
+            remote_dirty_pending &&
+            (local_frame_dirty || client_interactive_wait_ns(last_frame_start_ns, last_repair_frame_ns, frame_start_ns,
+                                                             client_local_present_interval_ns(state), repair_ready, input_ready) == 0);
 
         uint64_t burst_wait_ns = 0;
-        if (remote_frame_dirty && !local_frame_dirty && !video_frame_pending && !dirty_grid_pending &&
-            !texture_needs_full_upload && !repair_ready)
+        if (remote_frame_dirty && !local_frame_dirty && !video_frame_pending && !dirty_grid_pending && !texture_needs_full_upload &&
+            !repair_ready && !input_ready)
         {
             burst_wait_ns = client_tile_burst_wait_ns(queued_uploads, state.tile_burst_start_ns.load(std::memory_order_relaxed),
                                                       frame_start_ns, WD_CLIENT_TILE_BURST_NS,
@@ -2562,8 +2620,8 @@ int run_sdl_viewer(ClientState& state) {
                 VideoTextureUploadResult video_result = VideoTextureUploadResult::NoFrame;
                 if (state.pending_video_frame_dirty.load(std::memory_order_acquire))
                 {
-                    video_result =
-                        upload_pending_video_texture(state, video_texture, frame_width, frame_height, video_upload_frame, video_present);
+                    video_result = upload_pending_video_texture(state, renderer, video_texture, frame_width, frame_height,
+                                                                video_upload_frame, video_present);
                     if (video_result == VideoTextureUploadResult::Failed)
                     {
                         WD_LOG_ERROR("failed to update SDL video texture: %s", SDL_GetError());
@@ -2582,7 +2640,7 @@ int run_sdl_viewer(ClientState& state) {
                 }
                 else if (video_result == VideoTextureUploadResult::Uploaded)
                 {
-                    active_texture          = video_texture;
+                    active_texture          = video_present.replacement ? video_present.replacement.get() : video_texture;
                     uploaded_ownership      = {video_present.epoch, WD_CLIENT_CONTENT_OWNER_VIDEO};
                     upload_has_ownership    = true;
                     content_texture_updated = true;
@@ -2735,7 +2793,16 @@ int run_sdl_viewer(ClientState& state) {
                     fallback_texture = nullptr;
                 }
 
-                last_frame_start_ns = frame_start_ns;
+                if (video_present.valid && video_present.replacement && active_texture == video_present.replacement.get())
+                {
+                    SDL_DestroyTexture(video_texture);
+                    video_texture = video_present.replacement.release();
+                    if (video_present.imported)
+                        ++state.stats.video_gpu_frames_presented;
+                }
+                last_frame_start_ns =
+                    client_charge_present(last_frame_start_ns, frame_start_ns, client_local_present_interval_ns(state),
+                                          input_ready && !tiles.includes_repair && tiles.telemetry.input_sequence_count != 0);
                 if (tiles.includes_repair) [[unlikely]]
                 {
                     last_repair_frame_ns = frame_start_ns;
@@ -2784,10 +2851,13 @@ int run_sdl_viewer(ClientState& state) {
                 const uint64_t wait_start_ns = wd_now_ns();
                 const bool repair_pending = state.pending_repair_present.load(std::memory_order_acquire) &&
                                             !state.pending_video_frame_dirty.load(std::memory_order_acquire);
-                const uint64_t remaining_ns = burst_wait_ns != 0 && !repair_pending
-                    ? client_frame_wait_ns(frame_start_ns, wait_start_ns, burst_wait_ns)
-                    : client_remote_frame_wait_ns(last_frame_start_ns, last_repair_frame_ns, wait_start_ns,
-                                                  client_local_present_interval_ns(state), repair_pending);
+                const bool     input_pending = state.pending_input_present.load(std::memory_order_acquire) &&
+                                               !state.pending_video_frame_dirty.load(std::memory_order_acquire);
+                const uint64_t remaining_ns =
+                    burst_wait_ns != 0 && !repair_pending && !input_pending
+                        ? client_frame_wait_ns(frame_start_ns, wait_start_ns, burst_wait_ns)
+                        : client_interactive_wait_ns(last_frame_start_ns, last_repair_frame_ns, wait_start_ns,
+                                                     client_local_present_interval_ns(state), repair_pending, input_pending);
                 wait_ms = client_present_wait_ms(remaining_ns, WD_CLIENT_FRAME_DELAY_MS, waiting_for_surface || last_frame_start_ns == 0);
             }
         }

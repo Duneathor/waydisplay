@@ -15,6 +15,9 @@ struct wd_readback_region {
     int height;
 };
 
+bool wd_readback_copy_regions(uint32_t* dst, uint32_t width, uint32_t height, const uint8_t* src, size_t pitch, uint32_t src_width,
+                              uint32_t src_height, const struct wd_readback_region* regions, size_t count);
+
 /* Publish validated rectangles from the planner; both buffers have the same stride. */
 void wd_readback_publish_regions(uint32_t* destination, const uint32_t* scratch, size_t stride_pixels,
                                  const struct wd_readback_region* regions, size_t count);

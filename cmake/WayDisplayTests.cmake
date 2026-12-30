@@ -539,6 +539,14 @@ if(WAYDISPLAY_BUILD_TESTS)
     )
 
     waydisplay_add_test(
+        NAME waydisplay.xwayland_log
+        TARGET waydisplay_test_xwayland_log
+        SOURCES tests/compositor/test_xwayland_log.c src/server/wd_xwayland_log.c
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src/server
+        LABELS "unit;xwayland;logging;compositor"
+    )
+
+    waydisplay_add_test(
         NAME waydisplay.xwayland_geometry
         TARGET waydisplay_test_xwayland_geometry
         SOURCES tests/compositor/test_xwayland_geometry.c
@@ -1101,7 +1109,7 @@ if(WAYDISPLAY_BUILD_TESTS)
         NAME waydisplay.frame_pacing
         TARGET waydisplay_test_frame_pacing
         SOURCES tests/server/test_frame_pacing.c
-        LIBRARIES waydisplay_server_runtime
+        LIBRARIES waydisplay_server_runtime waydisplay_common
         LABELS "server"
     )
 
@@ -1260,6 +1268,14 @@ if(WAYDISPLAY_BUILD_TESTS)
         LABELS "network;io_uring;client"
     )
     # Keep the linker-only wrapper visible during GCC link-time optimization.
+    add_test(NAME waydisplay.tcp_video_zc_loopback COMMAND waydisplay_test_async_tcp_owned_payload)
+    set_tests_properties(waydisplay.tcp_video_zc_loopback PROPERTIES
+        ENVIRONMENT "WAYDISPLAY_TEST_TCP_LOOPBACK=1;WAYDISPLAY_VIDEO_SEND_ZC=1"
+        LABELS "unit;network;io_uring;ownership" SKIP_RETURN_CODE 77 TIMEOUT 15)
+    foreach(_rx batch multi defer)
+        add_test(NAME waydisplay.udp_receive_${_rx} COMMAND waydisplay_test_udp_receive)
+        set_tests_properties(waydisplay.udp_receive_${_rx} PROPERTIES ENVIRONMENT "WAYDISPLAY_UDP_RX=${_rx}" TIMEOUT 15)
+    endforeach()
     target_link_options(waydisplay_test_udp_receive_fallback PRIVATE
         -Wl,--wrap=io_uring_queue_init -Wl,--undefined=__wrap_io_uring_queue_init)
 

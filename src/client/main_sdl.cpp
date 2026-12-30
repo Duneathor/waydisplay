@@ -1,3 +1,4 @@
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "client_cli.hpp"
 #include "client_net.hpp"
@@ -46,6 +47,7 @@ void usage(const char* argv0) {
 } // namespace
 
 int main(int argc, char** argv) {
+    wd_linux_thread(WD_CPU_DISPLAY, 0, "wd-sdl");
     waydisplay::ClientCliOptions   cli_options;
     std::string                    error_message;
     const std::vector<const char*> arguments(argv, argv + argc);

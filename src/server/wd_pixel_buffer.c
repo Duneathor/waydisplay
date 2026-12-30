@@ -4,6 +4,7 @@
 #include "wd_pixel_buffer.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -42,7 +43,12 @@ static void* map_aligned(size_t bytes) {
 static struct wd_pixel_buffer allocate_pixels(size_t pixels, bool prefault) {
     const size_t bytes     = pixels * sizeof(uint32_t);
     const size_t threshold = (size_t)WAYDISPLAY_SERVER_THP_MIN_MIB * 1024u * 1024u;
-    const bool   huge      = threshold != 0 && bytes >= threshold;
+    const char*  mode      = getenv("WAYDISPLAY_MEMORY");
+    const bool   base      = mode && strcmp(mode, "base") == 0;
+    const bool   huge      = !base && threshold && (bytes >= threshold || (mode && strcmp(mode, "huge") == 0));
+    if (mode && strcmp(mode, "prefault") == 0)
+        prefault = true;
+    struct wd_pixel_buffer result    = {.capacity = pixels, .mapped = true};
     void*        data      = huge ? map_aligned(bytes) : MAP_FAILED;
     if (data == MAP_FAILED)
     {
@@ -56,17 +62,24 @@ static struct wd_pixel_buffer allocate_pixels(size_t pixels, bool prefault) {
     (void)madvise(data, bytes, MADV_DONTDUMP);
     if (huge)
     {
-        (void)madvise(data, bytes, MADV_HUGEPAGE);
+        result.huge_advised = madvise(data, bytes, MADV_HUGEPAGE) == 0;
     }
+#ifdef MADV_NOHUGEPAGE
+    else if (base)
+    {
+        result.base_advised = madvise(data, bytes, MADV_NOHUGEPAGE) == 0;
+    }
+#endif
 #ifdef MADV_POPULATE_WRITE
     if (prefault)
     {
-        (void)madvise(data, bytes, MADV_POPULATE_WRITE);
+        result.prefaulted = madvise(data, bytes, MADV_POPULATE_WRITE) == 0;
     }
 #else
     (void)prefault;
 #endif
-    return (struct wd_pixel_buffer){.pixels = data, .capacity = pixels, .mapped = true};
+    result.pixels = data;
+    return result;
 }
 
 void wd_pixel_buffer_release(struct wd_pixel_buffer* buffer) {

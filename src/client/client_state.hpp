@@ -285,7 +285,7 @@ struct ClientStats {
     std::atomic<uint64_t> sdl_texture_upload_sum_ns{0};
     std::atomic<uint64_t> sdl_texture_upload_max_ns{0};
     std::atomic<uint64_t> framebuffer_snapshot_pixels{0};
-    std::atomic<uint64_t> framebuffer_snapshot_samples{0};
+    alignas(64) std::atomic<uint64_t> framebuffer_snapshot_samples{0};
     std::atomic<uint64_t> framebuffer_snapshot_sum_ns{0};
     std::atomic<uint64_t> framebuffer_snapshot_max_ns{0};
     std::atomic<uint64_t> framebuffer_direct_uploads{0};
@@ -301,7 +301,7 @@ struct ClientStats {
     std::atomic<uint64_t> framebuffer_lock_hold_samples{0};
     std::atomic<uint64_t> framebuffer_lock_hold_sum_ns{0};
     std::atomic<uint64_t> framebuffer_lock_hold_max_ns{0};
-    std::atomic<uint64_t> sdl_video_texture_uploads{0};
+    alignas(64) std::atomic<uint64_t> sdl_video_texture_uploads{0};
     std::atomic<uint64_t> sdl_video_texture_upload_pixels{0};
     std::atomic<uint64_t> sdl_present_samples{0};
     std::atomic<uint64_t> sdl_present_sum_ns{0};
@@ -545,7 +545,8 @@ struct ClientState {
     ClientDirtyTileGrid    pending_dirty_tiles;
     std::mutex             tile_present_mutex;
     ClientTilePresentQueue tile_present_queue{};
-    std::atomic<uint64_t>  pending_tile_upload_count{0};
+    alignas(64) std::atomic<uint64_t> pending_tile_upload_count{0};
+    std::atomic<bool>      pending_input_present{false};
     std::atomic<bool>      pending_repair_present{false};
     // Published before the queue count. Zero disables grouping for an input response.
     std::atomic<uint64_t>  tile_burst_start_ns{0};
@@ -631,7 +632,7 @@ struct ClientState {
     std::atomic<uint16_t> pending_cursor_shape{WD_CURSOR_SHAPE_DEFAULT};
     std::atomic<bool>     pending_cursor_shape_dirty{true};
 
-    std::atomic<uint64_t>             next_input_sequence{1};
+    alignas(64) std::atomic<uint64_t> next_input_sequence{1};
     std::atomic<bool>                 render_feedback_visible{true};
     std::atomic<bool>                 render_feedback_focused{true};
     std::mutex                        input_timestamp_mutex;

@@ -50,10 +50,18 @@ bool wd_log_rate_limit_should_log(uint64_t* last_log_ns, uint64_t now_ns, uint64
 #error "WAYDISPLAY_LOG_LEVEL must be between OFF (-1) and DEBUG (4)"
 #endif
 
+/* Keep log-only helpers referenced in quiet builds without evaluating arguments. */
+#define WD_LOG_DISABLED(level, ...)                                                                                                        \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (0)                                                                                                                             \
+            wd_log_message(level, __VA_ARGS__);                                                                                            \
+    } while (0)
+
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_ERROR
 #define WD_LOG_ERROR(...) wd_log_message(WD_LOG_LEVEL_ERROR, __VA_ARGS__)
 #else
-#define WD_LOG_ERROR(...) ((void)0)
+#define WD_LOG_ERROR(...) WD_LOG_DISABLED(WD_LOG_LEVEL_ERROR, __VA_ARGS__)
 #endif
 
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_WARN
@@ -64,7 +72,7 @@ bool wd_log_rate_limit_should_log(uint64_t* last_log_ns, uint64_t now_ns, uint64
             wd_log_message(WD_LOG_LEVEL_WARN, __VA_ARGS__);                                                                                \
     } while (0)
 #else
-#define WD_LOG_WARN(...) ((void)0)
+#define WD_LOG_WARN(...) WD_LOG_DISABLED(WD_LOG_LEVEL_WARN, __VA_ARGS__)
 #endif
 
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_INFO
@@ -75,7 +83,7 @@ bool wd_log_rate_limit_should_log(uint64_t* last_log_ns, uint64_t now_ns, uint64
             wd_log_message(WD_LOG_LEVEL_INFO, __VA_ARGS__);                                                                                \
     } while (0)
 #else
-#define WD_LOG_INFO(...) ((void)0)
+#define WD_LOG_INFO(...) WD_LOG_DISABLED(WD_LOG_LEVEL_INFO, __VA_ARGS__)
 #endif
 
 #if WAYDISPLAY_LOG_LEVEL >= WD_LOG_LEVEL_VALUE_STATS

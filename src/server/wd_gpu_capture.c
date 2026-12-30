@@ -5,6 +5,9 @@
 
 #include <drm_fourcc.h>
 #include <errno.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <wlr/render/drm_syncobj.h>
@@ -16,10 +19,8 @@
 #include <wlr/types/wlr_buffer.h>
 
 static void gpu_capture_complete(void* data, uint8_t* bytes, size_t size) {
-    if (bytes)
-    {
-        munmap(bytes, size);
-    }
+    (void)bytes;
+    (void)size;
     struct wd_gpu_capture* capture = data;
     atomic_store_explicit(&capture->in_use, false, memory_order_release);
 }
@@ -79,6 +80,8 @@ bool wd_gpu_capture_export_wlr_buffer(struct wd_gpu_capture* capture, struct wlr
     return true;
 }
 
+static uint8_t* map_linear(struct wd_dma_cache* cache, int fd, const struct stat* st, size_t length);
+
 bool wd_gpu_capture_map_shm(struct wd_gpu_capture* capture, struct wlr_buffer* buffer, struct wd_frame* frame) {
     struct wlr_shm_attributes shm;
     if (capture->buffer || !wlr_buffer_get_shm(buffer, &shm) || shm.width <= 0 || shm.height <= 0 ||
@@ -97,8 +100,17 @@ bool wd_gpu_capture_map_shm(struct wd_gpu_capture* capture, struct wlr_buffer* b
     }
 
     const size_t length = (size_t)shm.offset + last_row;
-    void* mapping = mmap(NULL, length, PROT_READ, MAP_SHARED, shm.fd, 0);
-    if (mapping == MAP_FAILED)
+    // Only compositor-owned swapchain buffers reach this path. capture->buffer
+    // excludes eviction until the worker releases its last frame reference.
+    struct wd_dma_cache* cache = &capture->shm_maps;
+    if (cache->width != (uint32_t)shm.width || cache->height != (uint32_t)shm.height)
+    {
+        wd_dma_cache_release(cache);
+        cache->width  = shm.width;
+        cache->height = shm.height;
+    }
+    uint8_t* mapping = map_linear(cache, shm.fd, &st, length);
+    if (!mapping)
     {
         return false;
     }
@@ -106,7 +118,6 @@ bool wd_gpu_capture_map_shm(struct wd_gpu_capture* capture, struct wlr_buffer* b
     struct wd_buffer* storage = wd_buffer_wrap(mapping, length, gpu_capture_complete, capture);
     if (!storage)
     {
-        munmap(mapping, length);
         return false;
     }
 
@@ -163,7 +174,50 @@ static bool sync_cpu_read(int fd, uint64_t phase) {
     return rc == 0;
 }
 
-bool wd_gpu_capture_read_linear(const struct wd_frame* frame, uint32_t* scratch, size_t bytes, uint32_t width, uint32_t height) {
+void wd_dma_cache_release(struct wd_dma_cache* cache) {
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        struct wd_dma_map* slot = &cache->slots[i];
+        if (slot->address)
+        {
+            munmap(slot->address, slot->length);
+            close(slot->retained_fd);
+        }
+    }
+    *cache = (struct wd_dma_cache){0};
+}
+
+// Pin the exported file too, since drivers can substitute a backing file in the VMA.
+// Compare device/inode and mapped span,
+// never a recycled integer fd. Each cache has a single owner.
+static uint8_t* map_linear(struct wd_dma_cache* cache, int fd, const struct stat* st, size_t length) {
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        struct wd_dma_map* slot = &cache->slots[i];
+        if (slot->address && slot->device == st->st_dev && slot->inode == st->st_ino && slot->length == length)
+            return slot->address;
+    }
+    uint8_t* mapping = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, 0);
+    if (mapping == MAP_FAILED)
+        return NULL;
+    int retained_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (retained_fd < 0)
+    {
+        munmap(mapping, length);
+        return NULL;
+    }
+    struct wd_dma_map* slot = &cache->slots[cache->next++ % 3];
+    if (slot->address)
+    {
+        munmap(slot->address, slot->length);
+        close(slot->retained_fd);
+    }
+    *slot = (struct wd_dma_map){mapping, length, st->st_dev, st->st_ino, retained_fd};
+    return mapping;
+}
+
+bool wd_gpu_capture_read_linear(struct wd_dma_cache* cache, const struct wd_frame* frame, uint32_t* scratch, size_t bytes, uint32_t width,
+                                uint32_t height, const struct wd_readback_region* regions, size_t count) {
     if (!wd_frame_valid(frame) || frame->storage != WD_FRAME_STORAGE_DRM_PRIME || frame->data.drm.plane_count != 1 ||
         frame->data.drm.acquire_fence_fd < 0 || (frame->fourcc != DRM_FORMAT_XRGB8888 && frame->fourcc != DRM_FORMAT_ARGB8888))
     {
@@ -183,21 +237,38 @@ bool wd_gpu_capture_read_linear(const struct wd_frame* frame, uint32_t* scratch,
         return false;
     }
 
-    uint8_t* mapping = mmap(NULL, length, PROT_READ, MAP_SHARED, plane->fd, 0);
-    if (mapping == MAP_FAILED)
+    if (!cache || !scratch || !width || !height || width > bytes / sizeof(*scratch) / height)
+        return false;
+    if (cache->width != width || cache->height != height)
+    {
+        wd_dma_cache_release(cache);
+        cache->width  = width;
+        cache->height = height;
+    }
+    uint8_t* mapping = map_linear(cache, plane->fd, &st, (size_t)length);
+    if (!mapping)
     {
         return false;
     }
     bool ok = sync_cpu_read(plane->fd, DMA_BUF_SYNC_START);
     if (ok)
     {
-        ok = wd_readback_copy_pixels(scratch, bytes, width, height, mapping + plane->offset, plane->stride, frame->width, frame->height,
-                                     WD_READBACK_RGB8888);
+        if (count)
+        {
+            ok = wd_readback_copy_regions(scratch, width, height, mapping + plane->offset, plane->stride, frame->width, frame->height,
+                                          regions, count);
+        }
+        else
+        {
+            ok = wd_readback_copy_pixels(scratch, bytes, width, height, mapping + plane->offset, plane->stride, frame->width, frame->height,
+                                         WD_READBACK_RGB8888);
+        }
         if (!sync_cpu_read(plane->fd, DMA_BUF_SYNC_END))
         {
             ok = false;
         }
     }
-    munmap(mapping, length);
+    if (!ok)
+        wd_dma_cache_release(cache);
     return ok;
 }

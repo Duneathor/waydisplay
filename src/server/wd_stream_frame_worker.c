@@ -1,3 +1,5 @@
+#include "wd_gpu_capture.h"
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "waydisplay/wd_time.h"
@@ -26,8 +28,10 @@ struct wd_stream_frame_worker {
     bool*                           changed_tiles;
     uint32_t                        damage_capacity;
     struct wd_stream_video_snapshot video_snapshot;
+    struct wd_dma_cache             maps;
     struct wd_frame                 captured_frame;
     bool                            cpu_framebuffer_refreshed;
+    bool                            shadow_in_live;
     bool                            damage_all_tiles;
     uint32_t                        damage_tile_count;
 };
@@ -128,6 +132,7 @@ static void wd_stream_service_control(struct wd_server* server) {
 }
 
 static void* stream_frame_worker_main(void* data) {
+    wd_linux_thread(WD_CPU_BACKGROUND, 0, "wd-frame");
     struct wd_stream_frame_worker* worker = data;
     if (!worker)
     {
@@ -161,17 +166,35 @@ static void* stream_frame_worker_main(void* data) {
 
         if (process_frame)
         {
+            const bool                      trace_frame = worker->server->performance_trace;
+            const uint64_t                  worker_ns   = trace_frame ? wd_now_ns() : 0;
             struct wd_stream_frame_analysis analysis;
             memset(&analysis, 0, sizeof(analysis));
             const bool force_full_refresh = wd_stream_frame_force_full_refresh(worker->server);
             bool capture_ok = true;
+            const bool rotate = worker->captured_frame.storage == WD_FRAME_STORAGE_CPU_XRGB8888 && worker->server->frames.shadow.pixels;
+            // A partial readback updates live in place. Rebuild the shadow
+            // once on transition away from complete Pixman snapshots.
+            if (worker->shadow_in_live && !rotate)
+                worker->server->framebuffer_shadow_valid = false;
+            worker->shadow_in_live = false;
             if (worker->captured_frame.storage == WD_FRAME_STORAGE_CPU_XRGB8888)
             {
                 struct wd_frame* frame = &worker->captured_frame;
-                capture_ok = wd_readback_copy_pixels(worker->server->frames.live.pixels, worker->server->framebuffer_bytes,
-                                                     worker->server->display_width, worker->server->display_height,
-                                                     wd_frame_cpu_data(frame), frame->data.cpu.stride_bytes, frame->width, frame->height,
-                                                     WD_READBACK_RGB8888);
+                struct wd_framebuffers* frames      = &worker->server->frames;
+                uint32_t*               destination = rotate ? frames->shadow.pixels : frames->live.pixels;
+                capture_ok = wd_readback_copy_pixels(destination, worker->server->framebuffer_bytes, worker->server->display_width,
+                                                     worker->server->display_height, wd_frame_cpu_data(frame), frame->data.cpu.stride_bytes,
+                                                     frame->width, frame->height, WD_READBACK_RGB8888);
+                if (capture_ok && rotate)
+                {
+                    // Keep the preceding frame as the comparison image. The
+                    // next full copy will overwrite it after this pass ends.
+                    struct wd_pixel_buffer previous = frames->live;
+                    frames->live                    = frames->shadow;
+                    frames->shadow                  = previous;
+                    worker->shadow_in_live          = true;
+                }
                 worker->cpu_framebuffer_refreshed = capture_ok;
                 wd_frame_reset(frame);
                 if (WD_UNLIKELY(!capture_ok))
@@ -182,14 +205,29 @@ static void* stream_frame_worker_main(void* data) {
             else if (worker->server->linear_readback_pending)
             {
                 struct wd_server* server = worker->server;
-                capture_ok = wd_gpu_capture_read_linear(&worker->captured_frame, server->frames.readback.pixels,
-                                                        server->framebuffer_bytes, server->display_width, server->display_height);
+                struct wd_readback_region regions[WD_SERVER_READBACK_REGION_CAPACITY];
+                bool                      full = true;
+                size_t n   = wd_readback_plan_regions(force_full_refresh || server->framebuffer_needs_full_readback || damage.all_tiles,
+                                                      damage.tiles, damage.dirty_tile_count, damage.tile_count, server->base_tiles_x,
+                                                      server->base_tile_width, server->base_tile_height, server->display_width,
+                                                      server->display_height, regions, WD_SERVER_READBACK_REGION_CAPACITY, &full);
+                capture_ok = wd_gpu_capture_read_linear(&worker->maps, &worker->captured_frame, server->frames.readback.pixels,
+                                                        server->framebuffer_bytes, server->display_width, server->display_height, regions,
+                                                        full ? 0 : n);
                 wd_frame_reset(&worker->captured_frame);
                 if (WD_LIKELY(capture_ok))
                 {
-                    struct wd_pixel_buffer previous = server->frames.live;
-                    server->frames.live             = server->frames.readback;
-                    server->frames.readback         = previous;
+                    if (!full && n)
+                    {
+                        wd_readback_publish_regions(server->frames.live.pixels, server->frames.readback.pixels, server->display_width,
+                                                    regions, n);
+                    }
+                    else
+                    {
+                        struct wd_pixel_buffer previous = server->frames.live;
+                        server->frames.live             = server->frames.readback;
+                        server->frames.readback         = previous;
+                    }
                     server->framebuffer_needs_full_readback = false;
                     worker->cpu_framebuffer_refreshed = true;
                 }
@@ -199,8 +237,9 @@ static void* stream_frame_worker_main(void* data) {
                     wd_server_request_full_refresh(server);
                 }
             }
+            const uint64_t read_ns = trace_frame ? wd_now_ns() : 0;
             if (capture_ok && wd_stream_analyze_frame(worker->server, &damage, force_full_refresh, worker->cpu_framebuffer_refreshed,
-                                        worker->changed_tiles, worker->damage_capacity, &analysis))
+                                                      rotate, worker->changed_tiles, worker->damage_capacity, &analysis))
             {
                 worker->video_snapshot.ready   = false;
                 worker->video_snapshot.copy_ns = 0;
@@ -232,7 +271,21 @@ static void* stream_frame_worker_main(void* data) {
                         }
                     }
                 }
-                (void)wd_stream_process_frame(worker->server, &damage, &analysis, &worker->video_snapshot);
+                const uint64_t stream_ns = trace_frame ? wd_now_ns() : 0;
+                const bool     processed = wd_stream_process_frame(worker->server, &damage, &analysis, &worker->video_snapshot);
+                if (WD_UNLIKELY(trace_frame))
+                {
+                    const uint64_t       end_ns = wd_now_ns();
+                    struct wd_net_state* net    = &worker->server->net;
+                    pthread_mutex_lock(&net->lock);
+                    const unsigned pending = net->dirty_queue_count;
+                    pthread_mutex_unlock(&net->lock);
+                    wd_log_status("perf-capture: start_ns=%llu worker_ns=%llu read_ns=%llu stream_ns=%llu end_ns=%llu "
+                                  "changed=%u processed=%d pending=%u",
+                                  (unsigned long long)worker->video_snapshot.captured_ns, (unsigned long long)worker_ns,
+                                  (unsigned long long)read_ns, (unsigned long long)stream_ns, (unsigned long long)end_ns,
+                                  (unsigned)analysis.changed_tile_count, (int)processed, pending);
+                }
                 wd_frame_reset(&worker->video_snapshot.gpu_frame);
             }
             /* A GPU-only mailbox item is useful only for this render. Do not
@@ -326,6 +379,7 @@ void wd_stream_frame_worker_destroy(struct wd_server* server) {
     if (worker->thread_started)
     {
         pthread_join(worker->thread, NULL);
+        wd_dma_cache_release(&worker->maps);
     }
 
     wd_frame_reset(&worker->video_snapshot.gpu_frame);

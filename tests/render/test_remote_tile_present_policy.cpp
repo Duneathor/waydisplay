@@ -14,6 +14,18 @@ using namespace waydisplay;
     } while (0)
 
 int main() {
+    CHECK(client_interactive_wait_ns(100, 0, 109, 20, false, true) == 1);
+    CHECK(client_interactive_wait_ns(100, 0, 110, 20, false, true) == 0);
+    CHECK(client_interactive_wait_ns(100, 0, 110, 20, false, false) == 10);
+    CHECK(client_charge_present(100, 110, 20, true) == 120);
+    CHECK(client_interactive_wait_ns(120, 0, 120, 20, false, true) == 10);
+    CHECK(client_interactive_wait_ns(120, 110, 120, 20, true, true) == 10);
+    CHECK(client_charge_present(100, 180, 20, true) == 180);
+    CHECK(client_charge_present(100, 122, 20, false) == 120);
+    CHECK(client_charge_present(120, 142, 20, false) == 140);
+    CHECK(client_charge_present(100, 131, 20, false) == 131);
+    CHECK(client_charge_present(100, 110, 20, false) == 110);
+    CHECK(client_charge_present(0, 25, 20, false) == 25);
     CHECK(client_frame_wait_ns(0, 50, 16) == 0);
     CHECK(client_frame_wait_ns(100, 110, 16) == 6);
     CHECK(client_frame_wait_ns(100, 116, 16) == 0);

@@ -2,6 +2,9 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
 pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing)
+if(WAYDISPLAY_ENABLE_MODERN_URING AND LIBURING_VERSION VERSION_GREATER_EQUAL 2.6)
+    add_compile_definitions(WD_MODERN_URING=1)
+endif()
 
 
 # -----------------------------------------------------------------------------

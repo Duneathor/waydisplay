@@ -52,7 +52,9 @@ See the [command-line examples](command-line.md#addresses-and-ports) for indepen
 
 ## Keyboard warnings at startup
 
-Xwayland can report that `xkbcomp` clipped keycodes above 255 or found duplicate virtual modifiers. X11 limits keycodes to 255. When the log says the warnings are nonfatal and the server reports `server ready`, test typing in the remote application before changing the keymap. Use the [keyboard options](command-line.md#keyboard-layout) to adjust layout or key behavior. A failure to create an XKB context is a separate startup error.
+Use `waydisplay-server -v` to inspect Xwayland keyboard and window diagnostics. X11 can represent only keycodes up to 255. The default log omits nonfatal `xkbcomp` reports about clipping higher keycodes and duplicate Hyper or ScrollLock modifiers. It still shows unexpected keyboard diagnostics and failures to create an XKB context. See [keyboard options](command-line.md#keyboard-layout) to change the layout.
+
+An X11 client can destroy a window while the window manager still has requests in flight. In verbose mode these can appear as `xcb error` with `code Window` (BadWindow) and the same window ID on several lines. The default log filters these messages for common window management operations. If a window fails to appear or stops responding, reproduce with `-v` and save the surrounding log lines, including the window ID.
 
 ## Applications opening on another desktop
 

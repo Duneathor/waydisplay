@@ -24,6 +24,26 @@ constexpr uint64_t client_remote_frame_wait_ns(uint64_t last_start_ns, uint64_t 
     return client_frame_wait_ns(last_start_ns, now_ns, interval_ns);
 }
 
+// A correlated upload can claim half a slot early. Keep repair priority independent.
+constexpr uint64_t client_interactive_wait_ns(uint64_t last, uint64_t repair, uint64_t now, uint64_t interval, bool repair_ready,
+                                              bool input) {
+    const uint64_t wait = client_remote_frame_wait_ns(last, repair, now, interval, repair_ready);
+    if (!input || repair_ready || now < last)
+        return wait;
+    return wait > interval / 2 ? wait - interval / 2 : 0;
+}
+constexpr uint64_t client_charge_present(uint64_t last, uint64_t now, uint64_t interval, bool input) {
+    if (last && now >= last && interval && UINT64_MAX - last >= interval)
+    {
+        const uint64_t elapsed = now - last;
+        // Preserve cadence across ordinary wake jitter. Long stalls start
+        // a new cadence, with no catch-up burst after an idle desktop.
+        if ((input && elapsed < interval) || (elapsed >= interval && elapsed - interval <= interval / 2))
+            return last + interval;
+    }
+    return now;
+}
+
 /* Scoped to one nonblocking receive pass. Publish pixels immediately, but
  * wake the renderer once for the burst so the first tile need not consume
  * the whole frame slot. A long drain may release and re-arm the wake. */

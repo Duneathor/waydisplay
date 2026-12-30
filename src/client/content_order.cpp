@@ -13,6 +13,7 @@ void reset_pending_content_locked(ClientState& state, uint64_t content_epoch, en
     // Never relabel a previous epoch's missing tiles with the new epoch.
     state.retx_content_epoch = content_epoch;
     state.retx_queue.clear();
+    state.pending_input_present.store(false, std::memory_order_release);
     state.pending_repair_present.store(false, std::memory_order_release);
     std::fill(state.retx_retry_shift.begin(), state.retx_retry_shift.end(), 0);
     state.retx_summary_due_queue.clear();

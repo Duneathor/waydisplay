@@ -38,6 +38,10 @@ int main() {
     WD_TEST_CHECK(client_async_udp_receiver_drain_from(receiver, &calls, handle, 1) && calls == 0);
     WD_TEST_CHECK(client_async_udp_receiver_drain_from(receiver, &calls, handle, 1) && calls == 1);
     WD_TEST_CHECK(client_async_udp_receiver_drain_from(receiver, &calls, handle, 1) && calls == 1);
+    for (unsigned i = 0; i < 37; ++i)
+        WD_TEST_CHECK(sendto(fd, "ok", 2, 0, reinterpret_cast<sockaddr*>(&address), length) == 2);
+    WD_TEST_CHECK(client_async_udp_receiver_drain_from(receiver, &calls, handle, 19) && calls == 20);
+    WD_TEST_CHECK(client_async_udp_receiver_drain_from(receiver, &calls, handle, 50) && calls == 38);
     client_async_udp_receiver_destroy(receiver);
     close(fd);
 }

@@ -10,6 +10,7 @@ struct wd_pixel_buffer {
     uint32_t* pixels;
     size_t    capacity; /* pixels */
     bool      mapped;
+    bool      huge_advised, base_advised, prefaulted;
 };
 
 struct wd_framebuffers {

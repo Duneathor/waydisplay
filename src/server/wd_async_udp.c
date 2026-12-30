@@ -3,6 +3,7 @@
 #endif
 #include "waydisplay/wd_endpoint.h"
 #include "wd_async_udp.h"
+#include <netinet/udp.h>
 
 #include "waydisplay/wd_branch.h"
 #include "waydisplay/wd_config.h"
@@ -58,6 +59,7 @@ struct wd_async_udp_sender {
     WD_UP_OWNER
     bool ring_ready;
     bool syscall_fallback;
+    bool gso, gso_reported;
 
     struct wd_async_udp_packet* pending_head;
     struct wd_async_udp_packet* pending_tail;
@@ -202,7 +204,11 @@ bool wd_async_udp_sender_create(struct wd_async_udp_sender** out_sender, uint32_
         return false;
     }
 
-    sender->ring_ready = wd_io_uring_try_init(&sender->ring, entries, WD_IO_URING_OPERATION_SENDMSG, "server UDP sender");
+#ifdef UDP_SEGMENT
+    const char* gso = getenv("WAYDISPLAY_UDP_GSO");
+    sender->gso     = gso && strcmp(gso, "1") == 0;
+#endif
+    sender->ring_ready = !sender->gso && wd_io_uring_try_init(&sender->ring, entries, WD_IO_URING_OPERATION_SENDMSG, "server UDP sender");
     sender->syscall_fallback = !sender->ring_ready;
     sender->free_packet_limit    = entries;
     uint64_t max_pending_packets = (uint64_t)entries * WD_ASYNC_UDP_PENDING_MULTIPLIER;
@@ -252,25 +258,32 @@ void wd_async_udp_sender_reap_up_to(struct wd_async_udp_sender* sender, uint32_t
         }
     }
 
-    struct io_uring_cqe* cqe = NULL;
-    for (uint32_t completed = 0; completed < max_completions && WD_UP_PEEK(sender, &cqe) == 0 && cqe; ++completed)
+    while (max_completions)
     {
-        struct wd_async_udp_packet* packet = io_uring_cqe_get_data(cqe);
-        WD_UP_COMPLETE(sender, packet, cqe);
-        const bool success = packet && cqe->res == (int)packet->packet_size;
-        (void)wd_async_udp_accounting_complete(&sender->accounting, success);
-        if (packet)
+        struct io_uring_cqe* batch[64];
+        unsigned             n = WD_UP_BATCH(sender, batch, max_completions < 64 ? max_completions : 64);
+        if (!n)
+            break;
+        for (unsigned i = 0; i < n; ++i)
         {
-            if (packet->completion)
+            struct io_uring_cqe*        cqe    = batch[i];
+            struct wd_async_udp_packet* packet = io_uring_cqe_get_data(cqe);
+            WD_UP_COMPLETE(sender, packet, cqe);
+            const bool success = packet && cqe->res == (int)packet->packet_size;
+            (void)wd_async_udp_accounting_complete(&sender->accounting, success);
+            if (packet)
             {
-                packet->completion(packet->completion_data, success);
+                if (packet->completion)
+                {
+                    packet->completion(packet->completion_data, success);
+                }
+                packet->submitted = false;
+                wd_async_udp_pending_remove(sender, packet);
+                wd_async_udp_packet_release(sender, packet);
             }
-            packet->submitted = false;
-            wd_async_udp_pending_remove(sender, packet);
-            wd_async_udp_packet_release(sender, packet);
         }
-        WD_UP_SEEN(sender, cqe);
-        cqe = NULL;
+        WD_UP_ADVANCE(sender, n);
+        max_completions -= n;
     }
 }
 
@@ -355,6 +368,59 @@ static bool wd_async_udp_send_prefix(struct wd_async_udp_sender* sender, struct 
         {
             messages[count++] = (struct mmsghdr){.msg_hdr = it->msg};
         }
+#ifdef UDP_SEGMENT
+        // The kernel splits at exact wire boundaries. Never pad a tile or
+        // coalesce across a destination, even if addresses share the same fd.
+        if (sender->gso && count > 1 && packet->packet_size <= UINT16_MAX)
+        {
+            struct iovec                vec[burst * 2];
+            unsigned                    n = 0, used = 0;
+            struct wd_async_udp_packet* it = packet;
+            for (; n < count && it && it->packet_size == packet->packet_size && it->msg.msg_namelen == packet->msg.msg_namelen &&
+                   memcmp(&it->addr, &packet->addr, packet->msg.msg_namelen) == 0 && (n + 1) * packet->packet_size <= 65507;
+                 ++n, it = it->next)
+            {
+                for (size_t j = 0; j < it->msg.msg_iovlen; ++j)
+                    vec[used++] = it->iov[j];
+            }
+            if (n >= 2)
+            {
+                union {
+                    struct cmsghdr align;
+                    unsigned char  data[CMSG_SPACE(sizeof(uint16_t))];
+                } control              = {0};
+                struct msghdr grouped  = packet->msg;
+                grouped.msg_iov        = vec;
+                grouped.msg_iovlen     = used;
+                grouped.msg_control    = control.data;
+                grouped.msg_controllen = sizeof(control.data);
+                struct cmsghdr* c      = CMSG_FIRSTHDR(&grouped);
+                c->cmsg_level          = IPPROTO_UDP;
+                c->cmsg_type           = UDP_SEGMENT;
+                c->cmsg_len            = CMSG_LEN(sizeof(uint16_t));
+                uint16_t segment       = (uint16_t)packet->packet_size;
+                memcpy(CMSG_DATA(c), &segment, sizeof(segment));
+                const ssize_t bytes = sendmsg(packet->fd, &grouped, flags);
+                if (bytes >= 0)
+                {
+                    const bool success = (size_t)bytes == n * packet->packet_size;
+                    if (success && !sender->gso_reported)
+                    {
+                        WD_LOG_INFO("UDP GSO active: segments=%u", (unsigned)n);
+                        sender->gso_reported = true;
+                    }
+                    for (unsigned j = 0; j < n; ++j, packet = packet->next)
+                        packet->syscall_result = success ? 1 : -1;
+                    sender->first_unsent = packet;
+                    return true;
+                }
+                if (errno == EAGAIN || errno == EINTR)
+                    return false;
+                sender->gso = false;
+                WD_LOG_INFO("UDP segmentation unavailable, using sendmmsg");
+            }
+        }
+#endif
         const int sent = sendmmsg(packet->fd, messages, count, flags);
         if (WD_LIKELY(sent > 0))
         {

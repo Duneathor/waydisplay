@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import time
+import random
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "performance"))
@@ -49,17 +50,25 @@ def input_metrics(viewer, server, window):
     return {key: value for key, value in samples.items() if key.startswith(("input_", "inputs_"))}
 
 
-def exercise_pointer(seconds):
+def pointer_offsets(seconds, hz, seed=None):
+    rng = random.Random(seed)
+    for i in range(seconds * hz):
+        yield (i + (rng.uniform(0.05, 0.95) if seed is not None else 0)) / hz
+
+
+def exercise_pointer(seconds, title="WayDisplay", hz=5, seed=None):
     # Drive only the isolated Xvfb desktop used by this suite.
     windows = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", ".*"],
                                       text=True, timeout=5).splitlines()
     window = next(w for w in windows if subprocess.run(["xdotool", "getwindowname", w], text=True,
-                                                        capture_output=True, timeout=3).stdout.strip() == "WayDisplay")
+                                                        capture_output=True, timeout=3).stdout.strip() == title)
+    subprocess.run(["xdotool", "windowfocus", window], check=True, timeout=3)
     start = time.monotonic()
-    for i in range(seconds * 5):
+    for i, offset in enumerate(pointer_offsets(seconds, hz, seed)):
+        time.sleep(max(0, start + offset - time.monotonic()))
         subprocess.run(["xdotool", "mousemove", "--window", window, str(80 + i * 37 % 640),
                         str(80 + i * 23 % 440)], check=True, timeout=3)
-        time.sleep(max(0, start + (i + 1) / 5 - time.monotonic()))
+    time.sleep(max(0, start + seconds - time.monotonic()))
 
 
 def wait_for(process, path, marker, timeout):

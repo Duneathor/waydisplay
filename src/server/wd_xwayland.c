@@ -1,11 +1,19 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "wd_server_internal.h"
 #include "wd_xwayland_lifecycle.h"
+#include "wd_xwayland_log.h"
 #include "wd_xwayland_policy.h"
 
 #if WAYDISPLAY_ENABLE_XWAYLAND
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <wlr/xwayland/server.h>
 
 enum wd_xwayland_decoration_part {
     WD_XWAYLAND_DECORATION_NONE = 0,
@@ -1270,6 +1278,85 @@ bool wd_xwayland_view_handle_decoration_press(struct wd_view* view, double sx, d
     return false;
 }
 
+// xkbcomp inherits stderr from Xwayland and bypasses the wlroots logger.
+// wlroots 0.20 emits events.start immediately before forking on the compositor
+// thread. Only arm that fork. The parent and unrelated children keep stderr.
+struct wd_xwayland_log_pipe {
+    struct wl_listener      start;
+    struct wl_event_source* source;
+    int                     fds[2];
+    struct wd_xkb_log       filter;
+};
+
+static _Thread_local int xwayland_stderr = -1;
+static pthread_once_t    log_hook_once   = PTHREAD_ONCE_INIT;
+static bool              log_hook_ready;
+
+static void disarm_stderr(void) {
+    xwayland_stderr = -1;
+}
+
+static void redirect_child_stderr(void) {
+    if (xwayland_stderr >= 0)
+    {
+        (void)dup2(xwayland_stderr, STDERR_FILENO);
+        disarm_stderr();
+    }
+}
+
+static void register_log_hook(void) {
+    log_hook_ready = pthread_atfork(NULL, disarm_stderr, redirect_child_stderr) == 0;
+}
+
+static void xwayland_start(struct wl_listener* listener, void* data) {
+    (void)data;
+    struct wd_xwayland_log_pipe* log = wl_container_of(listener, log, start);
+    xwayland_stderr                  = log->fds[1];
+}
+
+static int drain_xwayland_log(int fd, uint32_t mask, void* data) {
+    (void)mask;
+    struct wd_xwayland_log_pipe* log = data;
+    char                         buffer[2048];
+    for (unsigned i = 0; i < 32; ++i)
+    {
+        const ssize_t n = read(fd, buffer, sizeof(buffer));
+        if (n > 0)
+            wd_xkb_log_write(&log->filter, stderr, buffer, (size_t)n);
+        else if (n == 0 || errno != EINTR)
+            break;
+    }
+    return 0;
+}
+
+static struct wd_xwayland_log_pipe* open_xwayland_log(struct wd_server* server) {
+    pthread_once(&log_hook_once, register_log_hook);
+    if (!log_hook_ready)
+        return NULL;
+    struct wd_xwayland_log_pipe* log = calloc(1, sizeof(*log));
+    if (!log)
+        return NULL;
+    if (pipe2(log->fds, O_CLOEXEC) < 0)
+    {
+        free(log);
+        return NULL;
+    }
+
+    if (log->fds[0] > STDERR_FILENO && fcntl(log->fds[0], F_SETFL, O_NONBLOCK) == 0)
+        log->source =
+            wl_event_loop_add_fd(wl_display_get_event_loop(server->display), log->fds[0], WL_EVENT_READABLE, drain_xwayland_log, log);
+    if (!log->source)
+    {
+        close(log->fds[0]);
+        close(log->fds[1]);
+        free(log);
+        return NULL;
+    }
+    log->start.notify = xwayland_start;
+    wl_signal_add(&server->xwayland->server->events.start, &log->start);
+    return log;
+}
+
 bool wd_xwayland_init(struct wd_server* server) {
     if (!server || !server->display || !server->compositor)
     {
@@ -1281,6 +1368,12 @@ bool wd_xwayland_init(struct wd_server* server) {
     {
         WD_LOG_ERROR("failed to create Xwayland");
         return false;
+    }
+
+    if (!wd_log_is_verbose())
+    {
+        // On setup failure leave Xwayland diagnostics unfiltered.
+        server->xwayland_log = open_xwayland_log(server);
     }
 
     wl_list_init(&server->xwayland_ready.link);
@@ -1310,6 +1403,9 @@ void wd_xwayland_destroy(struct wd_server* server) {
         return;
     }
 
+    struct wd_xwayland_log_pipe* log = server->xwayland_log;
+    if (log)
+        remove_listener_if_linked(&log->start);
     remove_listener_if_linked(&server->xwayland_ready);
     remove_listener_if_linked(&server->new_xwayland_surface);
 
@@ -1317,6 +1413,16 @@ void wd_xwayland_destroy(struct wd_server* server) {
     {
         wlr_xwayland_destroy(server->xwayland);
         server->xwayland = NULL;
+    }
+    if (log)
+    {
+        wl_event_source_remove(log->source);
+        close(log->fds[1]);
+        drain_xwayland_log(log->fds[0], 0, log);
+        wd_xkb_log_finish(&log->filter, stderr);
+        close(log->fds[0]);
+        free(log);
+        server->xwayland_log = NULL;
     }
 }
 

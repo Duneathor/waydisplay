@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <memory>
 #include <vector>
 
 namespace waydisplay {
@@ -54,6 +55,10 @@ struct ClientVideoFrameBuffer {
     size_t                 v_offset = 0;
     std::vector<uint8_t>   bytes{};
     struct wd_frame        gpu_frame{};
+    // Retain the decoder surface. An exported fd alone does not prevent
+    // FFmpeg from reusing a VA surface while it is queued for display.
+    std::shared_ptr<void> hardware_surface;
+    bool                  bt709 = false, full_range = false;
 
     ClientVideoFrameBuffer() {
         wd_frame_init(&gpu_frame);
@@ -85,6 +90,9 @@ struct ClientVideoFrameBuffer {
         u_offset  = other.u_offset;
         v_offset  = other.v_offset;
         bytes     = std::move(other.bytes);
+        hardware_surface = std::move(other.hardware_surface);
+        bt709            = other.bt709;
+        full_range       = other.full_range;
         gpu_frame = other.gpu_frame;
         wd_frame_init(&other.gpu_frame);
         other.format = ClientVideoPixelFormat::None;
@@ -101,9 +109,12 @@ struct ClientVideoFrameBuffer {
         uv_pitch = 0;
         u_offset = 0;
         v_offset = 0;
+        hardware_surface.reset();
         bytes.clear();
         wd_frame_reset(&gpu_frame);
     }
+
+    bool download_nv12();
 
     bool cpu_valid() const {
         if (format != ClientVideoPixelFormat::IYUV || width == 0 || height == 0 || y_pitch < width || uv_pitch < (width + 1u) / 2u)

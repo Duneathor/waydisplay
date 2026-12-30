@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_endpoint.h"
 #include "waydisplay/wd_generation.h"
 
@@ -2257,7 +2258,9 @@ static void wd_server_apply_offer_locked(struct wd_server* server, const struct 
     net->audio_channels                                   = selected_audio_channels;
     net->audio_target_latency_ms                          = client_audio_tcp ? selected_audio_latency_ms : 0;
     net->tcp_cap_kib                                      = hello.link_cap_kib_per_second;
+    net->tcp_pressure                                     = (struct wd_tcp_pressure){0};
     net->tcp_tile_backlog                                 = false;
+    net->tcp_probe_ticks                                  = 2;
     net->audio_limited                                    = media->audio_limited;
     net->compact_generations                              = (hello.capabilities & WD_CLIENT_CAP_COMPACT) != 0;
     net->audio_bitrate                                    = client_audio_tcp ? selected_audio_bitrate : 0;
@@ -3314,6 +3317,7 @@ static void wd_secure_server_run(struct wd_server* server) {
 #endif
 
 void* wd_net_thread_main(void* arg) {
+    wd_linux_thread(WD_CPU_NETWORK, 0, "wd-server-net");
     struct wd_server*    server = arg;
     struct wd_net_state* net    = &server->net;
 

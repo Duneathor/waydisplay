@@ -13,6 +13,8 @@ nvuuid=
 mode=auto
 suite_args=()
 uring=0
+matrix=0
+wan=0
 node=
 nvnode=
 while (($#)); do
@@ -23,6 +25,8 @@ while (($#)); do
             requested_codecs+=("$2")
             shift ;;
         --io-uring) uring=1 ;;
+        --linux-matrix) matrix=1 ;;
+        --wan) matrix=1; wan=1 ;;
         --nvenc)
             nvnode=${2:-}
             if ! valid_render_node "$nvnode"; then
@@ -57,6 +61,27 @@ if ((uring)); then
     docker_args+=(--security-opt "seccomp=$out/seccomp.json")
     suite_args+=(--require-io-uring)
 fi
+if ((matrix)); then
+    docker build --build-arg "JOBS=${JOBS:-4}" -t "$image" -f tests/regression/Dockerfile . 2>&1 | tee "$out/build.log"
+    for env_name in WAYDISPLAY_UDP_RX WAYDISPLAY_UDP_GRO WAYDISPLAY_UDP_GSO WAYDISPLAY_CPU_PLACEMENT WAYDISPLAY_MEMORY; do
+        docker_args+=(-e "$env_name")
+    done
+    if ((wan)); then
+        # Only the network setup runs as root in a fresh, disconnected namespace.
+        docker_args+=(--user 0 --cap-add NET_ADMIN -e WAYDISPLAY_NETEM=1)
+        suite_args+=(--wan)
+    fi
+    id=$(docker create --init --network none --shm-size=512m -e "REVISION=$revision" \
+        "${docker_args[@]}" "$image" --linux-matrix "${suite_args[@]}")
+    trap 'docker rm -f "$id" >/dev/null' EXIT
+    status=0
+    docker start -a "$id" 2>&1 | tee "$out/run.log" || status=$?
+    docker cp "$id:/results/." "$out/"
+    test -s "$out/report.json"
+    if ((status == 0)); then status=$(docker wait "$id"); fi
+    exit "$status"
+fi
+docker_args+=(-e WAYDISPLAY_DMABUF -e WAYDISPLAY_VIDEO_SEND_ZC)
 win=$(mktemp -d)
 trap 'rm -rf "$win"' EXIT
 docker buildx build -f packaging/windows/Dockerfile.mingw --target artifacts \

@@ -1,3 +1,4 @@
+#include "waydisplay/wd_linux.h"
 #include "waydisplay/wd_lock_trace.h"
 #include "video_encode_pacing.h"
 #include "video_encoder_clock.h"
@@ -352,6 +353,7 @@ static void wd_stream_video_worker_process(struct wd_video_worker* worker, struc
 }
 
 static void* wd_stream_video_worker_main(void* data) {
+    wd_linux_thread(WD_CPU_ENCODER, 0, "wd-video");
     struct wd_video_worker* worker = data;
     if (!worker)
     {

@@ -97,6 +97,21 @@ static inline int wd_uring_perf_peek(struct wd_uring_perf* p, struct io_uring* r
     }
     return rc;
 }
+static inline unsigned wd_uring_perf_batch(struct wd_uring_perf* p, struct io_uring* ring, struct io_uring_cqe** cq, unsigned count) {
+    ++p->polls;
+    unsigned n = io_uring_peek_batch_cqe(ring, cq, count);
+    if (!n)
+        ++p->empty_polls;
+    else
+        p->cqe_start = wd_uring_perf_sample(p->completions);
+    return n;
+}
+static inline void wd_uring_perf_advance(struct wd_uring_perf* p, struct io_uring* ring, unsigned n) {
+    io_uring_cq_advance(ring, n);
+    if (p->cqe_start)
+        wd_uring_perf_record(&p->dispatch, p->cqe_start, wd_now_ns());
+    p->cqe_start = 0;
+}
 static inline void wd_uring_perf_completion(struct wd_uring_perf* p, int result, bool cancel, uint64_t start) {
     ++p->completions;
     if (p->pending)
@@ -160,6 +175,8 @@ static inline void wd_uring_perf_report(struct wd_uring_perf* p, const char* own
     funlockfile(stderr);
     memset(p, 0, sizeof(*p));
 }
+#define WD_UP_BATCH(o, c, n)        wd_uring_perf_batch(&(o)->perf, &(o)->ring, (c), (n))
+#define WD_UP_ADVANCE(o, n)         wd_uring_perf_advance(&(o)->perf, &(o)->ring, (n))
 #define WD_UP_OWNER                 struct wd_uring_perf perf;
 #define WD_UP_REQUEST               uint64_t perf_start;
 #define WD_UP_GET(o)                wd_uring_perf_get(&(o)->perf, &(o)->ring)
@@ -180,6 +197,8 @@ static inline void wd_uring_perf_report(struct wd_uring_perf* p, const char* own
 #else
 #define WD_UP_OWNER
 #define WD_UP_REQUEST
+#define WD_UP_BATCH(o, c, n)        io_uring_peek_batch_cqe(&(o)->ring, (c), (n))
+#define WD_UP_ADVANCE(o, n)         io_uring_cq_advance(&(o)->ring, (n))
 #define WD_UP_GET(o)                io_uring_get_sqe(&(o)->ring)
 #define WD_UP_SUBMIT(o)             io_uring_submit(&(o)->ring)
 #define WD_UP_PEEK(o, c)            io_uring_peek_cqe(&(o)->ring, (c))

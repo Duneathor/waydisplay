@@ -4,7 +4,8 @@ endif()
 
 file(GLOB_RECURSE _waydisplay_sources
     "${WAYDISPLAY_SOURCE_DIR}/src/*.c"
-    "${WAYDISPLAY_SOURCE_DIR}/src/*.cpp")
+    "${WAYDISPLAY_SOURCE_DIR}/src/*.cpp"
+    "${WAYDISPLAY_SOURCE_DIR}/src/*.hpp")
 
 set(_allowed_helpers
     io_uring_prep_send
@@ -15,6 +16,9 @@ set(_allowed_helpers
 
 foreach(_source IN LISTS _waydisplay_sources)
     file(READ "${_source}" _content)
+    # New helpers must be explicitly guarded in the source. These blocks
+    # contain no nested preprocessing directives.
+    string(REGEX REPLACE "#ifdef WD_MODERN_URING[^#]*#endif" "" _content "${_content}")
     string(REGEX MATCHALL "io_uring_prep_[A-Za-z0-9_]+" _helpers "${_content}")
     foreach(_helper IN LISTS _helpers)
         list(FIND _allowed_helpers "${_helper}" _helper_index)

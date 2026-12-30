@@ -39,7 +39,7 @@ bool                     wd_bandwidth_plan_is_valid(const struct wd_bandwidth_pl
 // roughly 100 ms of delivery, bounded by the control sender's hard cap.
 uint64_t wd_tcp_tile_queue_limit(uint64_t rate);
 bool     wd_audio_limit_for_rate(uint64_t rate, bool requested, bool forced);
-uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool backlogged, uint32_t cap_kib);
+uint64_t wd_tcp_tile_estimate(uint64_t previous, uint64_t delivered, bool budget_limited, bool backlogged, uint32_t cap_kib);
 
 struct wd_bandwidth_bucket {
     double   tokens;

@@ -33,6 +33,8 @@ inline bool client_video_decoder_prepare_iyuv(ClientVideoFrameBuffer& output, ui
         return false;
     }
 
+    wd_frame_reset(&output.gpu_frame);
+    output.hardware_surface.reset();
     output.format   = ClientVideoPixelFormat::IYUV;
     output.width    = width;
     output.height   = height;
